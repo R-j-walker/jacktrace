@@ -68,6 +68,7 @@ jobs:
             gh release create "${TAG}" \
               dist/jacktrace-os-amd64.iso \
               dist/jacktrace-os-amd64.iso.sha256 \
+              --target "${GITHUB_SHA}" \
               --title "JackTrace OS Live ISO (${TAG})" \
               --notes "${NOTES}" \
               ${PRERELEASE_FLAG}

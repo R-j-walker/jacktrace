@@ -189,3 +189,8 @@ def test_live_iso_build_config_and_github_workflow():
     assert "debian:trixie" in wf_txt
     assert "workflow_dispatch:" in wf_txt
     assert "gh release" in wf_txt
+
+    grub_hook_txt = (
+        root / "os-image" / "config" / "hooks" / "live" / "90-jacktrace-grub.hook.binary"
+    ).read_text(encoding="utf-8")
+    assert "if [[ -d live ]]; then" in grub_hook_txt

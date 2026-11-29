@@ -1,20 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Generate clean GRUB menu for JackTrace OS Live ISO (UEFI + BIOS)
-VMLINUZ="$(find binary/live -maxdepth 1 -name 'vmlinuz*' | sort | head -n 1 || true)"
-INITRD="$(find binary/live -maxdepth 1 -name 'initrd*' | sort | head -n 1 || true)"
-
-if [[ -z "${VMLINUZ}" || -z "${INITRD}" ]]; then
-  echo "ERROR: Could not locate kernel/initrd in binary/live/" >&2
+# Generate clean GRUB menu for JackTrace OS Live ISO (UEFI + BIOS).
+# Note: live-build runs .hook.binary scripts with CWD already inside binary/.
+if [[ -d live ]]; then
+  BIN_DIR="."
+elif [[ -d binary/live ]]; then
+  BIN_DIR="binary"
+else
+  echo "ERROR: Could not locate live/ directory from $(pwd)" >&2
+  ls -la >&2
   exit 1
 fi
 
-VMLINUZ_REL="/${VMLINUZ#binary/}"
-INITRD_REL="/${INITRD#binary/}"
+VMLINUZ="$(find "${BIN_DIR}/live" -maxdepth 1 -type f -name 'vmlinuz*' | sort | head -n 1 || true)"
+INITRD="$(find "${BIN_DIR}/live" -maxdepth 1 -type f -name 'initrd*' | sort | head -n 1 || true)"
 
-mkdir -p binary/boot/grub
-cat >binary/boot/grub/grub.cfg <<EOF
+if [[ -z "${VMLINUZ}" || -z "${INITRD}" ]]; then
+  echo "ERROR: Could not locate kernel/initrd in ${BIN_DIR}/live/" >&2
+  ls -la "${BIN_DIR}/live" >&2 || true
+  exit 1
+fi
+
+VMLINUZ_REL="/live/$(basename "${VMLINUZ}")"
+INITRD_REL="/live/$(basename "${INITRD}")"
+
+mkdir -p "${BIN_DIR}/boot/grub"
+cat >"${BIN_DIR}/boot/grub/grub.cfg" <<EOF
+insmod all_video
+if loadfont \$prefix/font.pf2 ; then
+    set gfxmode=auto
+    insmod gfxterm
+    terminal_output gfxterm
+fi
+set gfxpayload=keep
 set default=0
 set timeout=5
 
