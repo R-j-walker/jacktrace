@@ -1,7 +1,10 @@
+import ipaddress
 import json
 import os
+import random
 import re
 import socket
+import struct
 import subprocess
 import time
 import urllib.request
@@ -41,6 +44,16 @@ def _read_sysfs(iface: str, leaf: str, default: str = "") -> str:
         with open(path, "r", encoding="utf-8") as fh:
             return fh.read().strip()
     except OSError:
+        return default
+
+
+def _read_sysfs_int(iface: str, leaf: str, default: int = 0) -> int:
+    raw = _read_sysfs(iface, leaf, "")
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
         return default
 
 
@@ -124,9 +137,9 @@ def read_link_telemetry(iface: str) -> LinkTelemetry:
     operstate = _read_sysfs(iface, "operstate", "down")
     carrier_str = _read_sysfs(iface, "carrier", "0")
     mac = _read_sysfs(iface, "address", "00:00:00:00:00:00").upper()
-    rx_crc = int(_read_sysfs(iface, "statistics/rx_crc_errors", "0") or 0)
-    rx_pkts = int(_read_sysfs(iface, "statistics/rx_packets", "0") or 0)
-    tx_pkts = int(_read_sysfs(iface, "statistics/tx_packets", "0") or 0)
+    rx_crc = _read_sysfs_int(iface, "statistics/rx_crc_errors", 0)
+    rx_pkts = _read_sysfs_int(iface, "statistics/rx_packets", 0)
+    tx_pkts = _read_sysfs_int(iface, "statistics/tx_packets", 0)
 
     rc, eth_out = _run_cmd(["ethtool", iface], timeout=2.0)
     if rc != 0:
@@ -228,7 +241,7 @@ def clean_switch_model_and_vendor(descr: str, fallback_model: str = "") -> Tuple
         m = re.search(r"(USW-[A-Za-z0-9-]+|US-[0-9A-Za-z-]+|ES-[0-9A-Za-z-]+)", raw)
         return (f"Ubiquiti {m.group(1)}" if m else "Ubiquiti UniFi Switch"), vendor
 
-    if "aruba" in low or "procurve" in low or "hewlett" in low or "jl" in low:
+    if "aruba" in low or "procurve" in low or "hewlett" in low or bool(re.search(r"\bjl\d{3}", low)):
         vendor = "HPE / Aruba"
         m = re.search(r"(Aruba\s+[0-9A-Za-z-]+|JL[0-9]{3}[A-Z]?|J9[0-9]{3}[A-Z]?)", raw, re.I)
         return (m.group(1) if m else "HPE Aruba Switch"), vendor
@@ -269,7 +282,12 @@ def parse_lldpcli_json(
     Normalizes single-neighbor dicts and multi-neighbor lists (e.g. LLDP + CDPv2).
     Returns: (SwitchNeighbor, PoeTelemetry, native_vlan, native_vlan_name, voice_vlan)
     """
-    data = json.loads(raw_json) if raw_json else {}
+    try:
+        data = json.loads(raw_json) if raw_json else {}
+    except (json.JSONDecodeError, TypeError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
     lldp_root = data.get("lldp", {})
     raw_ifaces = _as_list(lldp_root.get("interface"))
 
@@ -530,6 +548,161 @@ def _ping_single_ms(target_ip: str, iface: str = "") -> Optional[float]:
     return round(float(m.group(1)), 2) if m else None
 
 
+def _build_dns_a_query(hostname: str, txid: int) -> bytes:
+    """Construct a standard UDP DNS A-record query packet."""
+    header = struct.pack("!HHHHHH", txid & 0xFFFF, 0x0100, 1, 0, 0, 0)
+    qname = bytearray()
+    for label in hostname.strip(".").split("."):
+        enc = label.encode("ascii", errors="ignore")[:63]
+        if enc:
+            qname.append(len(enc))
+            qname.extend(enc)
+    qname.append(0)
+    return header + bytes(qname) + struct.pack("!HH", 1, 1)
+
+
+def _skip_dns_name(data: bytes, offset: int) -> int:
+    n = len(data)
+    while offset < n:
+        ln = data[offset]
+        if ln == 0:
+            return offset + 1
+        if (ln & 0xC0) == 0xC0:
+            return min(n, offset + 2)
+        offset += 1 + ln
+    return n
+
+
+def _parse_dns_a_response(data: bytes, expected_txid: int) -> Optional[str]:
+    """Extract the first IPv4 A-record address from a DNS UDP response."""
+    if len(data) < 12:
+        return None
+    txid, flags, qdcount, ancount, _ns, _ar = struct.unpack("!HHHHHH", data[:12])
+    if txid != (expected_txid & 0xFFFF):
+        return None
+    if not (flags & 0x8000) or (flags & 0x000F) != 0 or ancount < 1:
+        return None
+
+    off = 12
+    for _ in range(qdcount):
+        off = _skip_dns_name(data, off)
+        off += 4
+        if off > len(data):
+            return None
+
+    for _ in range(ancount):
+        off = _skip_dns_name(data, off)
+        if off + 10 > len(data):
+            return None
+        rtype, rclass, _ttl, rdlength = struct.unpack("!HHIH", data[off : off + 10])
+        off += 10
+        if off + rdlength > len(data):
+            return None
+        if rtype == 1 and rclass == 1 and rdlength == 4:
+            return socket.inet_ntoa(data[off : off + 4])
+        off += rdlength
+    return None
+
+
+def _bind_sock_to_iface(sock: socket.socket, iface: str) -> bool:
+    """Bind socket to `iface` via SO_BINDTODEVICE on Linux. Returns False if permission denied."""
+    if iface and os.name != "nt" and hasattr(socket, "SO_BINDTODEVICE"):
+        try:
+            sock.setsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_BINDTODEVICE,
+                iface.encode("utf-8") + b"\x00",
+            )
+        except PermissionError:
+            return False
+    return True
+
+
+def _resolve_dns_via_iface(
+    hostname: str,
+    dns_server: str,
+    iface: str,
+    timeout: float = 1.5,
+) -> Tuple[Optional[float], Optional[str]]:
+    """Resolve `hostname` over UDP/53 bound explicitly to `iface` so Wi-Fi never pollutes Ethernet tests."""
+    target_dns = "1.1.1.1"
+    try:
+        addr_obj = ipaddress.ip_address((dns_server or "").strip())
+        if addr_obj.version == 4:
+            target_dns = str(addr_obj)
+    except ValueError:
+        pass
+
+    txid = random.randint(1, 65534)
+    pkt = _build_dns_a_query(hostname, txid)
+    t0 = time.perf_counter()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            if not _bind_sock_to_iface(sock, iface):
+                # Non-root Linux fallback without SO_BINDTODEVICE
+                socket.getaddrinfo(hostname, 80, socket.AF_INET)
+                return round((time.perf_counter() - t0) * 1000.0, 1), None
+            sock.sendto(pkt, (target_dns, 53))
+            resp, _ = sock.recvfrom(1024)
+            ip_ans = _parse_dns_a_response(resp, txid)
+            if ip_ans:
+                return round((time.perf_counter() - t0) * 1000.0, 1), ip_ans
+    except OSError:
+        pass
+    return None, None
+
+
+def _probe_http_204_via_iface(
+    iface: str,
+    dns_server: str,
+    resolved_ip: Optional[str] = None,
+    timeout: float = 1.8,
+) -> Tuple[bool, Optional[float], bool]:
+    """Run HTTP 204 connectivity/captive-portal check bound explicitly to `iface`."""
+    host = "connectivitycheck.gstatic.com"
+    target_ip = resolved_ip
+    if not target_ip:
+        _, target_ip = _resolve_dns_via_iface(host, dns_server, iface, timeout=min(1.2, timeout))
+    if not target_ip:
+        return False, None, False
+
+    t1 = time.perf_counter()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            if not _bind_sock_to_iface(sock, iface):
+                req = urllib.request.Request(
+                    f"http://{host}/generate_204",
+                    headers={"User-Agent": "JackTrace/2.0"},
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    ms = round((time.perf_counter() - t1) * 1000.0, 1)
+                    return (resp.status == 204), ms, (resp.status != 204)
+
+            sock.connect((target_ip, 80))
+            req_bytes = (
+                f"GET /generate_204 HTTP/1.1\r\n"
+                f"Host: {host}\r\n"
+                f"User-Agent: JackTrace/2.0\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode("ascii")
+            sock.sendall(req_bytes)
+            head = sock.recv(1024).decode("latin-1", errors="replace")
+            ms = round((time.perf_counter() - t1) * 1000.0, 1)
+            m = re.match(r"^HTTP/\d\.\d\s+(\d{3})", head)
+            if not m:
+                return False, None, False
+            code = int(m.group(1))
+            if code == 204:
+                return True, ms, False
+            if 200 <= code < 400:
+                return False, ms, True
+            return False, ms, False
+    except OSError:
+        return False, None, False
+
+
 def probe_l3_connectivity(iface: str, carrier_up: bool) -> L3Connectivity:
     if not carrier_up:
         return L3Connectivity(dhcp_status="Link Down")
@@ -599,28 +772,31 @@ def probe_l3_connectivity(iface: str, carrier_up: bool) -> L3Connectivity:
     captive = False
 
     if ipv4 != "—" and not ipv4.startswith("169.254."):
-        t0 = time.perf_counter()
-        try:
-            socket.getaddrinfo("one.one.one.one", 80, socket.AF_INET)
-            dns_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-        except OSError:
-            dns_ms = None
+        if os.name != "nt":
+            dns_ms, _ = _resolve_dns_via_iface("one.one.one.one", dns_srv, iface, timeout=1.5)
+            internet_ok, http_ms, captive = _probe_http_204_via_iface(iface, dns_srv, timeout=1.8)
+        else:
+            t0 = time.perf_counter()
+            try:
+                socket.getaddrinfo("one.one.one.one", 80, socket.AF_INET)
+                dns_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            except OSError:
+                dns_ms = None
 
-        # Quick HTTP 204 captive-portal / internet reachability probe
-        t1 = time.perf_counter()
-        try:
-            req = urllib.request.Request(
-                "http://connectivitycheck.gstatic.com/generate_204",
-                headers={"User-Agent": "PiNetTester/0.1"},
-            )
-            with urllib.request.urlopen(req, timeout=1.8) as resp:
-                http_ms = round((time.perf_counter() - t1) * 1000.0, 1)
-                if resp.status == 204:
-                    internet_ok = True
-                else:
-                    captive = True
-        except Exception:
-            internet_ok = False
+            t1 = time.perf_counter()
+            try:
+                req = urllib.request.Request(
+                    "http://connectivitycheck.gstatic.com/generate_204",
+                    headers={"User-Agent": "JackTrace/2.0"},
+                )
+                with urllib.request.urlopen(req, timeout=1.8) as resp:
+                    http_ms = round((time.perf_counter() - t1) * 1000.0, 1)
+                    if resp.status == 204:
+                        internet_ok = True
+                    else:
+                        captive = True
+            except Exception:
+                internet_ok = False
 
     return L3Connectivity(
         ipv4_address=ipv4,
@@ -638,14 +814,14 @@ def probe_l3_connectivity(iface: str, carrier_up: bool) -> L3Connectivity:
 
 def run_line_stress_test(iface: str, target_ip: str, count: int = 20) -> StressTestResult:
     """Send a rapid burst of ICMP echo requests while monitoring PHY CRC error counters."""
-    crc_before = int(_read_sysfs(iface, "statistics/rx_crc_errors", "0") or 0)
+    crc_before = _read_sysfs_int(iface, "statistics/rx_crc_errors", 0)
     cmd = ["ping", "-c", str(count), "-i", "0.2", "-W", "1"]
     if iface and os.name != "nt":
         cmd.extend(["-I", iface])
-    cmd.append(target_ip)
+    cmd.extend(["--", target_ip])
 
     rc, out = _run_cmd(cmd, timeout=max(8.0, count * 0.4 + 2.0))
-    crc_after = int(_read_sysfs(iface, "statistics/rx_crc_errors", "0") or 0)
+    crc_after = _read_sysfs_int(iface, "statistics/rx_crc_errors", 0)
     crc_delta = max(0, crc_after - crc_before)
 
     tx, rx, loss = count, 0, 100.0

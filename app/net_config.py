@@ -6,7 +6,7 @@ from typing import Callable, Optional, Tuple
 
 from .models import StaticIpState
 
-VALID_WIRED_IFACE_RE = re.compile(r"^(eth|enx|enp|eno)[A-Za-z0-9_.-]{0,16}$")
+VALID_WIRED_IFACE_RE = re.compile(r"^(eth|end|enx|enp|eno|ens|ena)[A-Za-z0-9_.-]{0,16}$")
 
 
 def validate_wired_iface(iface: str) -> str:

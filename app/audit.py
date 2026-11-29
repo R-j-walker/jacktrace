@@ -1,11 +1,17 @@
 import base64
+import contextlib
 import csv
+import functools
 import io
 import json
 import os
 import re
+import secrets
 import sqlite3
+import string
 import subprocess
+import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -26,6 +32,54 @@ from .models import (
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 DEFAULT_DB_PATH = DATA_DIR / "jacktrace_audit.db"
+DEFAULT_HOTSPOT_PASS_PATH = DATA_DIR / "hotspot_pass.txt"
+_AP_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _csv_safe(val: object) -> str:
+    """Neutralize spreadsheet formula-injection prefixes in CSV cells."""
+    s = str(val if val is not None else "")
+    if not s or s == "—":
+        return s
+    if s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        if s[0] == "-":
+            try:
+                float(s)
+                return s
+            except ValueError:
+                pass
+        return "'" + s
+    return s
+
+
+def get_or_create_hotspot_password(path: Path = DEFAULT_HOTSPOT_PASS_PATH) -> str:
+    """Return a non-default per-device WPA2 passphrase for JackTrace-AP."""
+    env_pw = (os.getenv("NETTESTER_AP_PASS") or "").strip()
+    if len(env_pw) >= 8:
+        return env_pw
+    try:
+        if path.is_file():
+            stored = path.read_text(encoding="utf-8").strip()
+            if len(stored) >= 8 and stored.lower() != "jacktrace":
+                return stored
+    except OSError:
+        pass
+
+    part_a = "".join(secrets.choice(_AP_ALPHABET) for _ in range(4))
+    part_b = "".join(secrets.choice(_AP_ALPHABET) for _ in range(4))
+    pw = f"JT-{part_a}-{part_b}"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".hotspot_", suffix=".tmp", dir=str(path.parent))
+        os.close(fd)
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(pw + "\n")
+        if os.name != "nt":
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except OSError:
+        pass
+    return pw
 
 
 def _pdf_safe(text: str) -> str:
@@ -46,6 +100,7 @@ def _pdf_safe(text: str) -> str:
     return repl.encode("latin-1", errors="replace").decode("latin-1")
 
 
+@functools.lru_cache(maxsize=32)
 def make_qr_data_uri(url: str) -> str:
     qr = segno.make(url, error="m")
     buf = io.BytesIO()
@@ -54,15 +109,29 @@ def make_qr_data_uri(url: str) -> str:
     return f"data:image/svg+xml;base64,{b64}"
 
 
+_WLAN_PORTAL_CACHE: dict = {}
+
+
+def invalidate_wlan_portal_cache() -> None:
+    _WLAN_PORTAL_CACHE.clear()
+
+
 def detect_wlan_portal_info(
     port: int = 8080,
     fallback_eth_ip: str = "—",
     wifi_iface: str = "wlan0",
 ) -> Tuple[bool, str, str, str]:
+    w_if = (wifi_iface or "wlan0").strip() or "wlan0"
+    cache_key = (port, fallback_eth_ip, w_if)
+    now_m = time.monotonic()
+    if os.name != "nt":
+        cached = _WLAN_PORTAL_CACHE.get(cache_key)
+        if cached and (now_m - cached[0]) < 4.0:
+            return cached[1]
+
     wifi_ip = ""
     ap_active = False
     ssid = "Wi-Fi"
-    w_if = (wifi_iface or "wlan0").strip() or "wlan0"
 
     if os.name != "nt":
         try:
@@ -109,15 +178,20 @@ def detect_wlan_portal_info(
             host_for_url = "localhost"
 
     portal_url = f"http://{host_for_url}:{port}"
-    return ap_active, ssid, (wifi_ip or "—"), portal_url
+    res = (ap_active, ssid, (wifi_ip or "—"), portal_url)
+    if os.name != "nt":
+        _WLAN_PORTAL_CACHE[cache_key] = (now_m, res)
+    return res
 
 
 def toggle_wlan_hotspot(enable_ap: bool, wifi_iface: str = "wlan0") -> Tuple[bool, str]:
+    invalidate_wlan_portal_cache()
     w_if = (wifi_iface or "wlan0").strip() or "wlan0"
     if os.name == "nt":
         return False, f"Hotspot toggle requires Linux {w_if} hardware."
 
     if enable_ap:
+        ap_pass = get_or_create_hotspot_password()
         subprocess.run(["sysctl", "-w", "net.ipv4.ip_forward=0"], capture_output=True, check=False)
         res = subprocess.run(
             [
@@ -132,7 +206,7 @@ def toggle_wlan_hotspot(enable_ap: bool, wifi_iface: str = "wlan0") -> Tuple[boo
                 "ssid",
                 "JackTrace-AP",
                 "password",
-                "jacktrace",
+                ap_pass,
             ],
             capture_output=True,
             text=True,
@@ -140,7 +214,7 @@ def toggle_wlan_hotspot(enable_ap: bool, wifi_iface: str = "wlan0") -> Tuple[boo
             check=False,
         )
         if res.returncode == 0:
-            return True, "Hotspot JackTrace-AP (pass: jacktrace) active"
+            return True, f"Hotspot JackTrace-AP (pass: {ap_pass}) active"
         return False, (res.stderr.strip() or "nmcli hotspot failed")
     else:
         subprocess.run(["nmcli", "connection", "down", "JackTrace-Hotspot"], capture_output=True, timeout=6.0, check=False)
@@ -156,8 +230,9 @@ class AuditStore:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
         return conn
 
     @staticmethod
@@ -167,7 +242,9 @@ class AuditStore:
 
     def _init_db(self) -> None:
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS meta_kv (
@@ -240,7 +317,7 @@ class AuditStore:
             conn.commit()
 
     def get_job_full_meta(self) -> Tuple[str, str, int]:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn:
             r_job = conn.execute("SELECT v FROM meta_kv WHERE k='job_name'").fetchone()
             job = r_job["v"] if r_job else "West Wing Audit"
             jr = conn.execute("SELECT prefix, next_drop FROM audit_jobs WHERE name=?", (job,)).fetchone()
@@ -258,7 +335,7 @@ class AuditStore:
         old_job, old_prefix, old_nxt = self.get_job_full_meta()
         clean_name = (job_name or "").strip()[:48] or old_job
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             if clean_name != old_job:
                 existing = conn.execute("SELECT name FROM audit_jobs WHERE name=?", (clean_name,)).fetchone()
                 if not existing:
@@ -285,7 +362,7 @@ class AuditStore:
     def switch_or_create_job(self, job_name: str, prefix: Optional[str] = None) -> None:
         clean_name = (job_name or "").strip()[:48] or "Site Audit"
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             existing = conn.execute("SELECT prefix, next_drop FROM audit_jobs WHERE name=?", (clean_name,)).fetchone()
             if not existing:
                 clean_pref = self._sanitize_prefix(prefix)
@@ -308,7 +385,7 @@ class AuditStore:
     def delete_job(self, job_name: str) -> None:
         clean = (job_name or "").strip()
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.execute("DELETE FROM wall_ports WHERE job_name=?", (clean,))
             conn.execute("DELETE FROM audit_jobs WHERE name=?", (clean,))
             remaining = conn.execute("SELECT name, next_drop FROM audit_jobs ORDER BY created_at ASC").fetchall()
@@ -330,18 +407,18 @@ class AuditStore:
     def set_prefix(self, prefix: str) -> str:
         clean_pref = self._sanitize_prefix(prefix)
         job_name, _old_p, _nxt = self.get_job_full_meta()
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.execute("UPDATE audit_jobs SET prefix=? WHERE name=?", (clean_pref, job_name))
             conn.commit()
         return clean_pref
 
     def update_port_notes(self, row_id: int, notes: str) -> None:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.execute("UPDATE wall_ports SET notes=? WHERE id=?", ((notes or "").strip()[:160], row_id))
             conn.commit()
 
     def list_jobs(self) -> List[AuditJobSummary]:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT j.name, j.prefix, j.next_drop, COUNT(w.id) AS cnt
@@ -430,7 +507,7 @@ class AuditStore:
         port_id = snap.switch.port_id if snap.switch.detected else "—"
         panel_sum = snap.switch.panel.summary if snap.switch.detected else snap.link.pair_diagnostic_note[:38]
 
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             cur = conn.execute(
                 """
                 INSERT INTO wall_ports (
@@ -475,18 +552,20 @@ class AuditStore:
         return self.get_port_by_id(row_id)
 
     def get_port_by_id(self, row_id: int) -> SavedWallPort:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn:
             r = conn.execute("SELECT * FROM wall_ports WHERE id=?", (row_id,)).fetchone()
+            if r is None:
+                raise KeyError(f"Wall port {row_id} not found")
             return SavedWallPort(**dict(r))
 
     def delete_port(self, row_id: int) -> None:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             conn.execute("DELETE FROM wall_ports WHERE id=?", (row_id,))
             conn.commit()
 
     def list_all_ports(self, job_name: Optional[str] = None) -> List[SavedWallPort]:
         target_job = job_name if job_name is not None else self.get_job_full_meta()[0]
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM wall_ports WHERE job_name=? ORDER BY id DESC",
                 (target_job,),
@@ -521,23 +600,23 @@ class AuditStore:
         for r in ports:
             writer.writerow(
                 [
-                    r.drop_label,
-                    r.job_name,
-                    r.saved_at,
-                    r.verdict,
-                    r.switch_name,
-                    r.switch_model,
-                    r.switch_ip,
-                    r.port_id,
-                    r.panel_summary,
-                    r.speed_summary,
-                    r.poe_summary,
-                    r.vlan_summary,
-                    r.tdr_summary,
-                    r.ip_cidr,
-                    r.gateway_summary,
-                    r.security_grade,
-                    r.notes,
+                    _csv_safe(r.drop_label),
+                    _csv_safe(r.job_name),
+                    _csv_safe(r.saved_at),
+                    _csv_safe(r.verdict),
+                    _csv_safe(r.switch_name),
+                    _csv_safe(r.switch_model),
+                    _csv_safe(r.switch_ip),
+                    _csv_safe(r.port_id),
+                    _csv_safe(r.panel_summary),
+                    _csv_safe(r.speed_summary),
+                    _csv_safe(r.poe_summary),
+                    _csv_safe(r.vlan_summary),
+                    _csv_safe(r.tdr_summary),
+                    _csv_safe(r.ip_cidr),
+                    _csv_safe(r.gateway_summary),
+                    _csv_safe(r.security_grade),
+                    _csv_safe(r.notes),
                 ]
             )
         return buf.getvalue()
@@ -567,23 +646,42 @@ class AuditStore:
         eth_ip: str,
         pcap_dict: dict,
         wifi_iface: str = "wlan0",
+        portal_token: str = "",
     ) -> AuditPortalState:
         job_name, drop_prefix, next_num = self.get_job_full_meta()
-        all_rows = self.list_all_ports(job_name=job_name)
-        pass_cnt = sum(1 for r in all_rows if r.verdict == "PASS")
-        fail_cnt = len(all_rows) - pass_cnt
+        with contextlib.closing(self._connect()) as conn:
+            cnt_row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_cnt,
+                    COALESCE(SUM(CASE WHEN verdict='PASS' THEN 1 ELSE 0 END), 0) AS pass_cnt
+                FROM wall_ports
+                WHERE job_name=?
+                """,
+                (job_name,),
+            ).fetchone()
+            total_saved = int(cnt_row["total_cnt"]) if cnt_row else 0
+            pass_cnt = int(cnt_row["pass_cnt"]) if cnt_row else 0
+            fail_cnt = max(0, total_saved - pass_cnt)
+            recent_rows = conn.execute(
+                "SELECT * FROM wall_ports WHERE job_name=? ORDER BY id DESC LIMIT 25",
+                (job_name,),
+            ).fetchall()
+            recent_ports = [SavedWallPort(**dict(r)) for r in recent_rows]
 
         ap_active, ssid, wifi_ip, portal_url = detect_wlan_portal_info(
             port=port,
             fallback_eth_ip=eth_ip,
             wifi_iface=wifi_iface,
         )
-        pdf_url = f"{portal_url}/api/audit/report.pdf"
-        csv_url = f"{portal_url}/api/audit/report.csv"
+        tok_q = f"?token={portal_token}" if portal_token else ""
+        pdf_url = f"{portal_url}/api/audit/report.pdf{tok_q}"
+        csv_url = f"{portal_url}/api/audit/report.csv{tok_q}"
         qr_uri = make_qr_data_uri(pdf_url)
 
         pcap_state = PcapCaptureState(
             capturing=bool(pcap_dict.get("capturing", False)),
+            continuous=bool(pcap_dict.get("continuous", False)),
             filename=str(pcap_dict.get("filename", "—")),
             packets_captured=int(pcap_dict.get("packets_captured", 0)),
             size_bytes=int(pcap_dict.get("size_bytes", 0)),
@@ -595,7 +693,7 @@ class AuditStore:
             drop_prefix=drop_prefix,
             next_drop_number=next_num,
             next_drop_label=f"{drop_prefix}-{next_num:02d}",
-            total_saved=len(all_rows),
+            total_saved=total_saved,
             pass_count=pass_cnt,
             warn_fail_count=fail_cnt,
             portal_url=portal_url,
@@ -606,7 +704,7 @@ class AuditStore:
             wifi_ssid=ssid,
             wifi_ip=wifi_ip,
             pcap=pcap_state,
-            recent_ports=all_rows[:25],
+            recent_ports=recent_ports,
             jobs=self.list_jobs(),
         )
 

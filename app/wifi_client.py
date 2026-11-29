@@ -243,6 +243,7 @@ class WifiClientManager:
             iface=iface,
         )
         self._last_demo_mode: Optional[bool] = None
+        self._uuid_ssid_cache: Dict[str, str] = {}
         self._init_demo_store()
 
     def _init_demo_store(self) -> None:
@@ -355,15 +356,20 @@ class WifiClientManager:
 
         saved_profiles: List[WifiSavedProfile] = []
         saved_by_ssid: Dict[str, str] = {}
+        active_uuids = {str(p["uuid"]) for p in raw_profs}
+        self._uuid_ssid_cache = {u: s for u, s in self._uuid_ssid_cache.items() if u in active_uuids}
         for p in raw_profs:
             uuid = str(p["uuid"])
             name = str(p["name"])
-            ssid = name
-            rc_s, out_s, _ = _run_nmcli(
-                nm, ["-g", "802-11-wireless.ssid", "connection", "show", "uuid", uuid], timeout=4.0
-            )
-            if rc_s == 0 and out_s.strip():
-                ssid = out_s.strip().splitlines()[0].strip()
+            ssid = self._uuid_ssid_cache.get(uuid, "")
+            if not ssid:
+                ssid = name
+                rc_s, out_s, _ = _run_nmcli(
+                    nm, ["-g", "802-11-wireless.ssid", "connection", "show", "uuid", uuid], timeout=4.0
+                )
+                if rc_s == 0 and out_s.strip():
+                    ssid = out_s.strip().splitlines()[0].strip()
+                    self._uuid_ssid_cache[uuid] = ssid
             saved_profiles.append(
                 WifiSavedProfile(
                     name=name,
@@ -593,7 +599,7 @@ class WifiClientManager:
                 if not ok and matching_prof_name and clean_pw:
                     _run_nmcli(
                         nm,
-                        ["connection", "modify", matching_prof_name, "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", clean_pw],
+                        ["connection", "modify", "id", matching_prof_name, "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", clean_pw],
                         timeout=6.0,
                     )
                     rc_up2, _, err_up2 = _run_nmcli(

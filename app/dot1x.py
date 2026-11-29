@@ -119,18 +119,23 @@ class Dot1xTestManager:
 
         if demo_mode or os.name == "nt":
             async def _demo_run() -> None:
+                my_task = asyncio.current_task()
                 try:
                     await asyncio.sleep(0.35)
-                    self.state = self.state.model_copy(
-                        update={
-                            "active": False,
-                            "status": "Authenticated",
-                            "detail": f"Demo EAP-{clean_method} accepted for {clean_id}",
-                        }
-                    )
-                    self._on_change()
+                    if self._task is my_task:
+                        self.state = self.state.model_copy(
+                            update={
+                                "active": False,
+                                "status": "Authenticated",
+                                "detail": f"Demo EAP-{clean_method} accepted for {clean_id}",
+                            }
+                        )
+                        self._on_change()
                 except asyncio.CancelledError:
                     pass
+                finally:
+                    if self._task is my_task:
+                        self._task = None
 
             self._task = asyncio.create_task(_demo_run())
             await asyncio.sleep(0.45)
@@ -169,8 +174,10 @@ class Dot1xTestManager:
         self._tmp_conf = tmp_path
 
         async def _live_run() -> None:
+            my_task = asyncio.current_task()
+            proc: Optional[asyncio.subprocess.Process] = None
             try:
-                self._proc = await asyncio.create_subprocess_exec(
+                proc = await asyncio.create_subprocess_exec(
                     wpa_bin,
                     "-D",
                     "wired",
@@ -181,8 +188,9 @@ class Dot1xTestManager:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                 )
+                self._proc = proc
                 deadline = asyncio.get_running_loop().time() + 20.0
-                while True:
+                while self._task is my_task:
                     rem = deadline - asyncio.get_running_loop().time()
                     if rem <= 0:
                         if self.state.status == "Authenticating...":
@@ -194,12 +202,12 @@ class Dot1xTestManager:
                                 }
                             )
                         break
-                    if not self._proc.stdout:
+                    if not proc.stdout:
                         break
                     try:
-                        raw = await asyncio.wait_for(self._proc.stdout.readline(), timeout=min(rem, 1.5))
+                        raw = await asyncio.wait_for(proc.stdout.readline(), timeout=min(rem, 1.5))
                     except asyncio.TimeoutError:
-                        if self._proc.returncode is not None:
+                        if proc.returncode is not None:
                             break
                         continue
                     if not raw:
@@ -218,21 +226,32 @@ class Dot1xTestManager:
             except asyncio.CancelledError:
                 pass
             except Exception as exc:
-                self.state = self.state.model_copy(
-                    update={"active": False, "status": "Failed", "detail": str(exc)[:100]}
-                )
-                self._on_change()
+                if self._task is my_task:
+                    self.state = self.state.model_copy(
+                        update={"active": False, "status": "Failed", "detail": str(exc)[:100]}
+                    )
+                    self._on_change()
             finally:
-                if self._proc and self._proc.returncode is None:
+                if proc and proc.returncode is None:
                     try:
-                        self._proc.terminate()
+                        proc.terminate()
+                        await asyncio.wait_for(proc.wait(), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        try:
+                            proc.kill()
+                            await asyncio.wait_for(proc.wait(), timeout=1.0)
+                        except (ProcessLookupError, asyncio.TimeoutError):
+                            pass
                     except ProcessLookupError:
                         pass
-                self._proc = None
-                self._cleanup_conf()
-                if self.state.active:
-                    self.state = self.state.model_copy(update={"active": False})
-                self._on_change()
+                if self._proc is proc:
+                    self._proc = None
+                if self._task is my_task:
+                    self._task = None
+                    self._cleanup_conf()
+                    if self.state.active:
+                        self.state = self.state.model_copy(update={"active": False})
+                    self._on_change()
 
         self._task = asyncio.create_task(_live_run())
         return self.snapshot()

@@ -129,7 +129,8 @@ JackTrace also supports **x86_64 Linux** laptops and UMPCs — especially the **
 
 ### Persistent `data/` Files
 All runtime configuration and audit logs live under `data/` (excluded from `tar` deploys and `.gitignore`):
-- `data/jacktrace_audit.db` — SQLite jobs, `wall_ports` test rows, and `sync_queue` offline retry entries
+- `data/jacktrace_audit.db` — SQLite WAL-mode jobs, `wall_ports` test rows, and `sync_queue` offline retry entries
+- `data/hotspot_pass.txt` — Auto-generated per-device `JT-XXXX-XXXX` WPA2 passphrase for `JackTrace-AP` (mode `0600`)
 - `data/sync_settings.json` — Webhook URL/Bearer token, NetBox URL/API token, and auto-sync preferences
 - `data/printer_settings.json` — Selected Bluetooth printer MAC, name, RFCOMM channel, and protocol (`auto` / `escpos` / `orgbro_x3`)
 - `data/tdr_settings.json` — Selected Cable Jacket label & NVP percentage (`55.0–85.0`)
@@ -148,6 +149,9 @@ All runtime configuration and audit logs live under `data/` (excluded from `tar`
 | `NETTESTER_HOST` | `0.0.0.0` | Uvicorn bind address |
 | `NETTESTER_PORT` | `8080` | HTTP / WebSocket server port |
 | `NETTESTER_DEMO` | `1` off-Linux, `0` on Linux | Set `1`/`true` to force simulated Demo Mode on Linux |
+| `NETTESTER_ACCESS_PIN` | Random 6-digit PIN per boot | Override the LAN Remote Access PIN required for non-local browsers |
+| `NETTESTER_ALLOW_UNAUTH_LAN` | `0` (`false`) | Set `1` only in trusted lab setups to disable LAN PIN enforcement |
+| `NETTESTER_AP_PASS` | Auto (`data/hotspot_pass.txt`) | Override the `JackTrace-AP` Field Hotspot WPA2 passphrase (`>= 8` chars) |
 | `NETTESTER_POLL_SEC` | `2.0` | Background link/LLDP/PHY poll interval (seconds) |
 | `NETTESTER_BLINK_MAX_SEC` | `180` | Auto-stop safety timeout for LED Port Blinker (seconds) |
 | `NETTESTER_TDR_TICKS_PER_M` | `97.4` | Base Broadcom ECD raw ticks per meter at `69%` NVP (`Cat5e`) |
@@ -159,24 +163,25 @@ All runtime configuration and audit logs live under `data/` (excluded from `tar`
 ### Python Backend (`app/`)
 | Module | Responsibility |
 | :--- | :--- |
-| `main.py` | FastAPI application (`v2.0.4`), `TesterRuntime` background poll/retry loops, WebSocket broadcaster, REST API routes |
-| `models.py` | Pydantic telemetry models (`TesterSnapshot`, `LinkTelemetry`, `PhyWiringState`, `TdrReportState`, `PentestState`, `TailcatState`, etc.) |
+| `main.py` | FastAPI application (`v2.0.4`), `TesterRuntime` background poll/retry loops, concurrent `asyncio.gather` WebSocket broadcaster, REST API routes, LAN auth middleware |
+| `auth.py` | `LanAuthManager` — per-boot 6-digit Remote Access PIN, HMAC session cookie, WebSocket Origin guard, QR portal token, brute-force limiter |
+| `models.py` | Pydantic telemetry models (`TesterSnapshot`, `LinkTelemetry`, `PhyWiringState`, `TdrReportState`, `PentestState`, `TailcatState`, `SerialConsoleState`, etc.) |
 | `config.py`, `demo_data.py` | `Settings` dataclass (`NETTESTER_*` env vars), wired interface auto-detection, and 4 interactive demo scenarios |
 | `probes.py`, `blinker.py`, `port_mapper.py` | `ethtool`/sysfs/LLDP/CDP/L3 telemetry probes, speed-cycle/link-pulse LED blinker, and 8/16/24/48-port switch faceplate parser |
 | `tdr.py` | Raw Linux MDIO `BCM54213PE` hardware TDR (`0x0fc0..0x0fc5`), NVP calibration, IEEE `0x0A` + Broadcom `0x11`–`0x14` non-disruptive PHY wiring decoder |
-| `sniffer.py`, `security.py` | Raw `AF_PACKET` L2/STP/DHCP/EAPOL/ARP sniffer, `.pcap` capture manager, Rogue DHCP probe, `0–100` (`A`–`F`) security scorer |
+| `sniffer.py`, `security.py` | Raw `AF_PACKET` bounded L2/STP/DHCP/EAPOL/ARP sniffer, `.pcap` capture manager, Rogue DHCP probe, `0–100` (`A`–`F`) security scorer |
 | `autotest.py`, `diagnostics.py` | 7-stage AutoTest engine (`Standard` & `LAN-Only`), Ping, Traceroute, PMTU/Jumbo discovery, `SO_BINDTODEVICE`-bound Cloudflare WAN Speed + Bufferbloat, `iperf3` |
 | `vlan_probe.py`, `snmp_client.py` | Ephemeral `eth0.<vid>` 802.1Q trunk DHCP prober and pure-Python BER/ASN.1 SNMPv2c client |
 | `scanner.py`, `oui_db.py`, `host_inspect.py` | `/24` ARP sweep + NetBIOS (`UDP/137`), offline IEEE OUI lookup, 17-port TCP Deep Dive, HTTP `<title>`, and Wake-on-LAN |
-| `wifi_survey.py`, `wifi_client.py` | `iw` 2.4/5 GHz survey + 60-sample Signal Walk Meter, and `nmcli` `wlan0` client switcher |
-| `audit.py`, `sync_client.py`, `printer.py` | SQLite wall-drop logger + `fpdf2` PDF/CSV/JSON exports + QR generator + Field AP toggle; Webhook/NetBox offline queue sync; BlueZ RFCOMM printer (`58 mm` ESC/POS & Orgbro X3 raster) |
-| `net_config.py`, `dot1x.py`, `nic_tap.py`, `system_ctrl.py` | Non-persistent wired Static IPv4 (`nmcli`), ephemeral wired 802.1X EAP-PEAP tester (`wpa_supplicant`), Multi-NIC + `br0` Inline Tap, DSI backlight/flip/OverlayFS/power |
+| `wifi_survey.py`, `wifi_client.py` | `iw` 2.4/5/6 GHz survey + 60-sample Signal Walk Meter, and `nmcli` cached `wlan0` client switcher |
+| `audit.py`, `sync_client.py`, `printer.py` | SQLite WAL wall-drop logger + cached QR portal + CSV formula sanitization + `fpdf2` PDF/JSON exports; Webhook/NetBox offline queue sync; BlueZ RFCOMM printer (`58 mm` ESC/POS & fast 1-bit C-packed Orgbro X3 raster) |
+| `net_config.py`, `dot1x.py`, `nic_tap.py`, `serial_console.py`, `system_ctrl.py` | Non-persistent wired Static IPv4 (`nmcli`/iproute2), ephemeral wired 802.1X EAP-PEAP tester (`wpa_supplicant`), Multi-NIC + `br0` Inline Tap, `pyserial` WebSocket Switch Console, DSI/Wayland/OverlayFS/power controls |
 | `pentest_mode.py`, `pentest_recon.py`, `pentest_sniffer.py`, `pentest_nac.py`, `pentest_wifi.py`, `tailcat_mgr.py` | Authorized Pentest Mode state gate, bounded `nmap`/SNMP/TLS recon, passive LLMNR/NBT-NS/WPAD/cleartext exposure analyzer, MAC clone/spoof, USB Wi-Fi Rogue AP watch, Tailcat manager |
 
 ### Frontend (`static/`)
-- `index.html` — Single-page `800×480` instrument UI + modals (`host-modal`, `sys-modal`, `pentest-gate-modal`, `pdf-modal`, `kb-modal`) + desktop Bench Bar (`#bench-bar`)
-- `style.css` — Dark hardware aesthetic (`#101114`), cyan/emerald Standard accent + crimson Pentest theme, touch target sizing, zero-scroll layouts
-- `app.js` — Real-time WebSocket client (with REST polling fallback), canvas rendering (Ping sparkline, Bufferbloat meter, 2.4/5 GHz channel overlap graph, SVG 4-pair Wiremap), touch keyboard controller
+- `index.html` — Single-page responsive/kiosk instrument UI (`#nav-rail`, `#tools-drawer`, `#live-inspector`, `#sw-intel-deck`, `#speed-deck`, `#cmd-palette-modal`, `#confirm-modal`, `#auth-pin-modal`, `#kb-modal`, `#toast-host`)
+- `style.css` — Matte graphite + amber/mint Standard theme and crimson Pentest theme, fixed `800×480` kiosk layout (`?kiosk=1`), responsive `>=1080px` split-pane App Mode (`?mode=app`), touch-safe action buttons, GPU-composited animations
+- `app.js` — Exponential-backoff WebSocket client with offline banner, active-view render gating & `hasChanged()` DOM diffing, DPR-sharp responsive canvases (Ping sparkline, collision-avoiding 2.4/5/6 GHz Channel Overlap graph, Walk Meter), Audit Baseline Drift detector, `Ctrl+K` Command Palette, rAF-batched ANSI-stripped Serial Console client, and touch keyboard controller
 
 ---
 
@@ -184,16 +189,17 @@ All runtime configuration and audit logs live under `data/` (excluded from `tar`
 
 | Group | Endpoints |
 | :--- | :--- |
-| **UI & Live Stream** | `GET /`, `WS /ws`, `GET /api/snapshot`, `POST /api/rescan`, `POST /api/mode` |
+| **UI, Auth & Live Stream** | `GET /`, `WS /ws`, `GET /api/snapshot`, `POST /api/rescan`, `POST /api/mode`, `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` |
 | **Link, TDR & PHY** | `POST /api/tdr/run`, `POST /api/tdr/calibration`, `POST /api/stress`, `POST /api/phy/reset-counters` |
 | **Switch, Blink, VLAN & SNMP** | `POST /api/blink/toggle`, `POST /api/vlan/presets`, `POST /api/vlan/probe`, `POST /api/snmp/query` |
+| **Serial Switch Console** | `WS /ws/serial`, `GET /api/serial/ports`, `POST /api/serial/connect`, `POST /api/serial/disconnect`, `POST /api/serial/send`, `POST /api/serial/break`, `POST /api/serial/clear` |
 | **AutoTest & Path Diagnostics** | `POST /api/autotest/config`, `POST /api/autotest/run`, `POST /api/diag/ping/start`, `POST /api/diag/ping/stop`, `POST /api/diag/traceroute`, `POST /api/diag/speedtest`, `POST /api/diag/mtu`, `POST /api/diag/iperf/client`, `POST /api/diag/iperf/server`, `POST /api/diag/iperf/targets` |
 | **Subnet Scan & Deep Dive** | `POST /api/scan/start`, `POST /api/host/inspect`, `POST /api/host/wol` |
 | **Wi-Fi Survey & Client** | `POST /api/wifi/scan`, `POST /api/wifi/walk/start`, `POST /api/wifi/walk/stop`, `GET /api/wifi/client/status`, `POST /api/wifi/client/scan`, `POST /api/wifi/client/connect`, `POST /api/wifi/client/disconnect`, `POST /api/wifi/client/forget` |
 | **Security & Forensics** | `POST /api/security/probe`, `POST /api/audit/pcap/start`, `POST /api/audit/pcap/stop`, `GET /api/audit/latest.pcap`, `POST /api/sniffer/clear-exposure` |
-| **Audit, Sync & BT Printer** | `POST /api/audit/save`, `POST /api/audit/job`, `POST /api/audit/job/switch`, `POST /api/audit/prefix`, `POST /api/audit/port/{row_id}/notes`, `GET /api/audit/report.pdf`, `GET /api/audit/report.csv`, `GET /api/audit/report.json`, `POST /api/audit/hotspot`, `POST /api/sync/config`, `POST /api/sync/test-netbox`, `POST /api/sync/push-job`, `POST /api/sync/flush`, `POST /api/sync/queue/clear`, `POST /api/printer/scan`, `POST /api/printer/select`, `POST /api/printer/print-live`, `POST /api/printer/print-port/{row_id}` |
+| **Audit, Sync & BT Printer** | `POST /api/audit/save`, `DELETE /api/audit/port/{row_id}`, `POST /api/audit/job`, `POST /api/audit/job/switch`, `DELETE /api/audit/job`, `POST /api/audit/prefix`, `POST /api/audit/port/{row_id}/notes`, `GET /api/audit/report.pdf`, `GET /api/audit/report.csv`, `GET /api/audit/report.json`, `POST /api/audit/hotspot`, `POST /api/sync/config`, `POST /api/sync/test-netbox`, `POST /api/sync/push-job`, `POST /api/sync/flush`, `POST /api/sync/queue/clear`, `POST /api/printer/scan`, `POST /api/printer/select`, `POST /api/printer/print-live`, `POST /api/printer/print-port/{row_id}` |
 | **Network, 802.1X, Multi-NIC & System** | `POST /api/net/ipv4/static`, `POST /api/net/ipv4/dhcp`, `POST /api/dot1x/start`, `POST /api/dot1x/stop`, `GET /api/nics/list`, `POST /api/nics/select`, `POST /api/tap/toggle`, `POST /api/system/backlight`, `POST /api/system/orientation`, `POST /api/system/overlayfs`, `POST /api/system/power` |
-| **Authorized Pentest Mode** *(requires `enabled=true`)* | `GET /api/pentest/status`, `POST /api/pentest/mode`, `POST /api/pentest/preflight`, `POST /api/pentest/recon/start`, `POST /api/pentest/recon/stop`, `POST /api/pentest/recon/clear`, `POST /api/pentest/mac/spoof`, `POST /api/pentest/mac/restore`, `POST /api/pentest/wifi/watch` |
+| **Authorized Pentest Mode** *(requires `enable=true`)* | `GET /api/pentest/status`, `POST /api/pentest/mode`, `POST /api/pentest/preflight`, `POST /api/pentest/recon/start`, `POST /api/pentest/recon/stop`, `POST /api/pentest/recon/clear`, `POST /api/pentest/mac/spoof`, `POST /api/pentest/mac/restore`, `POST /api/pentest/wifi/watch` |
 | **Tailcat Remote Access** | `GET /api/tailcat/status`, `POST /api/tailcat/start`, `POST /api/tailcat/stop`, `POST /api/tailcat/webhook` |
 
 ---
@@ -208,7 +214,7 @@ All runtime configuration and audit logs live under `data/` (excluded from `tar`
   ```powershell
   cmd /c "tar --exclude=.venv --exclude=.pytest_cache --exclude=__pycache__ --exclude=data -czf - . | ssh jacktrace ""mkdir -p ~/jacktrace && tar -xzf - -C ~/jacktrace""" ; if ($LASTEXITCODE -eq 0) { ssh jacktrace "sudo systemctl restart pi-nettester.service jacktrace-kiosk.service && sleep 3 && systemctl is-active pi-nettester jacktrace-kiosk" }
   ```
-- **Run Automated Tests (**52 tests** across `tests/test_phase1.py`–`tests/test_phase3.py`, `tests/test_m1.py`–`tests/test_m4.py`, `tests/test_pentest_phase1.py`–`tests/test_pentest_phase3.py`, `tests/test_wifi_client.py`, and `tests/test_v21_features.py`):**
+- **Run Automated Tests (**87 tests** across 17 test modules in `tests/`):**
   ```powershell
   .\.venv\Scripts\python.exe -m pytest -v
   ```

@@ -330,10 +330,11 @@ class DiagnosticsManager:
         self._on_change()
 
         async def _loop() -> None:
+            my_task = asyncio.current_task()
             seq = 0
             base_rtt = 0.9 if (clean_target.startswith("10.") or clean_target.startswith("192.168.")) else 13.4
             try:
-                while seq < 300 and self.ping.running:
+                while seq < 300 and self.ping.running and self._ping_task is my_task:
                     seq += 1
                     ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
                     if demo_mode:
@@ -350,7 +351,7 @@ class DiagnosticsManager:
                         if elapsed < 1.0:
                             await asyncio.sleep(1.0 - elapsed)
 
-                    if not self.ping.running:
+                    if not self.ping.running or self._ping_task is not my_task:
                         break
 
                     samples = list(self.ping.samples)
@@ -388,8 +389,10 @@ class DiagnosticsManager:
             except asyncio.CancelledError:
                 pass
             finally:
-                self.ping.running = False
-                self._on_change()
+                if self._ping_task is my_task:
+                    self._ping_task = None
+                    self.ping.running = False
+                    self._on_change()
 
         self._ping_task = asyncio.create_task(_loop())
 

@@ -326,6 +326,7 @@ class SavedWallPort(BaseModel):
 
 class PcapCaptureState(BaseModel):
     capturing: bool = False
+    continuous: bool = False
     filename: str = "—"
     packets_captured: int = 0
     size_bytes: int = 0

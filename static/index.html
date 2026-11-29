@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>JackTrace — Field Network Analyzer</title>
-  <link rel="stylesheet" href="/static/style.css?v=5.9">
+  <link rel="stylesheet" href="/static/style.css?v=6.2">
 </head>
 <body>
   <div class="bench-shell">
     <!-- 800x480 Bench Instrument Viewport -->
     <main class="tester-screen" id="tester-screen">
-      <!-- Persistent 58px Left Instrument Rail -->
+      <!-- Persistent Left Instrument Rail (6 primary + overflow Tools drawer on kiosk) -->
       <aside class="nav-rail" id="nav-rail" aria-label="Primary Instrument Navigation">
         <div class="rail-group" id="rail-group-std">
           <button class="rail-btn active" id="rail-home" onclick="nav('home')" title="Live Workbench &amp; AutoTest">
@@ -29,23 +29,23 @@
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
             <span>PATH</span>
           </button>
-          <button class="rail-btn" id="rail-scan" onclick="nav('scan')" title="Subnet Host Scanner &amp; WoL">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V13m0 0L6.8 17.2M12 13l5.2 4.2"/></svg>
-            <span>SCAN</span>
-          </button>
           <button class="rail-btn" id="rail-wifi" onclick="nav('wifi')" title="Wi-Fi Site Survey, Channels &amp; Walk Meter">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
             <span>WIFI</span>
-          </button>
-          <button class="rail-btn" id="rail-sec" onclick="nav('sec')" title="Security Grade, L2 Forensics &amp; PCAP/Tap">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            <span>SEC</span>
           </button>
           <button class="rail-btn" id="rail-audit" onclick="nav('audit')" title="Audit Log, PDF Portal, NetBox Sync &amp; BT Printer">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
             <span>LOG</span>
           </button>
-          <button class="rail-btn" id="rail-serial" onclick="nav('serial')" title="RS-232 / USB Serial Switch Console">
+          <button class="rail-btn rail-overflow-item" id="rail-scan" onclick="nav('scan')" title="Subnet Host Scanner &amp; WoL">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V13m0 0L6.8 17.2M12 13l5.2 4.2"/></svg>
+            <span>SCAN</span>
+          </button>
+          <button class="rail-btn rail-overflow-item" id="rail-sec" onclick="nav('sec')" title="Security Grade, L2 Forensics &amp; PCAP/Tap">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>SEC</span>
+          </button>
+          <button class="rail-btn rail-overflow-item" id="rail-serial" onclick="nav('serial')" title="RS-232 / USB Serial Switch Console">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span>CON</span>
           </button>
@@ -76,22 +76,55 @@
             <span>LOG</span>
           </button>
         </div>
-        <button class="rail-btn rail-sys" id="rail-sys" onclick="toggleSysModal()" title="System, Wi-Fi, Brightness, NICs &amp; Remote">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>SYS</span>
-        </button>
+        <div class="rail-bottom">
+          <button class="rail-btn rail-tools-btn" id="rail-tools" onclick="toggleToolsDrawer()" title="Scan, Security, Serial Console &amp; AutoTest">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+            <span>TOOLS</span>
+          </button>
+          <button class="rail-btn rail-sys" id="rail-sys" onclick="toggleSysModal()" title="System, Wi-Fi, Brightness, NICs &amp; Remote">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>SYS</span>
+          </button>
+        </div>
       </aside>
 
-      <!-- Main Stage (742 x 480) -->
+      <!-- Secondary Tools Popover Drawer for Compact 480px Kiosk Mode -->
+      <div class="tools-drawer hidden" id="tools-drawer">
+        <div class="tools-drawer-hdr">
+          <span>SECONDARY TOOLS</span>
+          <button class="mini-btn" onclick="closeToolsDrawer()">✕</button>
+        </div>
+        <div class="tools-drawer-grid">
+          <button class="tools-drawer-btn" onclick="nav('scan'); closeToolsDrawer();">
+            <span class="tools-drawer-k">SCAN</span>
+            <span class="tools-drawer-s">Subnet Hosts</span>
+          </button>
+          <button class="tools-drawer-btn" onclick="nav('sec'); closeToolsDrawer();">
+            <span class="tools-drawer-k">SEC</span>
+            <span class="tools-drawer-s">L2 / PCAP / Tap</span>
+          </button>
+          <button class="tools-drawer-btn" onclick="nav('serial'); closeToolsDrawer();">
+            <span class="tools-drawer-k">CON</span>
+            <span class="tools-drawer-s">Serial Console</span>
+          </button>
+          <button class="tools-drawer-btn" onclick="nav('autotest'); closeToolsDrawer();">
+            <span class="tools-drawer-k">AUTO</span>
+            <span class="tools-drawer-s">7-Step Check</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Stage (740 x 480) -->
       <div class="stage-shell">
-        <!-- Slim Silkscreen Status Header -->
+        <!-- Compact Instrument Header Bar -->
         <header class="topbar">
           <div class="topbar-left">
-            <span class="brand-wordmark" onclick="nav(pentestUiActive ? 'pt-hub' : 'home')" title="Return to Workbench">JACKTRACE</span>
-            <span class="topbar-sep">/</span>
+            <button class="brand-badge" id="brand-badge" onclick="nav(pentestUiActive ? 'pt-hub' : 'home')" title="Return to Workbench">JT</button>
             <span class="brand-tag" id="top-title">LIVE WORKBENCH</span>
+            <span class="pill pill-ws" id="pill-ws" title="WebSocket Live Telemetry Status">● WS</span>
           </div>
           <div class="topbar-pills">
+            <button class="pill pill-btn pill-cmdk" id="btn-cmd-palette" onclick="openCmdPalette()" title="Quick Jump &amp; Actions (Ctrl+K)">⌘K</button>
             <button class="pill pill-btn pill-mode-btn" id="pill-mode" onclick="onModePillClick()" title="Toggle Authorized Pentest Mode">LIVE</button>
             <button class="pill pill-btn pill-tailcat hidden" id="pill-tailcat" onclick="openSysRemoteTab()" title="Tailcat Tunnel Active — Tap to Inspect">TC</button>
             <span class="pill pill-poe hidden" id="pill-poe">PoE</span>
@@ -110,173 +143,167 @@
           </div>
         </header>
 
+        <div id="ws-offline-banner" class="ws-offline-banner hidden">
+          <span>⚠ Live telemetry connection lost — reconnecting...</span>
+          <button class="mini-btn" onclick="connectWs(true)">Retry Now</button>
+        </div>
+
         <div class="stage-body">
           <!-- VIEW: LIVE WORKBENCH OVERVIEW -->
           <section class="view active" id="view-home">
-            <!-- Top Live Port Hero Strip -->
-            <div class="live-hero-card">
-              <button class="live-port-box" onclick="nav('sw')" title="Open Switch &amp; Faceplate">
-                <span class="live-port-lbl">PORT</span>
-                <span class="live-port-num" id="live-port-num">—</span>
-              </button>
-              <div class="live-hero-mid" onclick="nav('autotest')" title="Tap to open full AutoTest checklist">
-                <div class="live-hero-top">
-                  <span class="verdict-chip" id="live-at-chip">AUTOTEST WAIT</span>
-                  <span class="live-proto-meta" id="live-proto-meta">Plug into wall socket to start diagnostics</span>
+            <div class="home-split">
+              <div class="home-main">
+                <!-- Top Live Port Hero Strip with 7-Stage AutoTest Pipeline -->
+                <div class="live-hero-card">
+                  <button class="live-port-box" onclick="nav('sw')" title="Open Switch &amp; Faceplate">
+                    <span class="live-port-lbl">PORT</span>
+                    <span class="live-port-num" id="live-port-num">—</span>
+                  </button>
+                  <div class="live-hero-mid" onclick="nav('autotest')" title="Tap to open full AutoTest checklist">
+                    <div class="live-hero-top">
+                      <span class="live-sw-model" id="live-sw-model">Waiting for Switch / Link</span>
+                      <span class="tile-stat live-sw-badge" id="live-sw-badge">PASSIVE</span>
+                      <span class="verdict-chip hidden" id="live-at-chip">AUTOTEST WAIT</span>
+                    </div>
+                    <div class="live-sw-sub" id="live-sw-sub">Plug into wall socket to start diagnostics</div>
+                    <div class="live-stage-strip" id="live-stage-strip"></div>
+                  </div>
+                  <div class="live-hero-acts">
+                    <button class="cmd-btn cmd-primary" id="live-btn-blink" onclick="toggleBlink()">⚡ BLINK LED</button>
+                    <button class="cmd-btn cmd-good" id="live-btn-save" onclick="quickSavePort()">💾 LOG W-01</button>
+                  </div>
                 </div>
-                <div class="live-sw-model" id="live-sw-model">Waiting for Switch / Link</div>
-                <div class="live-sw-sub" id="live-sw-sub">LLDP / CDP passive listen • Broadcom TDR ready</div>
+
+                <!-- 3x2 Non-Redundant Instrument Module Grid -->
+                <div class="bench-grid">
+                  <button class="bench-tile" onclick="nav('link')">
+                    <div class="bench-tile-top">
+                      <span class="bench-tile-kicker">
+                        <span class="tile-icon ic-mint">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 12 6 12 9 5 13 19 16 12 22 12"/></svg>
+                        </span>
+                        <span>CABLE &amp; PHY</span>
+                      </span>
+                      <span class="tile-stat" id="home-badge-03">TDR</span>
+                    </div>
+                    <div class="bench-tile-mid">
+                      <div class="bench-tile-metric v-good" id="home-val-03">—</div>
+                      <span class="home-inline-meta" id="home-sub-03">4-pair TDR &amp; wiremap</span>
+                    </div>
+                    <div class="bench-tile-foot">
+                      <div class="pair-pips" id="home-pair-pips">
+                        <span class="pair-pip pip-idle"></span><span class="pair-pip pip-idle"></span><span class="pair-pip pip-idle"></span><span class="pair-pip pip-idle"></span>
+                      </div>
+                      <div class="bench-tile-meta" id="home-meta-03">Cat5e 69% · 0 CRC</div>
+                    </div>
+                  </button>
+
+                  <button class="bench-tile" onclick="nav('diag')">
+                    <div class="bench-tile-top">
+                      <span class="bench-tile-kicker">
+                        <span class="tile-icon ic-silver">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+                        </span>
+                        <span>SPEED &amp; PATH</span>
+                      </span>
+                      <span class="tile-stat" id="home-badge-04">PING</span>
+                    </div>
+                    <div class="bench-tile-metric" id="home-val-04">—</div>
+                    <svg class="home-spark" id="home-ping-spark" viewBox="0 0 120 22" preserveAspectRatio="none"></svg>
+                    <div class="bench-tile-foot">
+                      <div class="bench-tile-meta" id="home-meta-04">DNS · Internet</div>
+                      <div class="bench-tile-meta hidden" id="home-sub-04"></div>
+                    </div>
+                  </button>
+
+                  <button class="bench-tile" onclick="nav('wifi')">
+                    <div class="bench-tile-top">
+                      <span class="bench-tile-kicker">
+                        <span class="tile-icon ic-silver">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+                        </span>
+                        <span>WI-FI SURVEY</span>
+                      </span>
+                      <span class="tile-stat" id="home-badge-06">SCAN</span>
+                    </div>
+                    <div class="bench-tile-metric v-cyan" id="home-val-06">—</div>
+                    <div class="bench-tile-foot">
+                      <div class="rssi-bar-track"><div class="rssi-bar-fill" id="home-wifi-bar-fill" style="width:0%"></div></div>
+                      <div class="bench-tile-meta" id="home-meta-06">Tap to survey</div>
+                      <div class="bench-tile-meta hidden" id="home-sub-06"></div>
+                    </div>
+                  </button>
+
+                  <button class="bench-tile" onclick="nav('scan')">
+                    <div class="bench-tile-top">
+                      <span class="bench-tile-kicker">
+                        <span class="tile-icon ic-silver">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V13m0 0L6.8 17.2M12 13l5.2 4.2"/></svg>
+                        </span>
+                        <span>SUBNET HOSTS</span>
+                      </span>
+                      <span class="tile-stat" id="home-badge-05">IDLE</span>
+                    </div>
+                    <div class="bench-tile-metric" id="home-val-05">0 HOSTS</div>
+                    <div class="bench-tile-foot">
+                      <div class="host-role-chips" id="home-host-chips"></div>
+                      <div class="bench-tile-meta" id="home-meta-05">Sweep /24 &amp; WoL</div>
+                      <div class="bench-tile-meta hidden" id="home-sub-05"></div>
+                    </div>
+                  </button>
+
+                  <button class="bench-tile" onclick="nav('sec')">
+                    <div class="bench-tile-top">
+                      <span class="bench-tile-kicker">
+                        <span class="tile-icon ic-mint">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        </span>
+                        <span>SECURITY L2</span>
+                      </span>
+                      <span class="tile-stat" id="home-badge-07">L2</span>
+                    </div>
+                    <div class="bench-tile-metric" id="home-val-07">—</div>
+                    <div class="bench-tile-foot">
+                      <div class="bench-tile-sub" id="home-sub-07">Rogue DHCP, PCAP, br0</div>
+                      <div class="bench-tile-meta" id="home-meta-07">STP · 802.1X</div>
+                    </div>
+                  </button>
+
+                  <button class="bench-tile" onclick="nav('audit')">
+                    <div class="bench-tile-top">
+                      <span class="bench-tile-kicker">
+                        <span class="tile-icon ic-amber">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                        </span>
+                        <span>AUDIT &amp; SYNC</span>
+                      </span>
+                      <span class="tile-stat" id="home-badge-08">0 LOGS</span>
+                    </div>
+                    <div class="bench-tile-metric" id="home-val-08">W-01 NEXT</div>
+                    <div class="bench-tile-foot">
+                      <div class="bench-tile-sub" id="home-sub-08">West Wing Audit</div>
+                      <div class="bench-tile-meta" id="home-meta-08">Queue: 0</div>
+                    </div>
+                  </button>
+                </div>
               </div>
-              <div class="live-hero-acts">
-                <button class="cmd-btn cmd-primary" id="live-btn-blink" onclick="toggleBlink()">⚡ BLINK PORT</button>
-                <button class="cmd-btn cmd-neutral" id="live-btn-save" onclick="quickSavePort()">💾 LOG W-01</button>
-              </div>
-            </div>
 
-            <!-- 4x2 Rich Instrument Module Grid -->
-            <div class="bench-grid">
-              <button class="bench-tile" onclick="nav('autotest')">
-                <div class="bench-tile-top">
-                  <span class="bench-tile-kicker">
-                    <span class="tile-icon ic-amber">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                    </span>
-                    <span>AUTOTEST</span>
-                  </span>
-                  <span class="verdict-chip tile-chip" id="home-badge-01">WAIT</span>
+              <!-- App-Mode Docked Inspector Panel (1080px+) -->
+              <aside class="info-card live-inspector" id="live-inspector">
+                <div class="card-hdr-flex">
+                  <span style="color:#fbbf24;">DOCKED LIVE INSPECTOR</span>
+                  <span class="stat-micro">AutoTest + Copy</span>
                 </div>
-                <div class="bench-tile-metric v-amber" id="home-val-01">—</div>
-                <div class="bench-tile-foot">
-                  <div class="bench-tile-sub" id="home-sub-01">Plug into wall port</div>
-                  <div class="bench-tile-meta" id="home-meta-01">Standard WAN profile</div>
+                <div class="insp-steps" id="live-insp-steps"></div>
+                <div class="insp-copy-section">
+                  <div class="sub-cell-lbl">QUICK COPY</div>
+                  <div class="insp-copy-grid">
+                    <button class="mini-btn insp-copy-btn" id="btn-copy-ip" onclick="copyQuickField('ip')">📋 IP —</button>
+                    <button class="mini-btn insp-copy-btn" id="btn-copy-sw" onclick="copyQuickField('sw')">📋 Switch —</button>
+                    <button class="mini-btn insp-copy-btn" id="btn-copy-mac" onclick="copyQuickField('mac')">📋 MAC —</button>
+                  </div>
                 </div>
-              </button>
-
-              <button class="bench-tile" onclick="nav('sw')">
-                <div class="bench-tile-top">
-                  <span class="bench-tile-kicker">
-                    <span class="tile-icon ic-amber">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></svg>
-                    </span>
-                    <span>SWITCH PORT</span>
-                  </span>
-                  <span class="tile-stat" id="home-badge-02">LLDP</span>
-                </div>
-                <div class="bench-tile-metric v-cyan" id="home-val-02">—</div>
-                <div class="bench-tile-foot">
-                  <div class="bench-tile-sub" id="home-sub-02">Waiting for neighbor...</div>
-                  <div class="bench-tile-meta" id="home-meta-02">Native VLAN · PoE</div>
-                </div>
-              </button>
-
-              <button class="bench-tile" onclick="nav('link')">
-                <div class="bench-tile-top">
-                  <span class="bench-tile-kicker">
-                    <span class="tile-icon ic-mint">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 12 6 12 9 5 13 19 16 12 22 12"/></svg>
-                    </span>
-                    <span>CABLE &amp; PHY</span>
-                  </span>
-                  <span class="tile-stat" id="home-badge-03">TDR</span>
-                </div>
-                <div class="bench-tile-metric v-good" id="home-val-03">—</div>
-                <div class="bench-tile-foot">
-                  <div class="bench-tile-sub" id="home-sub-03">4-pair length &amp; wiremap</div>
-                  <div class="bench-tile-meta" id="home-meta-03">Cat5e (69%) · 0 CRC</div>
-                </div>
-              </button>
-
-              <button class="bench-tile" onclick="nav('diag')">
-                <div class="bench-tile-top">
-                  <span class="bench-tile-kicker">
-                    <span class="tile-icon ic-silver">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
-                    </span>
-                    <span>SPEED &amp; PATH</span>
-                  </span>
-                  <span class="tile-stat" id="home-badge-04">PING</span>
-                </div>
-                <div class="bench-tile-metric" id="home-val-04">—</div>
-                <div class="bench-tile-foot">
-                  <div class="bench-tile-sub" id="home-sub-04">Ping, Trace, WAN, iperf3</div>
-                  <div class="bench-tile-meta" id="home-meta-04">DNS · Internet</div>
-                </div>
-              </button>
-
-              <button class="bench-tile" onclick="nav('scan')">
-                <div class="bench-tile-top">
-                  <span class="bench-tile-kicker">
-                    <span class="tile-icon ic-silver">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V13m0 0L6.8 17.2M12 13l5.2 4.2"/></svg>
-                    </span>
-                    <span>SUBNET HOSTS</span>
-                  </span>
-                  <span class="tile-stat" id="home-badge-05">IDLE</span>
-                </div>
-                <div class="bench-tile-metric" id="home-val-05">0 HOSTS</div>
-                <div class="bench-tile-foot">
-                  <div class="bench-tile-sub" id="home-sub-05">Sweep /24 &amp; WoL</div>
-                  <div class="bench-tile-meta" id="home-meta-05">GW —</div>
-                </div>
-              </button>
-
-              <button class="bench-tile" onclick="nav('wifi')">
-                <div class="bench-tile-top">
-                  <span class="bench-tile-kicker">
-                    <span class="tile-icon ic-silver">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
-                    </span>
-                    <span>WI-FI LINK</span>
-                  </span>
-                  <span class="tile-stat" id="home-badge-06">SCAN</span>
-                </div>
-                <div class="bench-tile-metric v-cyan" id="home-val-06">—</div>
-                <div class="bench-tile-foot">
-                  <div class="bench-tile-sub" id="home-sub-06">Channels &amp; walk meter</div>
-                  <div class="bench-tile-meta" id="home-meta-06">Tap to survey</div>
-                </div>
-              </button>
-
-              <button class="bench-tile" onclick="nav('sec')">
-                <div class="bench-tile-top">
-                  <span class="bench-tile-kicker">
-                    <span class="tile-icon ic-mint">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                    </span>
-                    <span>SECURITY &amp; TAP</span>
-                  </span>
-                  <span class="tile-stat" id="home-badge-07">L2</span>
-                </div>
-                <div class="bench-tile-metric" id="home-val-07">—</div>
-                <div class="bench-tile-foot">
-                  <div class="bench-tile-sub" id="home-sub-07">Rogue DHCP, PCAP, br0</div>
-                  <div class="bench-tile-meta" id="home-meta-07">STP · 802.1X</div>
-                </div>
-              </button>
-
-              <button class="bench-tile" onclick="nav('audit')">
-                <div class="bench-tile-top">
-                  <span class="bench-tile-kicker">
-                    <span class="tile-icon ic-silver">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
-                    </span>
-                    <span>AUDIT &amp; SYNC</span>
-                  </span>
-                  <span class="tile-stat" id="home-badge-08">0 LOGS</span>
-                </div>
-                <div class="bench-tile-metric" id="home-val-08">W-01 NEXT</div>
-                <div class="bench-tile-foot">
-                  <div class="bench-tile-sub" id="home-sub-08">PDF, NetBox &amp; 58mm BT</div>
-                  <div class="bench-tile-meta" id="home-meta-08">Queue: 0</div>
-                </div>
-              </button>
-            </div>
-
-            <!-- Compact Bottom Instrument Strip -->
-            <div class="foot-strip">
-              <span>JOB: <b id="live-job-name">West Wing Audit</b></span>
-              <span>NEXT: <b class="v-amber" id="live-next-drop">W-01</b></span>
-              <span class="foot-url">PORTAL: <b id="live-portal-url">—</b></span>
+              </aside>
             </div>
           </section>
 
@@ -320,60 +347,62 @@
               </div>
             </div>
 
-            <!-- SUB-TAB 1: ASYMMETRIC WORKBENCH (PORT SPEC LEFT + LARGE FACEPLATE RIGHT) -->
+            <!-- SUB-TAB 1: FULL-WIDTH FACEPLATE + 3-CARD PORT INTELLIGENCE DECK -->
             <div class="diag-pane" id="sw-pane-panel">
-              <div class="sw-workbench">
-                <!-- Left Spec Column -->
-                <div class="info-card sw-spec-col">
-                  <div class="sw-port-hdr">
-                    <div style="min-width:0;">
-                      <div class="kicker" id="sw-kicker">WAITING FOR LINK / LLDP</div>
-                      <div class="sw-port-big" id="sw-port">PORT —</div>
+              <div class="sw-stack">
+                <!-- Full-Width Switch Faceplate -->
+                <div class="info-card faceplate-panel">
+                  <div class="fp-header">
+                    <div class="fp-id-group">
+                      <span class="sw-port-pill" id="sw-port">PORT —</span>
+                      <span class="sw-model-inline" id="sw-model">No Switch Detected</span>
+                      <span class="sw-meta" id="sw-meta">—</span>
                     </div>
-                    <span class="verdict-chip" id="sw-verdict">WAIT</span>
+                    <div class="fp-legend-group">
+                      <span class="fp-legend"><i class="leg-dot leg-this"></i>This Port</span>
+                      <span class="fp-legend"><i class="leg-dot leg-peer"></i>Active Peer</span>
+                      <span class="fp-legend"><i class="leg-dot leg-down"></i>Down</span>
+                      <span class="fp-blink-tag" id="fp-blink-tag">LED: NORMAL</span>
+                      <span class="verdict-chip" id="sw-verdict">WAIT</span>
+                    </div>
                   </div>
-                  <div class="sw-id-block">
-                    <div class="sw-model" id="sw-model">No Switch Detected</div>
-                    <div class="sw-meta" id="sw-meta">Host: — • IP: —</div>
-                    <div class="sw-port-loc" id="sw-loc">Plug eth0 into a wall socket</div>
+                  <div class="fp-bezel">
+                    <div class="fp-grid cols-12" id="fp-grid"></div>
                   </div>
-                  <div class="sw-kv-stack">
-                    <div class="kv"><span class="k">Link / PHY</span><span class="v" id="sw-kv-speed">—</span></div>
-                    <div class="kv"><span class="k">PoE Power</span><span class="v" id="sw-kv-poe">—</span></div>
-                    <div class="kv"><span class="k">Native VLAN</span><span class="v" id="sw-kv-pvid">—</span></div>
-                    <div class="kv"><span class="k">Voice VLAN</span><span class="v" id="sw-kv-voice">—</span></div>
-                    <div class="kv"><span class="k">802.1X NAC</span><span class="v" id="sw-kv-nac">—</span></div>
-                    <div class="kv"><span class="k">Gateway</span><span class="v" id="sw-kv-gw">—</span></div>
+                  <div class="fp-footer">
+                    <span id="sw-loc">Plug eth0 into a wall socket</span>
+                    <span id="fp-footer">TOP: ODD • BOT: EVEN</span>
+                    <span id="sw-kicker">WAITING FOR LINK / LLDP</span>
+                    <span class="hidden" id="fp-title">24-PORT PANEL MAP</span>
                   </div>
                 </div>
 
-                <!-- Right Large Faceplate & Protocol Telemetry -->
-                <div class="sw-fp-col">
-                  <div class="info-card faceplate-panel">
-                    <div class="fp-header">
-                      <span id="fp-title">24-PORT SWITCH FACEPLATE</span>
-                      <span class="fp-blink-tag" id="fp-blink-tag">LED: NORMAL</span>
+                <!-- 3-Card Port Intelligence Deck -->
+                <div class="sw-intel-deck" id="sw-intel-deck">
+                  <div class="info-card compact-card">
+                    <div class="card-hdr">VLAN &amp; TRUNK MATRIX</div>
+                    <div class="kv"><span class="k">Native</span><span class="v" id="sw-kv-pvid">—</span></div>
+                    <div class="kv"><span class="k">Voice</span><span class="v v-cyan" id="sw-kv-voice">—</span></div>
+                    <div class="kv"><span class="k">Tagged</span><div class="vlan-pills-row" id="sw-kv-tags">Access Port</div></div>
+                    <div class="kv"><span class="k">802.1X NAC</span><span class="v" id="sw-kv-nac">—</span></div>
+                  </div>
+
+                  <div class="info-card compact-card">
+                    <div class="card-hdr">LINK &amp; PoE BUDGET</div>
+                    <div class="kv"><span class="k" id="sw-kv-poe">No PoE TLV</span><span class="v v-amber" id="sw-poe-watts">—</span></div>
+                    <div class="poe-bar-track"><div class="poe-bar-fill" id="sw-poe-bar-fill" style="width:0%"></div></div>
+                    <div class="kv"><span class="k">Link / PHY</span><span class="v" id="sw-kv-speed">—</span></div>
+                    <div class="kv"><span class="k">Gateway</span><span class="v" id="sw-kv-gw">—</span></div>
+                  </div>
+
+                  <div class="info-card compact-card">
+                    <div class="card-hdr-flex" style="margin-bottom:2px;padding-bottom:4px;">
+                      <span>SWITCH IDENTITY</span>
+                      <button class="mini-btn" onclick="copySwitchIdentity()" title="Copy Switch IP &amp; Port">📋 Copy</button>
                     </div>
-                    <div class="fp-bezel">
-                      <div class="fp-grid cols-12" id="fp-grid"></div>
-                    </div>
-                    <div class="fp-footer" id="fp-footer">
-                      <span>TOP: ODD</span><span>BOT: EVEN</span>
-                    </div>
-                    <div class="sw-sub-cells">
-                      <div class="sub-cell">
-                        <div class="sub-cell-lbl">CHASSIS MAC</div>
-                        <div class="sub-cell-val" id="sw-kv-mac">—</div>
-                      </div>
-                      <div class="sub-cell">
-                        <div class="sub-cell-lbl">TAGGED TRUNKS</div>
-                        <div class="sub-cell-val v-cyan" id="sw-kv-tags">—</div>
-                      </div>
-                      <div class="sub-cell">
-                        <div class="sub-cell-lbl">PORT / PROTO</div>
-                        <div class="sub-cell-val v-good" id="sw-kv-proto">—</div>
-                      </div>
-                    </div>
+                    <div class="kv"><span class="k">Mgmt IP</span><span class="v v-cyan" id="sw-kv-mgmt">—</span></div>
+                    <div class="kv"><span class="k">Chassis MAC</span><span class="v" id="sw-kv-mac">—</span></div>
+                    <div class="kv"><span class="k">Port / Proto</span><span class="v v-good" id="sw-kv-proto">—</span></div>
                   </div>
                 </div>
               </div>
@@ -444,31 +473,39 @@
 
           <!-- VIEW: BROADCOM HARDWARE TDR, WIREMAP & LINE STRESS -->
           <section class="view" id="view-link">
-            <div class="link-tabs">
-              <button class="diag-tab active" id="ltab-tdr" onclick="setLinkTab('tdr')">📏 CABLE TDR</button>
-              <button class="diag-tab" id="ltab-wiremap" onclick="setLinkTab('wiremap')">🔌 WIREMAP &amp; PHY</button>
+            <div class="cmd-bar">
+              <div class="seg-tabs">
+                <button class="seg-tab active" id="ltab-tdr" onclick="setLinkTab('tdr')">📏 TDR</button>
+                <button class="seg-tab" id="ltab-wiremap" onclick="setLinkTab('wiremap')">🔌 WIREMAP</button>
+              </div>
+              <div class="tdr-nvp-bar" id="tdr-nvp-bar">
+                <span class="k" style="font-size:9.5px;">NVP:</span>
+                <button class="target-chip active" id="tdr-nvp-cat5e" onclick="setTdrPreset('cat5e')">Cat5e 69%</button>
+                <button class="target-chip" id="tdr-nvp-cat6" onclick="setTdrPreset('cat6')">Cat6 72%</button>
+                <button class="target-chip" id="tdr-nvp-cat6a" onclick="setTdrPreset('cat6a')">Cat6A 76%</button>
+              </div>
+              <div class="cmd-strip-acts" id="tdr-top-acts">
+                <button class="cmd-btn cmd-primary" id="btn-tdr" onclick="runTdrPulse()">
+                  <span id="btn-tdr-title">⚡ PULSE</span>
+                </button>
+                <button class="cmd-btn cmd-neutral" id="btn-stress" onclick="runStress()">
+                  <span id="btn-stress-title">20-PKT</span>
+                </button>
+                <button class="cmd-btn cmd-good" onclick="quickSavePort()">
+                  <span id="tdr-save-title">SAVE W-01</span>
+                </button>
+              </div>
             </div>
 
             <!-- SUB-TAB 1: 4-PAIR HARDWARE TDR -->
             <div class="diag-pane" id="link-pane-tdr">
               <div class="cmd-strip" id="pair-banner">
                 <div class="cmd-strip-info">
-                  <div style="display:flex;align-items:center;gap:7px;">
+                  <div style="display:flex;align-items:flex-start;gap:7px;">
                     <span class="verdict-chip" id="pair-chip">—</span>
                     <div class="banner-title" id="pair-banner-title">Checking Physical Layer...</div>
                   </div>
                   <div class="banner-sub" id="pair-banner-sub">Broadcom BCM54213PE TDR • Tap PULSE TDR to measure cable length &amp; faults</div>
-                </div>
-                <div class="cmd-strip-acts">
-                  <button class="cmd-btn cmd-primary" id="btn-tdr" onclick="runTdrPulse()">
-                    <span id="btn-tdr-title">PULSE TDR</span>
-                  </button>
-                  <button class="cmd-btn cmd-neutral" id="btn-stress" onclick="runStress()">
-                    <span id="btn-stress-title">20-PKT STRESS</span>
-                  </button>
-                  <button class="cmd-btn cmd-good" onclick="quickSavePort()">
-                    <span id="tdr-save-title">SAVE W-01</span>
-                  </button>
                 </div>
               </div>
 
@@ -479,7 +516,7 @@
                   <div class="tdr-scale-ticks" id="tdr-scale-labels">
                     <span>0m</span><span>10m</span><span>20m</span><span>30m</span><span>40m SCALE</span>
                   </div>
-                  <span style="text-align:right;">VERDICT</span>
+                  <span style="text-align:right;">MEASUREMENT</span>
                 </div>
                 <div class="tdr-rows-wrap" id="tdr-rows"></div>
               </div>
@@ -649,42 +686,65 @@
             <div class="diag-pane hidden" id="diag-pane-speed">
               <div class="diag-ctrl-bar">
                 <div class="chip-row" id="speed-iface-chips">
-                  <span class="k" style="font-size:10px;margin-right:2px;">Interface:</span>
-                  <button class="target-chip active" data-s="auto" onclick="selectSpeedIface('auto')">Auto Route</button>
+                  <span class="k" style="font-size:10px;margin-right:2px;">Egress:</span>
+                  <button class="target-chip active" data-s="auto" onclick="selectSpeedIface('auto')">Auto</button>
                   <button class="target-chip" id="btn-spd-eth" data-s="eth" onclick="selectSpeedIface('eth')">ETH (eth0)</button>
                   <button class="target-chip" data-s="wifi" onclick="selectSpeedIface('wifi')">Wi-Fi (wlan0)</button>
                 </div>
-                <span class="tile-stat v-cyan" id="speed-egress-pill" style="max-width:none;">EGRESS: AUTO</span>
+                <button class="diag-go-btn" id="btn-speed-run" onclick="runSpeedTestNow()">▶ RUN SPEED TEST</button>
               </div>
 
-              <div class="cmd-strip">
-                <div class="cmd-strip-info">
-                  <div class="banner-title" id="speed-status-title">Cloudflare Edge WAN Speed &amp; Bufferbloat</div>
-                  <div class="banner-sub" id="speed-status-sub">Measures HTTP DL/UL throughput plus loaded latency spike</div>
+              <div class="speed-deck" id="speed-deck">
+                <div class="info-card speed-thru-card">
+                  <div class="card-hdr-flex">
+                    <span>CLOUDFLARE EDGE THROUGHPUT</span>
+                    <span class="v-cyan mono" id="speed-status-title">Ready</span>
+                  </div>
+                  <div class="speed-meters">
+                    <div class="speed-meter-block">
+                      <div class="speed-meter-row">
+                        <span class="speed-meter-lbl v-good">↓ DOWNLOAD</span>
+                        <span class="speed-val-lg" id="spd-dl">—</span>
+                      </div>
+                      <div class="meter-track"><div class="meter-fill-dl" id="spd-dl-bar" style="width:0%"></div></div>
+                    </div>
+                    <div class="speed-meter-block">
+                      <div class="speed-meter-row">
+                        <span class="speed-meter-lbl v-cyan">↑ UPLOAD</span>
+                        <span class="speed-val-lg" id="spd-ul">—</span>
+                      </div>
+                      <div class="meter-track"><div class="meter-fill-ul" id="spd-ul-bar" style="width:0%"></div></div>
+                    </div>
+                  </div>
+                  <div class="speed-foot-meta">
+                    <span class="tile-stat v-cyan" id="speed-egress-pill" style="max-width:none;">EGRESS: AUTO</span>
+                    <span class="stat-micro" id="speed-status-sub">HTTP DL/UL + loaded latency</span>
+                  </div>
                 </div>
-                <button class="diag-go-btn" id="btn-speed-run" onclick="runSpeedTestNow()">RUN SPEED TEST</button>
-              </div>
 
-              <div class="speed-grid">
-                <div class="speed-card">
-                  <div class="speed-lbl">DOWNLOAD THROUGHPUT</div>
-                  <div class="speed-val v-good" id="spd-dl">—</div>
-                  <div class="speed-sub">10 MB Edge Stream</div>
-                </div>
-                <div class="speed-card">
-                  <div class="speed-lbl">UPLOAD THROUGHPUT</div>
-                  <div class="speed-val v-cyan" id="spd-ul">—</div>
-                  <div class="speed-sub">4 MB Edge Stream</div>
-                </div>
-                <div class="speed-card">
-                  <div class="speed-lbl">UNLOADED / LOADED PING</div>
-                  <div class="speed-val" id="spd-lat" style="font-size:21px;">—</div>
-                  <div class="speed-sub">Baseline vs Under Load (1.1.1.1)</div>
-                </div>
-                <div class="speed-card">
-                  <div class="speed-lbl">BUFFERBLOAT GRADE</div>
-                  <div class="speed-val v-warn" id="spd-bloat">—</div>
-                  <div class="speed-sub">Queue Stability Rating (A+ to F)</div>
+                <div class="speed-right-col">
+                  <div class="info-card compact-card">
+                    <div class="card-hdr-flex" style="margin-bottom:4px;">
+                      <span>BUFFERBLOAT &amp; QUEUE STABILITY</span>
+                      <span class="verdict-chip" id="spd-bloat">—</span>
+                    </div>
+                    <div class="speed-lat-bars">
+                      <div>
+                        <div class="kv" style="margin-bottom:3px;"><span class="k">Unloaded RTT</span><span class="v v-good" id="spd-lat-unloaded">—</span></div>
+                        <div class="meter-track meter-thin"><div class="meter-fill-dl" id="spd-bar-unloaded" style="width:0%"></div></div>
+                      </div>
+                      <div>
+                        <div class="kv" style="margin-bottom:3px;"><span class="k">Loaded RTT</span><span class="v v-warn" id="spd-lat-loaded">—</span></div>
+                        <div class="meter-track meter-thin"><div class="meter-fill-warn" id="spd-bar-loaded" style="width:0%"></div></div>
+                      </div>
+                    </div>
+                    <span class="hidden" id="spd-lat">—</span>
+                  </div>
+
+                  <div class="info-card compact-card" style="flex:1;">
+                    <div class="card-hdr" style="margin-bottom:4px;">RECENT RUN COMPARISON (ETH vs WI-FI)</div>
+                    <div class="spd-history-list" id="spd-history-list"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -817,12 +877,18 @@
                 <button class="diag-go-btn" id="btn-wifi-rescan" onclick="scanWifiNow()">RE-SCAN</button>
               </div>
 
-              <div class="spark-card">
-                <div class="card-hdr-flex">
-                  <span id="wifi-graph-hdr-left">2.4 GHz CHANNEL UTILIZATION &amp; OVERLAP</span>
-                  <span class="v-cyan" id="wifi-graph-hdr-right">0 APs</span>
+              <div class="wifi-graph-split">
+                <div class="spark-card wifi-graph-main">
+                  <div class="card-hdr-flex">
+                    <span id="wifi-graph-hdr-left">2.4 GHz CHANNEL UTILIZATION &amp; OVERLAP</span>
+                    <span class="v-cyan" id="wifi-graph-hdr-right">0 APs</span>
+                  </div>
+                  <canvas id="wifi-chan-canvas" width="692" height="275"></canvas>
                 </div>
-                <canvas id="wifi-chan-canvas" width="692" height="275"></canvas>
+                <aside class="info-card wifi-graph-sidebar" id="wifi-graph-sidebar">
+                  <div class="card-hdr">SURVEYED APs (TAP TO HIGHLIGHT)</div>
+                  <div class="wifi-ap-side-list" id="wifi-graph-ap-list"></div>
+                </aside>
               </div>
             </div>
 
@@ -1022,21 +1088,24 @@
                     <button class="target-chip" data-p="CAM" onclick="setDropPrefix('CAM')">CAM-</button>
                     <button class="target-chip" data-p="SW" onclick="setDropPrefix('SW')">SW-</button>
                     <button class="target-chip" data-p="DESK" onclick="setDropPrefix('DESK')">DESK-</button>
+                    <span class="tile-stat hidden" id="audit-baseline-pill" style="margin-left:auto;max-width:190px;"></span>
                   </div>
 
-                  <table class="data-table compact-table">
-                    <thead>
-                      <tr>
-                        <th>DROP</th>
-                        <th>SWITCH / PORT</th>
-                        <th>TDR / CABLE</th>
-                        <th>LINK</th>
-                        <th>STATUS</th>
-                        <th></th>
-                      </tr>
-                    </thead>
-                    <tbody id="audit-tbody"></tbody>
-                  </table>
+                  <div class="audit-table-wrap">
+                    <table class="data-table compact-table">
+                      <thead>
+                        <tr>
+                          <th>DROP</th>
+                          <th>SWITCH / PORT</th>
+                          <th>TDR / CABLE</th>
+                          <th>LINK</th>
+                          <th>STATUS</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody id="audit-tbody"></tbody>
+                    </table>
+                  </div>
                   <div class="audit-foot" id="audit-foot">0 Saved • Ready to log W-01</div>
                 </div>
 
@@ -1807,6 +1876,7 @@
                   <div class="kv"><span class="k">Status</span><span class="v v-cyan" id="tc-status">Idle</span></div>
                   <div class="kv"><span class="k">Mode / NIC</span><span class="v" id="tc-mode-iface">—</span></div>
                 </div>
+                <div class="kv"><span class="k">Remote LAN Web PIN</span><span class="v v-amber mono" id="sys-remote-pin">—</span></div>
                 <div class="tc-field">
                   <span class="tc-lbl">TAILCAT ADDRESS</span>
                   <div class="tc-cmd-box mono" id="tc-addr">—</div>
@@ -1842,6 +1912,38 @@
           <div class="sys-btn-row" style="margin-top:4px;">
             <button class="sys-btn" onclick="closePentestGate()">Cancel</button>
             <button class="sys-btn pt-gate-confirm" onclick="confirmEnterPentestMode()">✓ AUTHORIZED — ENTER PENTEST MODE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TOUCH CONFIRMATION MODAL -->
+      <div class="sys-modal hidden" id="confirm-modal" style="z-index:60;">
+        <div class="sys-dialog confirm-dialog" id="confirm-dialog">
+          <div class="card-hdr-flex" style="border-bottom:1px solid #2b2e36;padding-bottom:6px;">
+            <span id="confirm-title" style="color:#fbbf24;font-weight:900;letter-spacing:0.6px;">CONFIRM ACTION</span>
+            <button class="mini-btn" onclick="closeConfirmModal()">✕ Close</button>
+          </div>
+          <div id="confirm-msg" style="font-size:11.5px;color:#e4e4e7;line-height:1.45;white-space:pre-line;"></div>
+          <div class="sys-btn-row" style="margin-top:4px;">
+            <button class="sys-btn confirm-btn" id="confirm-cancel-btn" onclick="closeConfirmModal()">Cancel</button>
+            <button class="sys-btn confirm-btn" id="confirm-ok-btn" onclick="acceptConfirmModal()">Confirm</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- REMOTE LAN ACCESS PIN MODAL -->
+      <div class="sys-modal hidden" id="auth-pin-modal" style="z-index:65;">
+        <div class="sys-dialog confirm-dialog" style="width:390px;">
+          <div class="card-hdr-flex" style="border-bottom:1px solid #2b2e36;padding-bottom:6px;">
+            <span style="color:#fbbf24;font-weight:900;letter-spacing:0.6px;">🔒 REMOTE ACCESS PIN</span>
+          </div>
+          <div style="font-size:11.5px;color:#d4d4d8;line-height:1.45;">
+            Enter the 6-digit PIN shown on the JackTrace screen (<span class="mono">SYS → REMOTE</span>) to unlock remote control over the LAN.
+          </div>
+          <input type="password" id="auth-pin-input" class="pin-input-box" inputmode="numeric" maxlength="16" placeholder="••••••" onkeydown="if(event.key==='Enter') submitAuthPin()">
+          <div id="auth-pin-err" style="font-size:10.5px;color:#fda4af;min-height:14px;"></div>
+          <div class="sys-btn-row">
+            <button class="sys-btn confirm-btn active" onclick="submitAuthPin()">Unlock Session</button>
           </div>
         </div>
       </div>
@@ -1884,6 +1986,20 @@
         <div class="kb-hint hidden" id="kb-hw-hint">Type on hardware keyboard • Enter to submit • Esc to cancel</div>
         <div class="kb-keys" id="kb-keys"></div>
       </div>
+
+      <!-- APP-MODE COMMAND PALETTE (Ctrl+K / Cmd+K) -->
+      <div class="cmdp-overlay hidden" id="cmd-palette-modal" onclick="if(event.target===this) closeCmdPalette()">
+        <div class="cmdp-box">
+          <div class="cmdp-head">
+            <span class="cmdp-k">⌘K</span>
+            <input type="text" id="cmd-palette-input" class="cmdp-input" placeholder="Jump to view, action, host IP, or saved drop..." oninput="renderCmdPaletteResults()" onkeydown="onCmdPaletteKey(event)">
+            <button class="mini-btn" onclick="closeCmdPalette()">ESC</button>
+          </div>
+          <div class="cmdp-list" id="cmd-palette-list"></div>
+        </div>
+      </div>
+
+      <div class="toast-host" id="toast-host" aria-live="polite"></div>
     </main>
 
     <!-- Bench Controls Bar (Hidden automatically on 800x480 touchscreen or ?kiosk=1) -->
@@ -1923,6 +2039,6 @@
     <pre class="json-drawer hidden" id="json-drawer"></pre>
   </div>
 
-  <script src="/static/app.js?v=5.9"></script>
+  <script src="/static/app.js?v=6.2"></script>
 </body>
 </html>

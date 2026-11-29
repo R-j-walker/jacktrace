@@ -287,10 +287,21 @@ def set_dsi_flipped(
         return False, str(exc)
 
 
-def read_overlayfs_state() -> Tuple[bool, bool]:
+_overlayfs_cache: Optional[Tuple[bool, bool]] = None
+
+
+def invalidate_overlayfs_cache() -> None:
+    global _overlayfs_cache
+    _overlayfs_cache = None
+
+
+def read_overlayfs_state(force_refresh: bool = False) -> Tuple[bool, bool]:
     """Return (overlayfs_active_now, overlayfs_enabled_for_next_boot)."""
+    global _overlayfs_cache
     if os.name == "nt":
         return False, False
+    if _overlayfs_cache is not None and not force_refresh:
+        return _overlayfs_cache
     active_now = False
     try:
         mounts = Path("/proc/mounts").read_text(encoding="utf-8", errors="ignore")
@@ -315,7 +326,8 @@ def read_overlayfs_state() -> Tuple[bool, bool]:
             next_boot = proc.stdout.strip() == "0"
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         pass
-    return active_now, next_boot
+    _overlayfs_cache = (active_now, next_boot)
+    return _overlayfs_cache
 
 
 def set_overlayfs_enabled(enable: bool) -> Tuple[bool, str]:
@@ -332,6 +344,7 @@ def set_overlayfs_enabled(enable: bool) -> Tuple[bool, str]:
             check=False,
         )
         if proc.returncode == 0:
+            invalidate_overlayfs_cache()
             lbl = "Read-Only OverlayFS enabled" if enable else "Read-Only OverlayFS disabled"
             return True, f"{lbl} (reboot Pi to apply)"
         detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()

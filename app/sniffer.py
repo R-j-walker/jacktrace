@@ -60,8 +60,8 @@ class PassiveL2Sniffer:
         self._arp_ip_macs: Dict[str, Set[str]] = {}
 
         # Milestone 3: Deep L2 forensics (STP/RSTP, Broadcast/Multicast PPS, IPv6 RA)
-        self._bcast_ts: Deque[float] = deque()
-        self._mcast_ts: Deque[float] = deque()
+        self._bcast_ts: Deque[float] = deque(maxlen=5000)
+        self._mcast_ts: Deque[float] = deque(maxlen=5000)
         self._stp_info: Dict[str, Any] = {}
         self._ipv6_ra: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self._exposure = PassiveExposureMonitor()
@@ -86,6 +86,9 @@ class PassiveL2Sniffer:
 
     def stop(self) -> None:
         self._stop_event.set()
+        t = self._thread
+        if t and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=1.0)
         with self._lock:
             self._close_pcap_locked()
 
@@ -206,7 +209,7 @@ class PassiveL2Sniffer:
         with sock:
             while not self._stop_event.is_set():
                 try:
-                    frame, ancdata, _flags, addr = sock.recvmsg(4096, 1024)
+                    frame, ancdata, _flags, addr = sock.recvmsg(9216, 1024)
                 except socket.timeout:
                     # Check pcap expiry even if quiet
                     with self._lock:
@@ -295,9 +298,10 @@ class PassiveL2Sniffer:
                 with self._lock:
                     self._arp_frames_checked += 1
                     if spa != "0.0.0.0" and not spa.startswith("169.254."):
-                        s_set = self._arp_ip_macs.setdefault(spa, set())
-                        if len(s_set) < 6:
-                            s_set.add(sha)
+                        if spa in self._arp_ip_macs or len(self._arp_ip_macs) < 2048:
+                            s_set = self._arp_ip_macs.setdefault(spa, set())
+                            if len(s_set) < 6:
+                                s_set.add(sha)
             return
 
         # Check IPv4 (0x0800) for passive exposure & cleartext leaks
@@ -316,14 +320,15 @@ class PassiveL2Sniffer:
                     src_ipv6_str = socket.inet_ntop(socket.AF_INET6, frame[offset + 8 : offset + 24])
                     key = (src_mac_str, src_ipv6_str)
                     with self._lock:
-                        prev = self._ipv6_ra.get(key)
-                        cnt = (int(prev["count"]) + 1) if prev else 1
-                        self._ipv6_ra[key] = {
-                            "src_mac": src_mac_str,
-                            "src_ipv6": src_ipv6_str,
-                            "router_lifetime_s": lifetime_s,
-                            "count": cnt,
-                        }
+                        if key in self._ipv6_ra or len(self._ipv6_ra) < 256:
+                            prev = self._ipv6_ra.get(key)
+                            cnt = (int(prev["count"]) + 1) if prev else 1
+                            self._ipv6_ra[key] = {
+                                "src_mac": src_mac_str,
+                                "src_ipv6": src_ipv6_str,
+                                "router_lifetime_s": lifetime_s,
+                                "count": cnt,
+                            }
             elif next_hdr in (6, 17):
                 self._exposure.inspect_ipv6(frame[offset:], src_mac)
             return

@@ -101,6 +101,8 @@ class SerialConsoleManager:
         self._buffer = ""
         self._demo_line = ""
         self._demo_priv = False
+        self._cached_ports: List[SerialPortInfo] = []
+        self._ports_ts: float = 0.0
 
     def set_event_loop(self, loop: Optional[asyncio.AbstractEventLoop]) -> None:
         self._loop = loop
@@ -353,11 +355,32 @@ class SerialConsoleManager:
             loop = self._loop
         if loop and not loop.is_closed():
             for q in subs:
-                loop.call_soon_threadsafe(lambda queue=q: queue.put_nowait({"type": "clear"}))
+                def _put_clr(queue=q):
+                    if queue.full():
+                        try:
+                            queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            pass
+                    try:
+                        queue.put_nowait({"type": "clear"})
+                    except asyncio.QueueFull:
+                        pass
+                loop.call_soon_threadsafe(_put_clr)
         self._on_change()
 
-    def snapshot(self, demo_mode: bool = False, refresh_ports: bool = False) -> SerialConsoleState:
-        ports = list_serial_ports(demo_mode=demo_mode) if (refresh_ports or not self._connected) else []
+    def snapshot(
+        self,
+        demo_mode: bool = False,
+        refresh_ports: bool = False,
+        include_output: bool = True,
+    ) -> SerialConsoleState:
+        now_m = time.monotonic()
+        if refresh_ports or self._ports_ts == 0.0 or (now_m - self._ports_ts) >= 10.0:
+            ports = list_serial_ports(demo_mode=demo_mode)
+            self._cached_ports = ports
+            self._ports_ts = now_m
+        else:
+            ports = list(self._cached_ports)
         with self._lock:
             if not ports and self._port:
                 ports = [SerialPortInfo(device=self._port, description=self._port)]
@@ -371,7 +394,7 @@ class SerialConsoleManager:
                 status=self._status,
                 error=self._error,
                 ports=ports,
-                recent_output=self._buffer[-_SNAPSHOT_TAIL_CHARS:],
+                recent_output=(self._buffer[-_SNAPSHOT_TAIL_CHARS:] if include_output else ""),
             )
 
     def shutdown(self) -> None:

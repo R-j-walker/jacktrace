@@ -572,10 +572,11 @@ class WifiSurveyManager:
         self._on_change()
 
         async def _loop() -> None:
+            my_task = asyncio.current_task()
             seq = 0
             cur_dbm_walk = float(base_dbm)
             try:
-                while seq < 300 and self.state.walk.running:
+                while seq < 300 and self.state.walk.running and self._walk_task is my_task:
                     seq += 1
                     ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
                     dbm_val: Optional[int] = None
@@ -618,7 +619,7 @@ class WifiSurveyManager:
                         if elapsed < interval:
                             await asyncio.sleep(interval - elapsed)
 
-                    if not self.state.walk.running:
+                    if not self.state.walk.running or self._walk_task is not my_task:
                         break
 
                     samples = list(self.state.walk.samples)
@@ -652,8 +653,10 @@ class WifiSurveyManager:
             except asyncio.CancelledError:
                 pass
             finally:
-                self.state.walk.running = False
-                self._on_change()
+                if self._walk_task is my_task:
+                    self._walk_task = None
+                    self.state.walk.running = False
+                    self._on_change()
 
         self._walk_task = asyncio.create_task(_loop())
 

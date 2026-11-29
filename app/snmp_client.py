@@ -1,8 +1,11 @@
 import asyncio
 import json
+import os
 import random
 import re
 import socket
+import struct
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -247,7 +250,13 @@ class SnmpSwitchManager:
         self._community = clean
         try:
             self._settings_path.parent.mkdir(parents=True, exist_ok=True)
-            self._settings_path.write_text(json.dumps({"community": clean}, indent=2), encoding="utf-8")
+            fd, tmp_path = tempfile.mkstemp(prefix=".snmp_", suffix=".tmp", dir=str(self._settings_path.parent))
+            os.close(fd)
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"community": clean}, indent=2))
+            if os.name != "nt":
+                os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, self._settings_path)
         except OSError:
             pass
         return clean

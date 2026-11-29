@@ -46,6 +46,86 @@ let kbCallback = null;
 let wifiSurveyRows = [];
 let wifiClientSavedRows = [];
 let wifiClientAvailRows = [];
+let auditRecentRows = [];
+let printerDevRows = [];
+let confirmCallback = null;
+const _renderSigs = {};
+let highlightedWifiBssid = '';
+let cmdPaletteItems = [];
+let cmdPaletteActiveIdx = 0;
+
+let speedRunHistory = (() => {
+  try {
+    const raw = sessionStorage.getItem('jt_speed_history');
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+})();
+
+function sizeCanvasForDpr(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(200, Math.round(rect.width || canvas.clientWidth || parseInt(canvas.getAttribute('width') || '692', 10)));
+  const h = Math.max(110, Math.round(rect.height || canvas.clientHeight || parseInt(canvas.getAttribute('height') || '190', 10)));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const bw = Math.round(w * dpr);
+  const bh = Math.round(h * dpr);
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function copyToClipboard(text, label = 'Copied') {
+  const val = String(text || '').trim();
+  if (!val || val === '—') {
+    showToast('Nothing to copy yet', 'warn');
+    return;
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(val).then(
+      () => showToast(`${label}: ${val}`, 'ok', 2000),
+      () => showToast(`${label}: ${val}`, 'info', 2200)
+    );
+  } else {
+    showToast(`${label}: ${val}`, 'info', 2200);
+  }
+}
+
+function hasChanged(key, obj) {
+  const sig = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  if (_renderSigs[key] === sig) return false;
+  _renderSigs[key] = sig;
+  return true;
+}
+
+function setQrSrc(imgEl, uri) {
+  if (!imgEl || !uri) return;
+  if (imgEl.dataset.qr !== uri) {
+    imgEl.dataset.qr = uri;
+    imgEl.src = uri;
+  }
+}
+
+function showToast(message, type = 'info', durationMs = 2800) {
+  const host = document.getElementById('toast-host');
+  if (!host || !message) return;
+  const el = document.createElement('div');
+  const cls = type === 'ok' ? 'toast-ok' : (type === 'warn' ? 'toast-warn' : (type === 'err' ? 'toast-err' : ''));
+  el.className = `jt-toast ${cls}`;
+  el.textContent = String(message);
+  host.appendChild(el);
+  while (host.children.length > 3) {
+    host.removeChild(host.firstChild);
+  }
+  setTimeout(() => {
+    if (el.parentNode) el.parentNode.removeChild(el);
+  }, durationMs);
+}
 
 const params = new URLSearchParams(window.location.search);
 if (params.get('kiosk') === '1') {
@@ -59,11 +139,119 @@ function esc(s) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
+
+function openConfirmModal({ title, message, confirmText = 'Confirm', danger = true, onConfirm }) {
+  confirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
+  const titleEl = document.getElementById('confirm-title');
+  const msgEl = document.getElementById('confirm-msg');
+  const okBtn = document.getElementById('confirm-ok-btn');
+  const dlg = document.getElementById('confirm-dialog');
+  if (titleEl) titleEl.textContent = title || 'CONFIRM ACTION';
+  if (msgEl) msgEl.textContent = message || '';
+  if (okBtn) {
+    okBtn.textContent = confirmText;
+    okBtn.className = 'sys-btn confirm-btn ' + (danger ? 'sys-danger' : 'active');
+  }
+  if (dlg) dlg.classList.toggle('pt-gate-dialog', Boolean(danger));
+  const modal = document.getElementById('confirm-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closeConfirmModal() {
+  confirmCallback = null;
+  const modal = document.getElementById('confirm-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function acceptConfirmModal() {
+  const cb = confirmCallback;
+  closeConfirmModal();
+  if (cb) cb();
+}
+
+function openAuthPinModal(msg = '') {
+  const m = document.getElementById('auth-pin-modal');
+  const inp = document.getElementById('auth-pin-input');
+  const err = document.getElementById('auth-pin-err');
+  if (err) err.textContent = msg;
+  if (m) m.classList.remove('hidden');
+  if (inp) {
+    inp.value = '';
+    setTimeout(() => inp.focus(), 50);
+  }
+}
+
+async function submitAuthPin() {
+  const inp = document.getElementById('auth-pin-input');
+  const err = document.getElementById('auth-pin-err');
+  const pin = (inp ? inp.value : '').trim();
+  if (!pin) {
+    if (err) err.textContent = 'Enter the 6-digit PIN';
+    return;
+  }
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin })
+    });
+    if (res.ok) {
+      const m = document.getElementById('auth-pin-modal');
+      if (m) m.classList.add('hidden');
+      if (err) err.textContent = '';
+      await checkAuthStatus();
+      fetch('/api/snapshot').then(r => r.ok ? r.json() : null).then(d => { if (d) renderSnapshot(d); }).catch(() => {});
+      connectWs();
+      return;
+    }
+    const payload = await res.json().catch(() => ({}));
+    if (err) err.textContent = payload.detail || `Unlock failed (${res.status})`;
+  } catch (_) {
+    if (err) err.textContent = 'Network error — retry';
+  }
+}
+
+async function checkAuthStatus() {
+  try {
+    const res = await fetch('/api/auth/status');
+    if (!res.ok) return { authenticated: true };
+    const st = await res.json();
+    const pinEl = document.getElementById('sys-remote-pin');
+    if (pinEl && st.pin) pinEl.textContent = st.pin;
+    if (!st.authenticated && st.pin_required) {
+      openAuthPinModal('');
+    }
+    return st;
+  } catch (_) {
+    return { authenticated: true };
+  }
+}
+
+function toggleToolsDrawer() {
+  const d = document.getElementById('tools-drawer');
+  if (d) d.classList.toggle('hidden');
+}
+
+function closeToolsDrawer() {
+  const d = document.getElementById('tools-drawer');
+  if (d) d.classList.add('hidden');
+}
+
+document.addEventListener('click', (ev) => {
+  const drawer = document.getElementById('tools-drawer');
+  const btn = document.getElementById('rail-tools');
+  if (!drawer || drawer.classList.contains('hidden')) return;
+  if (!drawer.contains(ev.target) && (!btn || !btn.contains(ev.target))) {
+    drawer.classList.add('hidden');
+  }
+});
 
 function nav(viewId) {
   currentView = viewId;
+  closeToolsDrawer();
   const allViews = [
     'home', 'autotest', 'sw', 'link', 'diag', 'scan', 'wifi', 'sec', 'audit', 'serial',
     'pt-hub', 'pt-recon', 'pt-sniff', 'pt-nac', 'pt-wifi'
@@ -96,22 +284,26 @@ function nav(viewId) {
     const r = document.getElementById(id);
     if (r) r.classList.toggle('active', id === railMap[viewId]);
   });
+  const toolsBtn = document.getElementById('rail-tools');
+  if (toolsBtn) {
+    toolsBtn.classList.toggle('active', ['scan', 'sec', 'serial', 'autotest'].includes(viewId));
+  }
   const titles = {
     home: 'LIVE WORKBENCH',
-    autotest: 'AUTOTEST CHECKLIST',
-    sw: 'SWITCH & PORT ANALYZER',
+    autotest: 'AUTOTEST',
+    sw: 'SWITCH & PORT',
     link: 'CABLE TDR & PHY',
-    diag: 'SPEED & PATH DIAGNOSTICS',
-    scan: 'SUBNET HOST DISCOVERY',
-    wifi: 'WI-FI SITE SURVEY',
-    sec: 'SECURITY, L2 & CAPTURE',
-    audit: 'AUDIT LOG & REPORTS',
-    serial: 'SERIAL SWITCH CONSOLE',
-    'pt-hub': 'PENTEST COMMAND HUB',
-    'pt-recon': 'ACTIVE RECON & PROFILES',
-    'pt-sniff': 'PASSIVE SNIFF & STREAM',
-    'pt-nac': 'NAC, TAP & MAC IDENTITY',
-    'pt-wifi': 'EXTERNAL WI-FI & ROGUE AP'
+    diag: 'SPEED & PATH',
+    scan: 'SUBNET HOSTS',
+    wifi: 'WI-FI SPECTRUM',
+    sec: 'SECURITY & TAP',
+    audit: 'AUDIT & SYNC',
+    serial: 'SERIAL CONSOLE',
+    'pt-hub': 'PENTEST HUB',
+    'pt-recon': 'ACTIVE RECON',
+    'pt-sniff': 'PASSIVE SNIFF',
+    'pt-nac': 'NAC & TAP',
+    'pt-wifi': 'WI-FI & ROGUE AP'
   };
   document.getElementById('top-title').textContent = titles[viewId] || 'JACKTRACE';
   if (viewId === 'serial') {
@@ -121,12 +313,16 @@ function nav(viewId) {
       const term = document.getElementById('serial-term');
       if (term) term.scrollTop = term.scrollHeight;
     });
+  } else {
+    disconnectSerialWs();
+  }
+  if (latestSnap) {
+    renderActiveView(latestSnap);
   }
   if (viewId === 'diag' && latestSnap && latestSnap.diagnostics) {
     requestAnimationFrame(() => renderPingCanvas(latestSnap.diagnostics.ping));
   }
   if (viewId === 'wifi' && latestSnap && latestSnap.wifi) {
-    renderWifiView(latestSnap.wifi);
     if (!wifiAutoScannedOnce && (!latestSnap.wifi.networks || !latestSnap.wifi.networks.length) && !latestSnap.wifi.scanning && !latestSnap.wifi.ap_mode_blocked) {
       wifiAutoScannedOnce = true;
       scanWifiNow();
@@ -213,27 +409,34 @@ function renderAutoTestView(s) {
     </div>
   `;
 
-  document.getElementById('at-grid').innerHTML = cardsHtml + eighthCard;
+  const gridHtml = cardsHtml + eighthCard;
+  if (hasChanged('at-grid', gridHtml)) {
+    document.getElementById('at-grid').innerHTML = gridHtml;
+  }
 }
 
 function renderFaceplate(sw, blink) {
   const grid = document.getElementById('fp-grid');
+  if (!grid) return;
   const card = grid.closest('.faceplate-card');
   const total = (sw.panel && sw.panel.total_ports) ? sw.panel.total_ports : 24;
   const target = sw.detected && sw.panel ? sw.panel.port_number : null;
   const peers = new Set((sw.panel && sw.panel.active_peer_ports) || []);
 
-  document.getElementById('fp-title').textContent = `${total}-PORT PANEL MAP`;
+  const fpTitle = document.getElementById('fp-title');
+  if (fpTitle) fpTitle.textContent = `${total}-PORT PANEL MAP`;
   grid.classList.remove('cols-8', 'cols-12', 'cols-24');
   if (card) card.classList.toggle('wide-48', total > 24);
 
   const blinkTag = document.getElementById('fp-blink-tag');
-  if (blink.active) {
-    blinkTag.textContent = `● ${blink.phase} (${blink.remaining_seconds}s)`;
-    blinkTag.classList.add('active');
-  } else {
-    blinkTag.textContent = 'LED: NORMAL';
-    blinkTag.classList.remove('active');
+  if (blinkTag) {
+    if (blink.active) {
+      blinkTag.textContent = `● ${blink.phase} (${blink.remaining_seconds}s)`;
+      blinkTag.classList.add('active');
+    } else {
+      blinkTag.textContent = 'LED: NORMAL';
+      blinkTag.classList.remove('active');
+    }
   }
 
   let targetCls = 'target';
@@ -243,10 +446,11 @@ function renderFaceplate(sw, blink) {
     else if (blink.phase.includes('OFF')) targetCls = 'target-off';
   }
 
+  const fpFoot = document.getElementById('fp-footer');
   let cells = [];
   if (total === 8) {
     grid.classList.add('cols-8');
-    document.getElementById('fp-footer').innerHTML = '<span>Single Row (Ports 1–8)</span><span></span>';
+    if (fpFoot) fpFoot.textContent = 'Single Row (01–08)';
     for (let p = 1; p <= 8; p++) {
       const cls = (p === target) ? targetCls : (peers.has(p) ? 'peer' : '');
       cells.push(`<div class="rj-cell ${cls}">${p}</div>`);
@@ -254,7 +458,7 @@ function renderFaceplate(sw, blink) {
   } else {
     const cols = Math.min(24, Math.max(8, Math.floor(total / 2)));
     grid.classList.add(cols === 8 ? 'cols-8' : (cols > 12 ? 'cols-24' : 'cols-12'));
-    document.getElementById('fp-footer').innerHTML = `<span>Top: Odd (01–${String(total - 1).padStart(2, '0')})</span><span>Bot: Even (02–${String(total).padStart(2, '0')})</span>`;
+    if (fpFoot) fpFoot.textContent = `Top: Odd (01–${String(total - 1).padStart(2, '0')}) · Bot: Even (02–${String(total).padStart(2, '0')})`;
     for (const start of [1, 2]) {
       for (let c = 0; c < cols; c++) {
         const p = start + c * 2;
@@ -264,7 +468,10 @@ function renderFaceplate(sw, blink) {
       }
     }
   }
-  grid.innerHTML = cells.join('');
+  const fpHtml = cells.join('');
+  if (hasChanged('fp-grid', fpHtml)) {
+    grid.innerHTML = fpHtml;
+  }
 }
 
 function renderTdrSection(s) {
@@ -272,6 +479,14 @@ function renderTdrSection(s) {
   const link = s.link;
   const pBanner = document.getElementById('pair-banner');
   const pChip = document.getElementById('pair-chip');
+
+  const curNvp = tdr.nvp_pct || 69.0;
+  const b5e = document.getElementById('tdr-nvp-cat5e');
+  const b6 = document.getElementById('tdr-nvp-cat6');
+  const b6a = document.getElementById('tdr-nvp-cat6a');
+  if (b5e) b5e.classList.toggle('active', Math.abs(curNvp - 69.0) < 0.2);
+  if (b6) b6.classList.toggle('active', Math.abs(curNvp - 72.0) < 0.2);
+  if (b6a) b6a.classList.toggle('active', Math.abs(curNvp - 76.0) < 0.2);
 
   const tdrSupported = tdr.supported !== false && (!s.system || !s.system.capabilities || s.system.capabilities.supports_tdr !== false);
   const hasTdr = tdr.pairs && tdr.pairs.length === 4;
@@ -286,7 +501,7 @@ function renderTdrSection(s) {
   } else {
     document.getElementById('pair-banner-title').textContent = link.pair_diagnostic_note;
     document.getElementById('pair-banner-sub').textContent = tdrSupported
-      ? 'Tap PULSE HARDWARE TDR below to measure all 4 pairs (works on dead or live sockets)'
+      ? 'Tap PULSE TDR above to measure all 4 pairs (works on dead or live sockets)'
       : (tdr.summary || `Hardware TDR unsupported on ${link.iface} — showing active link speed & 20-Pkt Stress`);
     pBanner.classList.toggle('warn', link.pair_downshift_suspected);
     const lv = !link.carrier_up ? 'UNPROBED' : (link.pair_downshift_suspected ? 'WARN' : 'PASS');
@@ -298,14 +513,14 @@ function renderTdrSection(s) {
   if (btnTdr) btnTdr.disabled = !tdrSupported;
   document.getElementById('btn-tdr-title').textContent = !tdrSupported
     ? 'NO HW TDR'
-    : (tdr.running ? 'PULSING...' : 'PULSE TDR');
+    : (tdr.running ? 'PULSING...' : '⚡ PULSE');
 
   const swatches = ['sw-ora', 'sw-grn', 'sw-blu', 'sw-brn'];
   const defaultSpecs = [
-    { pair_name: 'Pair A', pins: 'Pins 1–2', wire_colors: 'White/Orange • Orange' },
-    { pair_name: 'Pair B', pins: 'Pins 3–6', wire_colors: 'White/Green • Green' },
-    { pair_name: 'Pair C', pins: 'Pins 4–5', wire_colors: 'Blue • White/Blue' },
-    { pair_name: 'Pair D', pins: 'Pins 7–8', wire_colors: 'White/Brown • Brown' }
+    { pair_name: 'Pair A', pins: 'Pins 1–2', wire_colors: 'White/Orange' },
+    { pair_name: 'Pair B', pins: 'Pins 3–6', wire_colors: 'White/Green' },
+    { pair_name: 'Pair C', pins: 'Pins 4–5', wire_colors: 'Blue' },
+    { pair_name: 'Pair D', pins: 'Pins 7–8', wire_colors: 'White/Brown' }
   ];
 
   let maxScaleM = 40.0;
@@ -323,65 +538,53 @@ function renderTdrSection(s) {
   const rowsHtml = (hasTdr ? tdr.pairs : defaultSpecs).map((p, idx) => {
     let fillCls = 'tdr-fill-ok';
     let pct = 0;
-    let barTxt = '';
     let statTxt = '';
-    let statCol = 'v-good';
+    let pillCls = 'ok';
     let trackFault = false;
 
     if (hasTdr) {
       if (p.status === 'OK') {
         fillCls = 'tdr-fill-ok';
         pct = p.distance_m ? Math.min(92, Math.max(20, Math.round((p.distance_m / maxScaleM) * 100))) : 88;
-        barTxt = p.detail;
-        statTxt = 'PASS • 100Ω';
-        statCol = 'v-good';
+        statTxt = p.distance_m !== null && p.distance_m !== undefined ? `PASS · ${p.distance_m}m` : 'PASS · 100Ω';
+        pillCls = 'ok';
       } else if (p.status === 'OPEN') {
         const isFault = tdr.overall_verdict === 'FAIL';
         fillCls = isFault ? 'tdr-fill-bad' : 'tdr-fill-open';
         trackFault = isFault;
         pct = p.distance_m !== null ? Math.min(90, Math.max(8, Math.round((p.distance_m / maxScaleM) * 100))) : 45;
-        barTxt = p.detail;
-        statTxt = p.distance_m !== null ? `OPEN @ ${p.distance_m}m` : 'OPEN';
-        statCol = isFault ? 'v-bad' : 'v-warn';
+        statTxt = p.distance_m !== null ? `OPEN · ${p.distance_m}m` : 'OPEN';
+        pillCls = isFault ? 'bad' : 'warn';
       } else {
         fillCls = 'tdr-fill-bad';
         trackFault = true;
         pct = p.distance_m !== null ? Math.min(90, Math.max(12, Math.round((p.distance_m / maxScaleM) * 100))) : 40;
-        barTxt = p.detail;
-        statTxt = p.status;
-        statCol = 'v-bad';
+        statTxt = p.distance_m !== null ? `${p.status} · ${p.distance_m}m` : p.status;
+        pillCls = 'bad';
       }
     } else {
       if (!link.carrier_up) {
         pct = 0;
-        barTxt = tdrSupported ? 'Tap PULSE HARDWARE TDR to measure dead cable' : 'No carrier detected on Ethernet port';
         statTxt = 'NO CARRIER';
-        statCol = '';
+        pillCls = '';
       } else if (link.speed_mbps >= 1000) {
         pct = 100;
-        const spdLbl = link.speed_mbps >= 2500 ? `${(link.speed_mbps / 1000).toFixed(1)}GBASE-T` : '1000BASE-T';
-        barTxt = tdrSupported
-          ? `Active ${spdLbl} (Pulse TDR for length)`
-          : `Active ${spdLbl} (4 pairs verified)`;
         statTxt = link.speed_mbps >= 2500 ? `${(link.speed_mbps / 1000).toFixed(1)}G ACTIVE` : '1G ACTIVE';
-        statCol = 'v-good';
+        pillCls = 'ok';
       } else if (link.speed_mbps === 100 && idx < 2) {
         pct = 85;
-        barTxt = 'Active 100BASE-TX Pair';
         statTxt = '100M OK';
-        statCol = 'v-good';
+        pillCls = 'ok';
       } else if (link.pair_downshift_suspected) {
         fillCls = 'tdr-fill-bad';
         trackFault = true;
         pct = 45;
-        barTxt = 'Suspected Open — Pulse TDR for meter distance!';
         statTxt = 'FAULT?';
-        statCol = 'v-bad';
+        pillCls = 'bad';
       } else {
         pct = 0;
-        barTxt = 'Idle on 100BASE-TX';
         statTxt = 'UNUSED';
-        statCol = '';
+        pillCls = '';
       }
     }
 
@@ -395,13 +598,14 @@ function renderTdrSection(s) {
       </div>
       <div class="tdr-track ${trackFault ? 'fault' : ''}">
         <div class="${fillCls}" style="width:${pct}%"></div>
-        <span class="tdr-bar-txt">${esc(barTxt)}</span>
       </div>
-      <div class="tdr-stat ${statCol}">${esc(statTxt)}</div>
+      <div class="tdr-stat"><span class="tdr-stat-pill ${pillCls}">${esc(statTxt)}</span></div>
     </div>`;
   }).join('');
 
-  document.getElementById('tdr-rows').innerHTML = rowsHtml;
+  if (hasChanged('tdr-rows', rowsHtml)) {
+    document.getElementById('tdr-rows').innerHTML = rowsHtml;
+  }
 }
 
 function setLinkTab(tab) {
@@ -412,6 +616,10 @@ function setLinkTab(tab) {
     if (btn) btn.classList.toggle('active', t === linkActiveTab);
     if (pane) pane.classList.toggle('hidden', t !== linkActiveTab);
   });
+  const nvpBar = document.getElementById('tdr-nvp-bar');
+  const topActs = document.getElementById('tdr-top-acts');
+  if (nvpBar) nvpBar.classList.toggle('hidden', linkActiveTab !== 'tdr');
+  if (topActs) topActs.classList.toggle('hidden', linkActiveTab !== 'tdr');
 }
 
 function resetPhyErrors() {
@@ -588,7 +796,10 @@ function renderWiremapSection(s) {
     }
   }
 
-  svg.innerHTML = parts.join('');
+  const wmSvgHtml = parts.join('');
+  if (hasChanged('wm-svg', wmSvgHtml)) {
+    svg.innerHTML = wmSvgHtml;
+  }
 }
 
 function resolvedGateway(s) {
@@ -624,9 +835,7 @@ function updateTargetChipUI(containerId, selectedKey, customVal) {
 function renderPingCanvas(ping) {
   const canvas = document.getElementById('ping-canvas');
   if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
+  const { ctx, w, h } = sizeCanvasForDpr(canvas);
   ctx.clearRect(0, 0, w, h);
 
   const samples = (ping && ping.samples) || [];
@@ -792,24 +1001,63 @@ function renderDiagnosticsView(s) {
   }
 
   document.getElementById('speed-status-title').textContent = spd.running
-    ? `Testing via ${spd.egress_iface || 'WAN'} (${spd.egress_ip || '—'})...`
-    : `Cloudflare Edge • ${spd.status || 'Ready'}`;
-  const viaTxt = (spd.egress_iface && spd.egress_iface !== '—') ? ` • Via ${spd.egress_iface} (${spd.egress_ip || '—'})` : '';
+    ? `Testing ${spd.egress_iface || 'WAN'}...`
+    : (spd.status || 'Ready');
+  const viaTxt = (spd.egress_iface && spd.egress_iface !== '—') ? `Via ${spd.egress_iface} (${spd.egress_ip || '—'})` : 'Auto Egress';
   document.getElementById('speed-status-sub').textContent = spd.completed_at
-    ? `Last Run: ${spd.completed_at}${viaTxt}`
-    : `Measures HTTP DL/UL throughput plus loaded latency spike${viaTxt}`;
+    ? `${spd.completed_at} · ${viaTxt}`
+    : `Measures HTTP DL/UL + loaded latency · ${viaTxt}`;
   const btnSpd = document.getElementById('btn-speed-run');
-  btnSpd.textContent = spd.running ? 'TESTING WAN...' : 'RUN SPEED TEST';
+  btnSpd.textContent = spd.running ? 'TESTING WAN...' : '▶ RUN SPEED TEST';
   btnSpd.classList.toggle('running', Boolean(spd.running));
 
-  document.getElementById('spd-dl').textContent = spd.download_mbps !== null && spd.download_mbps !== undefined ? `${spd.download_mbps} Mbps` : '—';
-  document.getElementById('spd-ul').textContent = spd.upload_mbps !== null && spd.upload_mbps !== undefined ? `${spd.upload_mbps} Mbps` : '—';
-  document.getElementById('spd-lat').textContent = (spd.unloaded_ms !== null && spd.unloaded_ms !== undefined)
-    ? `${spd.unloaded_ms} → ${spd.loaded_ms ?? spd.unloaded_ms} ms`
+  const dlVal = spd.download_mbps;
+  const ulVal = spd.upload_mbps;
+  document.getElementById('spd-dl').textContent = dlVal !== null && dlVal !== undefined ? `${dlVal} Mbps` : '—';
+  document.getElementById('spd-ul').textContent = ulVal !== null && ulVal !== undefined ? `${ulVal} Mbps` : '—';
+  const dlBar = document.getElementById('spd-dl-bar');
+  const ulBar = document.getElementById('spd-ul-bar');
+  if (dlBar) dlBar.style.width = `${dlVal ? Math.min(100, Math.max(3, Math.round((dlVal / 1000) * 100))) : 0}%`;
+  if (ulBar) ulBar.style.width = `${ulVal ? Math.min(100, Math.max(3, Math.round((ulVal / 500) * 100))) : 0}%`;
+
+  const unl = spd.unloaded_ms;
+  const lod = spd.loaded_ms;
+  const unlEl = document.getElementById('spd-lat-unloaded');
+  const lodEl = document.getElementById('spd-lat-loaded');
+  const unlBar = document.getElementById('spd-bar-unloaded');
+  const lodBar = document.getElementById('spd-bar-loaded');
+  if (unlEl) unlEl.textContent = unl !== null && unl !== undefined ? `${unl} ms` : '—';
+  if (lodEl) {
+    if (lod !== null && lod !== undefined) {
+      const delta = unl !== null && unl !== undefined ? (lod - unl).toFixed(1) : null;
+      lodEl.textContent = delta !== null ? `${lod} ms (+${delta} ms)` : `${lod} ms`;
+    } else {
+      lodEl.textContent = '—';
+    }
+  }
+  if (unlBar) unlBar.style.width = `${unl ? Math.min(100, Math.max(4, Math.round((unl / 120) * 100))) : 0}%`;
+  if (lodBar) lodBar.style.width = `${lod ? Math.min(100, Math.max(4, Math.round((lod / 120) * 100))) : 0}%`;
+
+  document.getElementById('spd-lat').textContent = (unl !== null && unl !== undefined)
+    ? `${unl} → ${lod ?? unl} ms`
     : '—';
   const bloatEl = document.getElementById('spd-bloat');
-  bloatEl.textContent = spd.bufferbloat_grade || '—';
-  bloatEl.className = 'speed-val ' + (['A+', 'A'].includes(spd.bufferbloat_grade) ? 'v-good' : (spd.bufferbloat_grade === 'B' ? 'v-cyan' : 'v-warn'));
+  const bGrade = spd.bufferbloat_grade || '—';
+  bloatEl.textContent = bGrade !== '—' ? `GRADE ${bGrade}` : '—';
+  setVerdictClass(bloatEl, ['A+', 'A'].includes(bGrade) ? 'PASS' : (bGrade === 'B' ? 'WARN' : (bGrade === '—' ? 'WAIT' : 'FAIL')));
+
+  recordSpeedRunHistory(spd);
+  const histEl = document.getElementById('spd-history-list');
+  if (histEl) {
+    const histHtml = speedRunHistory.length
+      ? speedRunHistory.map((r, idx) => `<div class="spd-hist-row ${idx === 0 ? 'latest' : ''}">
+          <span class="${String(r.iface).startsWith('wl') ? 'v-cyan' : 'v-amber'}">${esc(r.iface)} (${esc(r.time)})</span>
+          <span>${r.dl}↓ / ${r.ul}↑</span>
+          <span class="${['A+', 'A'].includes(r.grade) ? 'v-good' : 'v-warn'}">BB ${esc(r.grade)}</span>
+        </div>`).join('')
+      : '<div style="font-size:10px;color:#71717a;padding:6px 2px;">Run ETH and Wi-Fi speed tests to compare uplinks side by side.</div>';
+    if (hasChanged('spd-history-list', histHtml)) histEl.innerHTML = histHtml;
+  }
 
   // Update iperf3 pane
   const savedTargets = ipf.saved_targets || ['192.168.0.1'];
@@ -871,22 +1119,26 @@ function renderScanView(scan) {
 
   const tbody = document.getElementById('scan-tbody');
   if (!slice.length) {
-    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#71717a;padding:26px;">${
-      scan.scanning ? 'Sweeping local /24 subnet via ARP, rDNS, NetBIOS & TCP probes...' : 'Tap SWEEP /24 above to discover active hosts on this subnet.'
-    }</td></tr>`;
+    if (hasChanged('scan-tbody', ['empty', Boolean(scan.scanning)])) {
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#71717a;padding:26px;">${
+        scan.scanning ? 'Sweeping local /24 subnet via ARP, rDNS, NetBIOS & TCP probes...' : 'Tap SWEEP /24 above to discover active hosts on this subnet.'
+      }</td></tr>`;
+    }
     return;
   }
 
-  tbody.innerHTML = slice.map(h => {
-    const pStr = h.open_ports && h.open_ports.length ? h.open_ports.slice(0, 4).join(',') + ' • ' : '';
-    const isRogue = h.role.toLowerCase().includes('rogue');
-    return `<tr onclick="openHostModal('${esc(h.ip)}')" title="Tap for deep host inspection &amp; WoL">
-      <td style="font-weight:700;color:${isRogue ? '#fda4af' : '#fbbf24'}">${esc(h.ip)}</td>
-      <td>${esc(h.hostname)}</td>
-      <td style="color:#a1a1aa">${esc(h.vendor)}</td>
-      <td style="color:${isRogue ? '#fda4af' : '#4ade80'}">${esc(pStr + h.role)}</td>
-    </tr>`;
-  }).join('');
+  if (hasChanged('scan-tbody', { startIdx, slice })) {
+    tbody.innerHTML = slice.map(h => {
+      const pStr = h.open_ports && h.open_ports.length ? h.open_ports.slice(0, 4).join(',') + ' • ' : '';
+      const isRogue = h.role.toLowerCase().includes('rogue');
+      return `<tr onclick="openHostModal('${esc(h.ip)}')" title="Tap for deep host inspection &amp; WoL">
+        <td style="font-weight:700;color:${isRogue ? '#fda4af' : '#fbbf24'}">${esc(h.ip)}</td>
+        <td>${esc(h.hostname)}</td>
+        <td style="color:#a1a1aa">${esc(h.vendor)}</td>
+        <td style="color:${isRogue ? '#fda4af' : '#4ade80'}">${esc(pStr + h.role)}</td>
+      </tr>`;
+    }).join('');
+  }
 }
 
 function renderSecurityView(sec, scanCount) {
@@ -909,22 +1161,26 @@ function renderSecurityView(sec, scanCount) {
   if (secHostsSub) secHostsSub.textContent = `Inspect ${scanCount} Discovered Hosts`;
 
   const mDiv = document.getElementById('sec-metrics');
-  mDiv.innerHTML = (sec.metrics || []).map(m => {
-    const pct = Math.round((m.score / Math.max(1, m.max_score)) * 100);
-    const col = m.status === 'FAIL' ? '#ef4444' : (m.status === 'WARN' ? '#f59e0b' : '#22c55e');
-    return `<div class="m-item">
-      <div class="m-row"><span>${esc(m.name)}</span><span style="font-family:Consolas,monospace;font-weight:700;color:${col}">${m.score}/${m.max_score}</span></div>
-      <div class="m-bar"><div class="m-fill" style="width:${pct}%;background:${col}"></div></div>
-    </div>`;
-  }).join('');
+  if (hasChanged('sec-metrics', sec.metrics || [])) {
+    mDiv.innerHTML = (sec.metrics || []).map(m => {
+      const pct = Math.round((m.score / Math.max(1, m.max_score)) * 100);
+      const col = m.status === 'FAIL' ? '#ef4444' : (m.status === 'WARN' ? '#f59e0b' : '#22c55e');
+      return `<div class="m-item">
+        <div class="m-row"><span>${esc(m.name)}</span><span style="font-family:Consolas,monospace;font-weight:700;color:${col}">${m.score}/${m.max_score}</span></div>
+        <div class="m-bar"><div class="m-fill" style="width:${pct}%;background:${col}"></div></div>
+      </div>`;
+    }).join('');
+  }
 
   const fDiv = document.getElementById('sec-findings');
-  fDiv.innerHTML = (sec.findings || []).map(f => `
-    <div class="find-card ${esc(f.severity)}">
-      <div class="find-t">[${esc(f.severity)}] ${esc(f.title)}</div>
-      <div class="find-d">${esc(f.detail)}</div>
-    </div>
-  `).join('');
+  if (hasChanged('sec-findings', sec.findings || [])) {
+    fDiv.innerHTML = (sec.findings || []).map(f => `
+      <div class="find-card ${esc(f.severity)}">
+        <div class="find-t">[${esc(f.severity)}] ${esc(f.title)}</div>
+        <div class="find-d">${esc(f.detail)}</div>
+      </div>
+    `).join('');
+  }
 
   // L2 & DHCP Option Forensics Pane
   const f = sec.forensics || {};
@@ -1058,6 +1314,21 @@ function renderSnmpPane(s) {
     : '—';
 }
 
+function computeAuditBaseline(rows) {
+  if (!rows || rows.length < 2) return null;
+  const spdCounts = {};
+  const vlanCounts = {};
+  rows.forEach(r => {
+    const sp = (r.speed_summary || '').split(' ')[0];
+    if (sp && sp !== '—') spdCounts[sp] = (spdCounts[sp] || 0) + 1;
+    const vl = r.vlan_summary || '';
+    if (vl && vl !== '—') vlanCounts[vl] = (vlanCounts[vl] || 0) + 1;
+  });
+  const topKey = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  const topVlan = topKey(vlanCounts).replace(/\s*\(.*\)$/, '');
+  return { speed: topKey(spdCounts), vlan: topVlan };
+}
+
 function renderAuditView(audit) {
   const jobs = audit.jobs || [];
   const sel = document.getElementById('sel-audit-job');
@@ -1081,35 +1352,60 @@ function renderAuditView(audit) {
   const liveSave = document.getElementById('live-btn-save');
   if (liveSave && !liveSave.dataset.toast) liveSave.textContent = `💾 LOG ${audit.next_drop_label}`;
 
-  const rows = (audit.recent_ports || []).slice(0, 6);
+  const rows = audit.recent_ports || [];
+  auditRecentRows = rows;
+  const baseline = computeAuditBaseline(rows);
+  const basePill = document.getElementById('audit-baseline-pill');
+  if (basePill) {
+    if (baseline && (baseline.speed || baseline.vlan)) {
+      basePill.classList.remove('hidden');
+      basePill.textContent = `Base: ${[baseline.speed, baseline.vlan].filter(Boolean).join(' · ')}`;
+    } else {
+      basePill.classList.add('hidden');
+    }
+  }
+
   const tbody = document.getElementById('audit-tbody');
+  let auditHtml = '';
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#71717a;padding:22px;">No wall ports logged yet in "${esc(audit.job_name)}". Tap SAVE ${esc(audit.next_drop_label)} above to record.</td></tr>`;
+    auditHtml = `<tr><td colspan="6" style="text-align:center;color:#71717a;padding:22px;">No wall ports logged yet in "${esc(audit.job_name)}". Tap SAVE ${esc(audit.next_drop_label)} above to record.</td></tr>`;
   } else {
-    tbody.innerHTML = rows.map(r => {
+    auditHtml = rows.map((r, idx) => {
       const ok = r.verdict === 'PASS';
       const swPort = r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : r.switch_name;
       const badgeCol = ok ? 'background:#132a1d;color:#4ade80' : 'background:#3b131a;color:#fda4af';
       const noteMark = r.notes ? ` <span style="color:#fbbf24;" title="${esc(r.notes)}">•</span>` : '';
+      const rowSpd = (r.speed_summary || '').split(' ')[0];
+      const rowVlan = (r.vlan_summary || '').replace(/\s*\(.*\)$/, '');
+      const hasDrift = Boolean(baseline && (
+        (baseline.speed && rowSpd && rowSpd !== baseline.speed) ||
+        (baseline.vlan && rowVlan && rowVlan !== baseline.vlan)
+      ));
+      const driftBadge = hasDrift ? `<span class="drift-badge">DRIFT</span>` : '';
       return `<tr>
         <td style="font-weight:800;color:#fff">${esc(r.drop_label)}${noteMark}</td>
         <td>${esc(swPort)}</td>
         <td style="color:#fbbf24">${esc(r.tdr_summary || r.vlan_summary)}</td>
-        <td>${esc(r.speed_summary)}</td>
+        <td>${esc(r.speed_summary)}${driftBadge}</td>
         <td><span style="padding:1px 5px;border-radius:3px;font-weight:700;font-size:9px;${badgeCol}">${esc(r.verdict)}</span></td>
-        <td style="white-space:nowrap;">
-          <button class="del-btn" style="color:#fbbf24;margin-right:2px;" onclick="printSavedPort(${r.id})" title="Print 58mm Label">🖨</button>
-          <button class="del-btn" style="color:${r.notes ? '#fbbf24' : '#a1a1aa'};margin-right:2px;" onclick="editPortNotes(${r.id}, '${esc(r.drop_label)}', '${esc(r.notes || '')}')" title="Add/Edit Drop Notes">📝</button>
-          <button class="del-btn" onclick="deleteSavedPort(${r.id})" title="Delete">×</button>
+        <td style="white-space:nowrap;text-align:right;">
+          <div class="audit-act-group">
+            <button class="audit-act-btn" style="color:#fbbf24;" onclick="printSavedPort(${Number(r.id)})" title="Print 58mm Label">🖨</button>
+            <button class="audit-act-btn" style="color:${r.notes ? '#fbbf24' : '#cbd5e1'};" onclick="editPortNotesByIdx(${idx})" title="Add/Edit Drop Notes">📝</button>
+            <button class="audit-act-btn danger" onclick="deleteSavedPortByIdx(${idx})" title="Delete Drop">Del</button>
+          </div>
         </td>
       </tr>`;
     }).join('');
+  }
+  if (hasChanged('audit-tbody', auditHtml)) {
+    tbody.innerHTML = auditHtml;
   }
 
   document.getElementById('audit-foot').textContent =
     `Total Logged: ${audit.total_saved} (${audit.pass_count} Pass • ${audit.warn_fail_count} Warn/Fail)`;
 
-  if (audit.qr_svg_data_uri) document.getElementById('audit-qr').src = audit.qr_svg_data_uri;
+  if (audit.qr_svg_data_uri) setQrSrc(document.getElementById('audit-qr'), audit.qr_svg_data_uri);
 
   const pdfLink = document.getElementById('audit-pdf-link');
   pdfLink.href = '/api/audit/report.pdf';
@@ -1174,51 +1470,102 @@ function renderPcapPane(audit, hw, link) {
     if (subEl) subEl.textContent = 'Capture Live L2/DHCP/VLAN Frames';
   }
 
-  ['btn-pcap-15', 'btn-pcap-30', 'btn-pcap-60'].forEach(id => {
+  ['btn-pcap-15', 'btn-pcap-60', 'btn-pcap-cont'].forEach(id => {
     const b = document.getElementById(id);
     if (b) b.disabled = Boolean(pc.capturing);
   });
 }
 
-function renderSnapshot(s) {
-  latestSnap = s;
+function copyQuickField(kind) {
+  if (!latestSnap) return;
+  if (kind === 'ip') {
+    copyToClipboard(latestSnap.l3 && latestSnap.l3.ipv4_address, 'IPv4');
+  } else if (kind === 'sw') {
+    const sw = latestSnap.switch || {};
+    const txt = sw.detected ? `${sw.switch_name} ${sw.port_id}` : (latestSnap.link && latestSnap.link.iface);
+    copyToClipboard(txt, 'Switch/Port');
+  } else if (kind === 'mac') {
+    const sw = latestSnap.switch || {};
+    const mac = (sw.detected && sw.chassis_mac && sw.chassis_mac !== '—') ? sw.chassis_mac : (latestSnap.link && latestSnap.link.mac_address);
+    copyToClipboard(mac, 'MAC');
+  }
+}
 
+function copySwitchIdentity() {
+  if (!latestSnap || !latestSnap.switch) return;
+  const sw = latestSnap.switch;
+  const txt = sw.detected
+    ? `${sw.switch_name} (${sw.mgmt_ip}) Port ${sw.port_id}`
+    : (latestSnap.link ? `${latestSnap.link.iface} (${latestSnap.link.mac_address})` : '');
+  copyToClipboard(txt, 'Switch');
+}
+
+function recordSpeedRunHistory(spd) {
+  if (!spd || spd.running || !spd.download_mbps || !spd.completed_at) return;
+  const iface = spd.egress_iface || 'auto';
+  const key = `${spd.completed_at}|${iface}|${spd.download_mbps}`;
+  if (!speedRunHistory.some(r => r.key === key)) {
+    speedRunHistory.unshift({
+      key,
+      iface,
+      time: spd.completed_at,
+      dl: spd.download_mbps,
+      ul: spd.upload_mbps ?? '?',
+      grade: spd.bufferbloat_grade || '—'
+    });
+    speedRunHistory = speedRunHistory.slice(0, 4);
+    try { sessionStorage.setItem('jt_speed_history', JSON.stringify(speedRunHistory)); } catch (_) {}
+  }
+}
+
+function renderTopbar(s) {
+  recordSpeedRunHistory(s.diagnostics && s.diagnostics.speedtest);
   const selSource = document.getElementById('sel-source');
   const expectedVal = s.mode === 'demo' ? `demo:${s.demo_scenario}` : 'live';
-  if (document.activeElement !== selSource) selSource.value = expectedVal;
+  if (selSource && document.activeElement !== selSource) selSource.value = expectedVal;
 
   const inpIface = document.getElementById('inp-iface');
-  if (document.activeElement !== inpIface && s.link && s.link.iface) inpIface.value = s.link.iface;
+  if (inpIface && document.activeElement !== inpIface && s.link && s.link.iface) inpIface.value = s.link.iface;
 
+  const isCompactKiosk = !document.body.classList.contains('app-mode') && window.innerWidth < 960;
   const hw = s.hw_nics || {};
   const tapActive = Boolean(hw.tap && hw.tap.active);
   const ptEnabled = Boolean(s.pentest && s.pentest.enabled);
   applyPentestTheme(ptEnabled);
   const modeBase = ptEnabled ? 'PENTEST' : (s.mode === 'demo' ? 'DEMO' : 'LIVE');
   const pillMode = document.getElementById('pill-mode');
-  pillMode.textContent = tapActive ? `${modeBase} • TAP` : modeBase;
-  pillMode.classList.toggle('pentest-active', ptEnabled);
-  if (s.system && s.system.cpu_temp_c !== null) {
-    document.getElementById('pill-temp').textContent = `${Math.round(s.system.cpu_temp_c)}°C`;
+  if (pillMode) {
+    pillMode.textContent = tapActive ? `${modeBase} • TAP` : modeBase;
+    pillMode.classList.toggle('pentest-active', ptEnabled);
+  }
+  const pillTemp = document.getElementById('pill-temp');
+  if (pillTemp && s.system && s.system.cpu_temp_c !== null) {
+    pillTemp.textContent = `${Math.round(s.system.cpu_temp_c)}°C`;
   }
 
   const pillPoe = document.getElementById('pill-poe');
-  if (s.poe && s.poe.supported) {
-    pillPoe.classList.remove('hidden');
-    const w = s.poe.allocated_watts ? ` ${s.poe.allocated_watts}W` : '';
-    pillPoe.textContent = `⚡ ${s.poe.standard}${w}`;
-  } else {
-    pillPoe.classList.add('hidden');
+  if (pillPoe) {
+    if (s.poe && s.poe.supported) {
+      pillPoe.classList.remove('hidden');
+      const stdShort = String(s.poe.standard || 'PoE').replace('802.3bt', 'PoE++').replace('802.3at', 'PoE+').replace('802.3af', 'PoE').split(' ')[0];
+      const w = s.poe.allocated_watts ? ` ${s.poe.allocated_watts}W` : '';
+      pillPoe.textContent = `⚡ ${stdShort}${w}`;
+    } else {
+      pillPoe.classList.add('hidden');
+    }
   }
 
   const dot = document.getElementById('link-dot');
-  dot.className = 'dot ' + (!s.link.carrier_up ? 'down' : (s.link.pair_downshift_suspected ? 'warn' : 'up'));
+  if (dot) dot.className = 'dot ' + (!s.link.carrier_up ? 'down' : (s.link.pair_downshift_suspected ? 'warn' : 'up'));
   const spdStr = !s.link.carrier_up
     ? 'NO LINK'
     : (s.link.speed_mbps >= 2500 ? `${(s.link.speed_mbps / 1000).toFixed(1)}GbE` : (s.link.speed_mbps >= 1000 ? '1GbE' : `${s.link.speed_mbps || '?'}M`));
   const ipShort = (s.l3.ipv4_address && s.l3.ipv4_address !== '—') ? s.l3.ipv4_address : 'No IP';
   const nicTag = (s.link.iface && s.link.iface !== 'eth0') ? `${s.link.iface} • ` : '';
-  document.getElementById('pill-link-txt').textContent = `${nicTag}${spdStr} • ${ipShort}`;
+  const pillLinkTxt = document.getElementById('pill-link-txt');
+  if (pillLinkTxt) {
+    pillLinkTxt.textContent = isCompactKiosk ? `${nicTag}${spdStr}` : `${nicTag}${spdStr} • ${ipShort}`;
+  }
 
   // Topbar Wi-Fi pill
   const wcTop = s.wifi_client || {};
@@ -1231,16 +1578,25 @@ function renderSnapshot(s) {
     } else if (wcTop.connected || (s.audit && s.audit.wifi_ip && s.audit.wifi_ip !== '—')) {
       wDot.className = 'dot up';
       const rawSsid = wcTop.active_ssid || (s.audit && s.audit.wifi_ssid) || 'Wi-Fi';
-      const shortSsid = rawSsid.length > 10 ? rawSsid.slice(0, 9) + '…' : rawSsid;
+      const shortSsid = rawSsid.length > 9 ? rawSsid.slice(0, 8) + '…' : rawSsid;
       const wIp = (wcTop.ipv4 && wcTop.ipv4 !== '—') ? wcTop.ipv4 : ((s.audit && s.audit.wifi_ip) || '—');
-      wTxt.textContent = `${shortSsid} • ${wIp}`;
+      wTxt.textContent = isCompactKiosk ? shortSsid : `${shortSsid} • ${wIp}`;
     } else {
       wDot.className = 'dot down';
       wTxt.textContent = 'Wi-Fi Off';
     }
   }
+}
 
-  // Live Workbench Hero + 4x2 Instrument Grid
+function renderHomeView(s) {
+  const spdStr = !s.link.carrier_up
+    ? 'NO LINK'
+    : (s.link.speed_mbps >= 2500 ? `${(s.link.speed_mbps / 1000).toFixed(1)}GbE` : (s.link.speed_mbps >= 1000 ? '1GbE' : `${s.link.speed_mbps || '?'}M`));
+  const ipShort = (s.l3.ipv4_address && s.l3.ipv4_address !== '—') ? s.l3.ipv4_address : 'No IP';
+  const wcTop = s.wifi_client || {};
+  const hw = s.hw_nics || {};
+  const tapActive = Boolean(hw.tap && hw.tap.active);
+
   const at = s.autotest || {};
   const atVerdict = at.verdict || s.autotest_verdict || 'WAITING';
   const pnum = s.switch.panel && s.switch.panel.port_number;
@@ -1250,35 +1606,46 @@ function renderSnapshot(s) {
     : (s.link.carrier_up ? 'UP' : '—');
 
   const liveAtChip = document.getElementById('live-at-chip');
-  liveAtChip.textContent = `AUTOTEST ${at.passed_count || 0}/${at.total_count || 7} ${atVerdict}`;
-  setVerdictClass(liveAtChip, atVerdict);
+  if (liveAtChip) {
+    liveAtChip.textContent = `AUTOTEST ${at.passed_count || 0}/${at.total_count || 7} ${atVerdict}`;
+    setVerdictClass(liveAtChip, atVerdict);
+  }
 
-  const poeBrief = (s.poe && s.poe.supported)
-    ? `${s.poe.standard}${s.poe.allocated_watts ? ' ' + s.poe.allocated_watts + 'W' : ''}`
-    : 'No PoE';
-  const protoBrief = s.switch.protocols.length ? s.switch.protocols.join('+') : 'Passive';
-  document.getElementById('live-proto-meta').textContent = `${protoBrief} · ${poeBrief} · ${spdStr}`;
+  const swBadgeEl = document.getElementById('live-sw-badge');
+  if (swBadgeEl) {
+    const protoBrief = s.switch.protocols.length ? s.switch.protocols.join('+') : 'PASSIVE';
+    swBadgeEl.textContent = s.switch.detected ? `${s.switch.switch_name} · ${s.switch.port_id}` : `${protoBrief} · ${spdStr}`;
+  }
 
   document.getElementById('live-sw-model').textContent = s.switch.detected
-    ? `${s.switch.model} (${s.switch.switch_name})`
+    ? `${s.switch.model}`
     : (s.link.carrier_up ? 'Link Active — Listening for LLDP / CDP' : 'No Carrier — Plug into Wall Port');
 
   const gwTxt = s.l3.gateway_ping_ms !== null ? `GW ${s.l3.gateway_ping_ms}ms` : 'GW —';
-  const tdrNote = (s.tdr && s.tdr.overall_verdict !== 'NOT_RUN')
-    ? `TDR ${s.tdr.overall_verdict}`
-    : (s.link.pair_downshift_suspected ? 'PAIR FAULT' : '4 Pairs');
+  const vlanBrief = s.vlan.native_vlan ? `VLAN ${s.vlan.native_vlan}${s.vlan.native_vlan_name && !s.vlan.native_vlan_name.startsWith('VLAN ') ? ' (' + s.vlan.native_vlan_name + ')' : ''}` : s.vlan.native_vlan_name;
   document.getElementById('live-sw-sub').textContent = s.switch.detected
-    ? `${s.switch.port_id} · ${s.vlan.native_vlan_name} · ${tdrNote} · ${gwTxt}`
+    ? `${vlanBrief} • ${ipShort} • ${gwTxt}`
     : (s.tdr && s.tdr.summary ? s.tdr.summary : s.link.pair_diagnostic_note);
+
+  // 7-Stage AutoTest Pipeline Strip
+  const stageStrip = document.getElementById('live-stage-strip');
+  if (stageStrip) {
+    const shortKeys = { link: 'L1', switch: 'SW', dhcp: 'IP', gateway: 'GW', dns: 'DNS', wan: 'WAN', security: 'SEC' };
+    const steps = at.steps || [];
+    const pillsHtml = steps.map((st, idx) => {
+      const code = shortKeys[st.key] || String(st.label || `S${idx + 1}`).slice(0, 3).toUpperCase();
+      const cls = st.status === 'PASS' ? 'pass' : (st.status === 'WARN' ? 'warn' : (st.status === 'FAIL' ? 'fail' : ''));
+      const sym = st.status === 'PASS' ? '✓' : (st.status === 'FAIL' ? '✕' : (st.status === 'WARN' ? '!' : '·'));
+      return `<span class="stage-pill ${cls}" title="${esc(st.label)}: ${esc(st.value)}">${sym} ${esc(code)}</span>`;
+    }).join('') + `<span class="stage-dur">${at.duration_s ? at.duration_s + 's' : ''}</span>`;
+    if (hasChanged('live-stage-strip', pillsHtml)) stageStrip.innerHTML = pillsHtml;
+  }
 
   const liveBlink = document.getElementById('live-btn-blink');
   if (liveBlink) {
     liveBlink.classList.toggle('blinking', Boolean(s.blink.active));
-    liveBlink.textContent = s.blink.active ? `⏹ STOP (${s.blink.remaining_seconds}s)` : '⚡ BLINK PORT';
+    liveBlink.textContent = s.blink.active ? `⏹ STOP (${s.blink.remaining_seconds}s)` : '⚡ BLINK LED';
   }
-  document.getElementById('live-job-name').textContent = `${s.audit.job_name} (${s.audit.total_saved} logged)`;
-  document.getElementById('live-next-drop').textContent = s.audit.next_drop_label;
-  document.getElementById('live-portal-url').textContent = s.audit.portal_url;
 
   const setMetric = (id, text, cls) => {
     const el = document.getElementById(id);
@@ -1287,120 +1654,169 @@ function renderSnapshot(s) {
     el.className = 'bench-tile-metric' + (cls ? ' ' + cls : '');
   };
 
-  // Tile 01: AutoTest
-  const homeBadge01 = document.getElementById('home-badge-01');
-  homeBadge01.textContent = atVerdict;
-  setVerdictClass(homeBadge01, atVerdict);
-  setMetric('home-val-01', `${at.passed_count || 0}/${at.total_count || 7} ${atVerdict}`,
-    atVerdict === 'PASS' ? 'v-good' : (atVerdict === 'FAIL' ? 'v-bad' : 'v-amber'));
-  document.getElementById('home-sub-01').textContent = ipShort !== 'No IP' ? `${ipShort} · ${s.l3.dhcp_status || 'Bound'}` : (at.summary || 'Plug in to start');
-  document.getElementById('home-meta-01').textContent = `${at.profile === 'lan_only' ? 'LAN-Only' : 'WAN'} · ${at.duration_s ? at.duration_s + 's' : 'Auto'}`;
-
-  // Tile 02: Switch & Port
-  document.getElementById('home-badge-02').textContent = s.switch.detected ? protoBrief : 'WAIT';
-  setMetric('home-val-02', s.switch.detected ? (s.switch.port_id || `P${pnum}`) : (s.link.carrier_up ? 'LISTENING' : 'NO LINK'),
-    s.switch.detected ? 'v-cyan' : (s.link.carrier_up ? 'v-amber' : 'v-bad'));
-  document.getElementById('home-sub-02').textContent = s.switch.detected ? `${s.switch.switch_name}` : (s.link.carrier_up ? 'Waiting LLDP/CDP...' : 'Switch & faceplate');
-  const vShort = s.vlan.native_vlan ? `VLAN ${s.vlan.native_vlan}` : 'Untagged';
-  document.getElementById('home-meta-02').textContent = `${vShort} · ${poeBrief}`;
-
-  // Tile 03: Cable & PHY
+  // Tile 1: Cable & PHY + 4-pair pips
   const pwLive = s.link.phy_wiring || {};
   const tdrDists = (s.tdr && s.tdr.pairs) ? s.tdr.pairs.map(p => p.distance_m).filter(d => d !== null && d !== undefined) : [];
   const tdrAvgM = tdrDists.length ? `${(tdrDists.reduce((a, b) => a + b, 0) / tdrDists.length).toFixed(1)}m` : '';
   document.getElementById('home-badge-03').textContent = (s.tdr && s.tdr.overall_verdict !== 'NOT_RUN') ? s.tdr.overall_verdict : (pwLive.verdict || 'PHY');
-  setMetric('home-val-03', `${spdStr}${tdrAvgM ? ' · ' + tdrAvgM : ''}`,
+  setMetric('home-val-03', tdrAvgM || spdStr,
     !s.link.carrier_up ? (s.tdr && s.tdr.overall_verdict === 'UNPATCHED' ? 'v-amber' : '') : (s.link.pair_downshift_suspected ? 'v-bad' : 'v-good'));
   document.getElementById('home-sub-03').textContent = pwLive.mdix_state && pwLive.mdix_state !== 'Unknown'
-    ? `PHY: ${pwLive.mdix_state} · ${pwLive.master_slave || 'Auto'}`
-    : (s.link.pair_diagnostic_note || '4-pair TDR & wiremap');
-  document.getElementById('home-meta-03').textContent = `${(s.tdr && s.tdr.cable_type) || 'Cat5e (69%)'} · ${s.link.rx_crc_errors || 0} CRC`;
+    ? `${pwLive.mdix_state} · ${pwLive.master_slave || 'Auto'}`
+    : (s.link.carrier_up ? spdStr : 'No Link');
+  document.getElementById('home-meta-03').textContent = `${(s.tdr && s.tdr.cable_type) || 'Cat5e 69%'} · ${s.link.rx_crc_errors || 0} CRC`;
 
-  // Tile 04: Speed & Path
+  const pipsEl = document.getElementById('home-pair-pips');
+  if (pipsEl) {
+    const tdrPairs = (s.tdr && s.tdr.pairs && s.tdr.pairs.length === 4) ? s.tdr.pairs : null;
+    const pipHtml = [0, 1, 2, 3].map(idx => {
+      let cls = 'pip-idle';
+      if (tdrPairs) {
+        const st = tdrPairs[idx].status;
+        cls = st === 'OK' ? 'pip-ok' : (st === 'OPEN' && s.tdr.overall_verdict !== 'FAIL' ? 'pip-warn' : 'pip-bad');
+      } else if (s.link.carrier_up) {
+        if (s.link.speed_mbps >= 1000) cls = 'pip-ok';
+        else if (idx < 2) cls = 'pip-ok';
+        else if (s.link.pair_downshift_suspected) cls = 'pip-bad';
+      }
+      return `<span class="pair-pip ${cls}"></span>`;
+    }).join('');
+    if (hasChanged('home-pair-pips', pipHtml)) pipsEl.innerHTML = pipHtml;
+  }
+
+  // Tile 2: Speed & Path + Inline RTT Sparkline
   const diag = s.diagnostics || {};
   const pingObj = diag.ping || {};
   const spdObj = diag.speedtest || {};
   let diagBadge = s.l3.internet_ok ? 'WAN OK' : (s.l3.gateway_ping_ms !== null ? 'GW OK' : 'IDLE');
   let diagVal = s.l3.gateway_ping_ms !== null ? `GW ${s.l3.gateway_ping_ms} ms` : 'READY';
   let diagCls = s.l3.internet_ok ? 'v-good' : '';
-  let diagSub = s.l3.dns_resolve_ms !== null ? `DNS ${s.l3.dns_resolve_ms}ms · HTTP ${s.l3.http_probe_ms ?? '—'}ms` : 'Ping, Trace, WAN & iperf3';
-  let diagMeta = s.l3.gateway_ip !== '—' ? `GW ${s.l3.gateway_ip}` : 'Tap for Speed/Ping';
+  let diagMeta = s.l3.dns_resolve_ms !== null ? `DNS ${s.l3.dns_resolve_ms}ms · HTTP ${s.l3.http_probe_ms ?? '—'}ms` : 'Ping, Trace, WAN & iperf3';
   if (pingObj.running && pingObj.avg_ms !== null) {
     diagBadge = 'PINGING';
     diagVal = `${pingObj.avg_ms} ms`;
     diagCls = 'v-cyan';
-    diagSub = `Ping ${pingObj.target}`;
     diagMeta = `Loss ${pingObj.loss_percent}% · Jit ${pingObj.jitter_ms ?? '—'}ms`;
   } else if (spdObj.download_mbps) {
     diagBadge = `BB ${spdObj.bufferbloat_grade || 'OK'}`;
     diagVal = `${spdObj.download_mbps}↓ ${spdObj.upload_mbps || '?'}↑`;
     diagCls = 'v-good';
-    diagSub = `Via ${spdObj.egress_iface || 'WAN'} (${spdObj.egress_ip || '—'})`;
-    diagMeta = `Latency ${spdObj.unloaded_ms ?? '?'}→${spdObj.loaded_ms ?? '?'}ms`;
+    diagMeta = `${spdObj.unloaded_ms ?? '?'}→${spdObj.loaded_ms ?? '?'}ms · ${spdObj.egress_iface || 'WAN'}`;
   } else if (diag.iperf && diag.iperf.tx_mbps) {
     diagBadge = 'iPERF3';
     diagVal = `${diag.iperf.tx_mbps} Mbps`;
     diagCls = 'v-cyan';
-    diagSub = `LAN → ${diag.iperf.target}`;
+    diagMeta = `LAN → ${diag.iperf.target}`;
   }
   document.getElementById('home-badge-04').textContent = diagBadge;
   setMetric('home-val-04', diagVal, diagCls);
-  document.getElementById('home-sub-04').textContent = diagSub;
   document.getElementById('home-meta-04').textContent = diagMeta;
 
-  // Tile 05: Subnet Hosts
-  document.getElementById('home-badge-05').textContent = s.scan.scanning ? 'SCAN...' : 'ARP /24';
-  setMetric('home-val-05', s.scan.scanning ? 'SCANNING' : `${s.scan.active_count || 0} HOSTS`, s.scan.active_count > 0 ? 'v-cyan' : '');
-  document.getElementById('home-sub-05').textContent = s.scan.subnet && s.scan.subnet !== '—' ? s.scan.subnet : 'No active subnet';
-  document.getElementById('home-meta-05').textContent = s.scan.last_scan_at ? `Updated ${s.scan.last_scan_at}` : 'Tap to sweep & WoL';
+  const sparkSvg = document.getElementById('home-ping-spark');
+  if (sparkSvg) {
+    const pts = (pingObj.samples || []).filter(p => p.ok && p.rtt_ms !== null).slice(-14).map(p => p.rtt_ms);
+    let sparkHtml = '';
+    if (pts.length >= 2) {
+      const mx = Math.max(5, ...pts);
+      const poly = pts.map((v, i) => {
+        const x = Math.round((i / (pts.length - 1)) * 116) + 2;
+        const y = Math.round(19 - Math.min(1, v / mx) * 15);
+        return `${x},${y}`;
+      }).join(' ');
+      sparkHtml = `<polyline fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" points="${poly}"/>`;
+    } else if (s.l3.gateway_ping_ms !== null) {
+      sparkHtml = `<line x1="2" y1="13" x2="118" y2="13" stroke="#22c55e" stroke-width="1.6" stroke-dasharray="3,2"/><circle cx="114" cy="13" r="2.3" fill="#4ade80"/>`;
+    } else {
+      sparkHtml = `<line x1="2" y1="16" x2="118" y2="16" stroke="#2e3442" stroke-width="1.5" stroke-dasharray="3,3"/>`;
+    }
+    if (hasChanged('home-ping-spark', sparkHtml)) sparkSvg.innerHTML = sparkHtml;
+  }
 
-  // Tile 06: Wi-Fi Link & Survey
+  // Tile 3: Wi-Fi Survey + RSSI Bar
   const wifiState = s.wifi || {};
-  const sigTop = (wcTop.signal_pct !== null && wcTop.signal_pct !== undefined) ? `${wcTop.signal_pct}%` : '';
+  const sigTopPct = (wcTop.signal_pct !== null && wcTop.signal_pct !== undefined)
+    ? wcTop.signal_pct
+    : (wifiState.networks && wifiState.networks.length ? (wifiState.networks[0].quality_pct || 0) : 0);
   document.getElementById('home-badge-06').textContent = wcTop.ap_mode_active
     ? 'AP ON'
-    : (wifiState.total_count > 0 ? `CH ${wifiState.best_24g_channel || '?'}` : (wcTop.connected ? 'CLIENT' : 'OFF'));
+    : (wifiState.best_24g_channel ? `BEST CH ${wifiState.best_24g_channel}` : (wcTop.connected ? 'CLIENT' : 'SCAN'));
   const wifiIf = (s.system && s.system.wifi_iface) || (s.wifi && s.wifi.iface) || 'wlan0';
   if (wcTop.ap_mode_active) {
     setMetric('home-val-06', 'Field AP', 'v-amber');
-    document.getElementById('home-sub-06').textContent = 'JackTrace-AP (10.42.0.1)';
   } else if (wcTop.connected) {
-    setMetric('home-val-06', `${wcTop.active_ssid || 'Wi-Fi'}${sigTop ? ' · ' + sigTop : ''}`, 'v-good');
-    document.getElementById('home-sub-06').textContent = `IP ${wcTop.ipv4 || '—'} · ${wifiIf}`;
+    setMetric('home-val-06', `${wcTop.active_ssid || 'Wi-Fi'}`, 'v-good');
   } else {
-    setMetric('home-val-06', 'Disconnected', '');
-    document.getElementById('home-sub-06').textContent = 'Tap SYS → Wi-Fi to join';
+    setMetric('home-val-06', wifiState.total_count > 0 ? `${wifiState.total_count} APs` : 'Disconnected', '');
   }
-  const cnt6Home = wifiState.count_6g ? `/6G:${wifiState.count_6g}` : '';
-  document.getElementById('home-meta-06').textContent = wifiState.total_count > 0
-    ? `Survey: ${wifiState.total_count} APs (2.4G:${wifiState.count_24g}/5G:${wifiState.count_5g}${cnt6Home})`
-    : (wifiState.count_6g ? '2.4 / 5 / 6 GHz Analyzer' : '2.4 / 5 GHz Analyzer');
+  const wifiBar = document.getElementById('home-wifi-bar-fill');
+  if (wifiBar) wifiBar.style.width = `${wcTop.ap_mode_active ? 100 : Math.min(100, Math.max(0, sigTopPct))}%`;
+  const cnt6Home = wifiState.count_6g ? `/${wifiState.count_6g}` : '';
+  document.getElementById('home-meta-06').textContent = wcTop.connected
+    ? `${sigTopPct ? sigTopPct + '% · ' : ''}${wifiState.total_count || 0} APs (${wifiIf})`
+    : (wifiState.total_count > 0 ? `2.4:${wifiState.count_24g} 5G:${wifiState.count_5g}${cnt6Home}` : 'Tap to survey RF');
 
-  // Tile 07: Security & Tap
-  const tapTxt = tapActive ? 'TAP ON' : (s.security.rogue_dhcp_detected ? 'ROGUE!' : 'GUARD');
+  // Tile 4: Subnet Hosts + Role Breakdown Chips
+  document.getElementById('home-badge-05').textContent = s.scan.scanning ? 'SCAN...' : 'ARP /24';
+  setMetric('home-val-05', s.scan.scanning ? 'SCANNING' : `${s.scan.active_count || 0} HOSTS`, s.scan.active_count > 0 ? 'v-cyan' : '');
+  const hosts = s.scan.hosts || [];
+  const gwCnt = hosts.filter(h => (h.role || '').toLowerCase().includes('gateway') || (h.role || '').toLowerCase().includes('router')).length;
+  const swCnt = hosts.filter(h => (h.role || '').toLowerCase().includes('switch') || (h.role || '').toLowerCase().includes('ap')).length;
+  const otherCnt = Math.max(0, hosts.length - gwCnt - swCnt);
+  const chipsEl = document.getElementById('home-host-chips');
+  if (chipsEl) {
+    const chHtml = hosts.length
+      ? `<span class="role-chip">${gwCnt} GW</span><span class="role-chip">${swCnt} SW/AP</span><span class="role-chip">${otherCnt} End</span>`
+      : `<span class="role-chip">${esc(s.scan.subnet && s.scan.subnet !== '—' ? s.scan.subnet : 'No subnet')}</span>`;
+    if (hasChanged('home-host-chips', chHtml)) chipsEl.innerHTML = chHtml;
+  }
+  document.getElementById('home-meta-05').textContent = s.scan.last_scan_at ? `${s.scan.subnet} · ${s.scan.last_scan_at}` : 'Tap to sweep & WoL';
+
+  // Tile 5: Security L2
+  const tapTxt = tapActive ? 'TAP ON' : (s.security.rogue_dhcp_detected ? 'ROGUE!' : `${s.security.score}/100`);
   document.getElementById('home-badge-07').textContent = tapTxt;
   setMetric('home-val-07', tapActive
     ? 'br0 TAP'
     : (s.link.carrier_up ? `GRADE ${s.security.grade}` : 'L2 IDLE'),
     tapActive ? 'v-amber' : (s.security.grade === 'A' ? 'v-good' : (s.link.carrier_up ? 'v-warn' : '')));
   document.getElementById('home-sub-07').textContent = s.link.carrier_up
-    ? `${s.security.score}/100 · ${s.security.rogue_dhcp_detected ? 'ROGUE DHCP!' : 'DHCP Clean'}`
+    ? (s.security.rogue_dhcp_detected ? 'ROGUE DHCP ALERT!' : 'DHCP Clean · No Conflict')
     : 'Rogue DHCP, PCAP & br0';
   document.getElementById('home-meta-07').textContent = s.audit && s.audit.pcap && s.audit.pcap.capturing
     ? `Capturing (${s.audit.pcap.packets_captured} pkts)`
-    : `${s.vlan.eapol_8021x_seen ? '802.1X Seen' : 'No 802.1X'} · L2 Forensics`;
+    : `${s.vlan.eapol_8021x_seen ? '802.1X Active' : 'No 802.1X'} · L2 Guard`;
 
-  // Tile 08: Audit & Sync
+  // Tile 6: Audit & Sync
   const syncPend = (s.sync && s.sync.pending_count) || 0;
   document.getElementById('home-badge-08').textContent = `${s.audit.total_saved} LOGS`;
   setMetric('home-val-08', `${s.audit.next_drop_label} NEXT`, 'v-amber');
   document.getElementById('home-sub-08').textContent = `${s.audit.job_name}`;
   document.getElementById('home-meta-08').textContent = `Queue: ${syncPend} · BT: ${(s.printer && s.printer.selected_mac) ? 'Paired' : 'None'}`;
 
-  // View 01 AutoTest
-  renderAutoTestView(s);
+  // App-Mode Docked Inspector
+  const inspStepsEl = document.getElementById('live-insp-steps');
+  if (inspStepsEl && document.body.classList.contains('app-mode') && window.innerWidth >= 1080) {
+    const stepsHtml = (at.steps || []).map(st => `
+      <div class="insp-step-row" onclick="drillAutoTestStep('${esc(st.key)}')">
+        <div style="min-width:0;">
+          <div class="insp-step-title">${esc(st.label)}</div>
+          <div class="insp-step-det">${esc(st.value)}</div>
+        </div>
+        <span class="st-badge ${esc(st.status)}">${esc(st.status)}</span>
+      </div>
+    `).join('');
+    if (hasChanged('live-insp-steps', stepsHtml)) inspStepsEl.innerHTML = stepsHtml;
+    const cIp = document.getElementById('btn-copy-ip');
+    const cSw = document.getElementById('btn-copy-sw');
+    const cMac = document.getElementById('btn-copy-mac');
+    if (cIp) cIp.textContent = `📋 ${ipShort}`;
+    if (cSw) cSw.textContent = s.switch.detected ? `📋 ${s.switch.switch_name} ${s.switch.port_id}` : `📋 ${s.link.iface}`;
+    const macShort = (s.switch.detected && s.switch.chassis_mac !== '—') ? s.switch.chassis_mac : s.link.mac_address;
+    if (cMac) cMac.textContent = `📋 ${macShort}`;
+  }
+}
 
-  // View 02 Switch & Port
+function renderSwitchView(s) {
+  const pnum = s.switch.panel && s.switch.panel.port_number;
   const protoStr = s.switch.protocols.length ? s.switch.protocols.join(' + ') : 'PASSIVE LISTEN';
   const durStr = s.autotest_duration_s > 0 ? ` • ${s.autotest_duration_s}s` : '';
   document.getElementById('sw-kicker').textContent = s.switch.detected
@@ -1421,7 +1837,7 @@ function renderSnapshot(s) {
       `<span>·</span>` +
       `<span>${esc(s.switch.mgmt_ip)}</span>`;
   } else {
-    swMetaEl.textContent = `NIC: ${s.link.iface} (${s.link.mac_address})`;
+    swMetaEl.textContent = `${s.link.iface} (${s.link.mac_address})`;
   }
 
   document.getElementById('sw-port').textContent = s.switch.detected
@@ -1437,6 +1853,9 @@ function renderSnapshot(s) {
 
   renderFaceplate(s.switch, s.blink);
 
+  const elMgmt = document.getElementById('sw-kv-mgmt');
+  if (elMgmt) elMgmt.textContent = s.switch.detected ? s.switch.mgmt_ip : '—';
+
   const elMac = document.getElementById('sw-kv-mac');
   if (elMac) elMac.textContent = s.switch.detected ? s.switch.chassis_mac : s.link.mac_address;
 
@@ -1445,13 +1864,19 @@ function renderSnapshot(s) {
   elSpd.className = 'v ' + (!s.link.carrier_up ? 'v-bad' : (s.link.pair_downshift_suspected ? 'v-warn' : 'v-good'));
 
   const elPoe = document.getElementById('sw-kv-poe');
+  const elPoeW = document.getElementById('sw-poe-watts');
+  const elPoeBar = document.getElementById('sw-poe-bar-fill');
   if (s.poe.supported) {
-    const alloc = s.poe.allocated_watts ? ` (${s.poe.allocated_watts}W)` : '';
-    elPoe.textContent = `${s.poe.standard}${alloc}`;
-    elPoe.className = 'v v-warn';
+    const std = String(s.poe.standard || '802.3at');
+    const maxW = std.includes('bt') ? 60 : (std.includes('af') ? 15.4 : 30);
+    const allocW = Number(s.poe.allocated_watts || 0);
+    elPoe.textContent = std;
+    if (elPoeW) elPoeW.textContent = allocW ? `${allocW}W / ${maxW}W` : `Max ${maxW}W`;
+    if (elPoeBar) elPoeBar.style.width = `${allocW ? Math.min(100, Math.round((allocW / maxW) * 100)) : 50}%`;
   } else {
     elPoe.textContent = 'No PoE TLV';
-    elPoe.className = 'v';
+    if (elPoeW) elPoeW.textContent = '0W';
+    if (elPoeBar) elPoeBar.style.width = '0%';
   }
 
   document.getElementById('sw-kv-proto').textContent = s.switch.detected
@@ -1460,11 +1885,19 @@ function renderSnapshot(s) {
 
   const elNac = document.getElementById('sw-kv-nac');
   elNac.textContent = s.vlan.nac_status;
-  elNac.className = 'v ' + (s.vlan.eapol_8021x_seen ? 'v-warn' : '');
+  elNac.className = 'v ' + (s.vlan.eapol_8021x_seen ? 'v-warn' : 'v-good');
 
   document.getElementById('sw-kv-pvid').textContent = s.vlan.native_vlan_name;
   document.getElementById('sw-kv-voice').textContent = s.vlan.voice_vlan ? `VLAN ${s.vlan.voice_vlan} (VOIP)` : 'None';
-  document.getElementById('sw-kv-tags').textContent = s.vlan.tagged_vlans.length ? s.vlan.tagged_vlans.join(', ') : 'Access Port';
+
+  const tagsEl = document.getElementById('sw-kv-tags');
+  if (tagsEl) {
+    const tagList = s.vlan.tagged_vlans || [];
+    const tagsHtml = tagList.length
+      ? tagList.map(v => `<span class="vlan-pill">${esc(v)}</span>`).join('')
+      : '<span style="color:#a1a1aa">Access Port</span>';
+    if (hasChanged('sw-kv-tags', tagsHtml)) tagsEl.innerHTML = tagsHtml;
+  }
 
   const elGw = document.getElementById('sw-kv-gw');
   if (s.l3.gateway_ip !== '—') {
@@ -1485,7 +1918,9 @@ function renderSnapshot(s) {
     btnBlink.classList.remove('blinking');
     bTitle.textContent = '⚡ BLINK LED';
   }
+}
 
+function renderLinkView(s) {
   // View 03 Cable TDR + Wiremap + PHY Link + Stress
   renderTdrSection(s);
   renderWiremapSection(s);
@@ -1515,30 +1950,83 @@ function renderSnapshot(s) {
     ? `${s.link.rx_crc_errors} CRC · ${phyErrSum} PHY`
     : `${s.link.rx_crc_errors} total (Δ ${s.stress.crc_delta})`;
   document.getElementById('btn-stress-title').textContent = s.stress.running ? 'TESTING...' : '20-PKT STRESS';
+}
 
-  // View 04 Speed & Path
-  renderDiagnosticsView(s);
+function renderActiveView(s) {
+  if (!s) return;
+  if (currentView === 'home') {
+    renderHomeView(s);
+  } else if (currentView === 'autotest') {
+    renderAutoTestView(s);
+  } else if (currentView === 'sw') {
+    renderSwitchView(s);
+    if (swTab === 'vlan') renderVlanProbePane(s);
+    else if (swTab === 'snmp') renderSnmpPane(s);
+  } else if (currentView === 'link') {
+    renderLinkView(s);
+  } else if (currentView === 'diag') {
+    renderDiagnosticsView(s);
+  } else if (currentView === 'scan') {
+    renderScanView(s.scan);
+  } else if (currentView === 'wifi') {
+    renderWifiView(s.wifi || {});
+  } else if (currentView === 'sec') {
+    renderSecurityView(s.security, s.scan.active_count || 0);
+    if (secTab === 'pcap') {
+      renderNicsPane(s.hw_nics || {}, s.link || {});
+      renderPcapPane(s.audit || {}, s.hw_nics || {}, s.link || {});
+    }
+  } else if (currentView === 'audit') {
+    if (auditTab === 'log') renderAuditView(s.audit);
+    else if (auditTab === 'sync') renderSyncPane(s.sync || {});
+    else if (auditTab === 'printer') renderPrinterPane(s.printer || {}, s.audit || {});
+  } else if (currentView === 'serial') {
+    renderSerialPane(s.serial || {});
+  } else if (currentView.startsWith('pt-')) {
+    renderPentestViews(s);
+    if (currentView === 'pt-sniff') renderTailcatUI(s);
+  }
 
-  // Views 02 VLAN/SNMP, 05, 06, 07, 08, M4 Sync/Printer/NICs
-  renderVlanProbePane(s);
-  renderSnmpPane(s);
-  renderScanView(s.scan);
-  renderWifiView(s.wifi || {});
-  renderSecurityView(s.security, s.scan.active_count || 0);
-  renderAuditView(s.audit);
-  renderSyncPane(s.sync || {});
-  renderPrinterPane(s.printer || {}, s.audit || {});
-  renderNicsPane(s.hw_nics || {}, s.link || {});
-  renderPcapPane(s.audit || {}, s.hw_nics || {}, s.link || {});
-  renderWifiClientPane(s.wifi_client || {});
-  renderSysNetCalPane(s);
-  renderTailcatUI(s);
-  renderPentestViews(s);
-  renderSerialPane(s.serial || {});
+  const sysModal = document.getElementById('sys-modal');
+  if (sysModal && !sysModal.classList.contains('hidden')) {
+    if (sysTab === 'wifi') renderWifiClientPane(s.wifi_client || {});
+    else if (sysTab === 'netcal') renderSysNetCalPane(s);
+    else if (sysTab === 'nics') renderNicsPane(s.hw_nics || {}, s.link || {});
+    else if (sysTab === 'remote') renderTailcatUI(s);
+  }
+}
+
+function renderSnapshot(s) {
+  latestSnap = s;
+  renderTopbar(s);
+  renderActiveView(s);
+
   const pdfModal = document.getElementById('pdf-modal');
   if (pdfModal && !pdfModal.classList.contains('hidden') && pdfActiveTab === 'sheet') {
     renderPdfTouchSheet();
   }
+
+  const tc = s.tailcat || {};
+  const pillTc = document.getElementById('pill-tailcat');
+  if (pillTc) {
+    pillTc.classList.toggle('hidden', !tc.running);
+    if (tc.running) pillTc.textContent = `TC • ${String(tc.mode || '').toUpperCase()}`;
+  }
+
+  const liveSave = document.getElementById('live-btn-save');
+  if (liveSave && !liveSave.dataset.toast && s.audit) {
+    liveSave.textContent = `💾 LOG ${s.audit.next_drop_label}`;
+  }
+  const atSave = document.getElementById('at-save-title');
+  if (atSave && s.audit) atSave.textContent = `SAVE ${s.audit.next_drop_label}`;
+  const swSave = document.getElementById('sw-save-title');
+  if (swSave && s.audit) swSave.textContent = `SAVE ${s.audit.next_drop_label}`;
+  const tdrSave = document.getElementById('tdr-save-title');
+  if (tdrSave && s.audit) tdrSave.textContent = `SAVE ${s.audit.next_drop_label}`;
+  const secSave = document.getElementById('sec-save-title');
+  if (secSave && s.audit) secSave.textContent = `SAVE ${s.audit.next_drop_label}`;
+  const auditSave = document.getElementById('audit-save-title');
+  if (auditSave && s.audit) auditSave.textContent = `SAVE ${s.audit.next_drop_label}`;
 
   // System Modal & Battery Pill values
   if (s.system) {
@@ -1610,15 +2098,25 @@ function renderSnapshot(s) {
 }
 
 async function apiPost(path, body = {}) {
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-  if (res.ok) {
-    const data = await res.json();
-    if (data && data.link) renderSnapshot(data);
-    return data;
+  try {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (res.status === 401) {
+      openAuthPinModal('Session locked — enter PIN to continue');
+      return null;
+    }
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.link) renderSnapshot(data);
+      return data;
+    }
+    const errPayload = await res.json().catch(() => ({}));
+    showToast(errPayload.detail || `Request failed (${res.status})`, 'err');
+  } catch (_) {
+    showToast('Connection error — check network link', 'err');
   }
   return null;
 }
@@ -1650,9 +2148,7 @@ function setDiagTab(tab) {
     document.getElementById('dtab-' + t).classList.toggle('active', t === tab);
     document.getElementById('diag-pane-' + t).classList.toggle('hidden', t !== tab);
   });
-  if (tab === 'ping' && latestSnap && latestSnap.diagnostics) {
-    requestAnimationFrame(() => renderPingCanvas(latestSnap.diagnostics.ping));
-  }
+  if (latestSnap) renderActiveView(latestSnap);
 }
 
 function selectPingTarget(key) {
@@ -1788,12 +2284,7 @@ function setWifiTab(tab) {
     document.getElementById('wtab-' + t).classList.toggle('active', t === tab);
     document.getElementById('wifi-pane-' + t).classList.toggle('hidden', t !== tab);
   });
-  if (latestSnap && latestSnap.wifi) {
-    requestAnimationFrame(() => {
-      if (tab === 'graph') renderWifiChanCanvas(latestSnap.wifi);
-      else if (tab === 'walk') renderWifiWalkCanvas(latestSnap.wifi.walk);
-    });
-  }
+  if (latestSnap) renderActiveView(latestSnap);
 }
 
 function setWifiBandFilter(band) {
@@ -1887,8 +2378,10 @@ function renderWifiView(wf) {
     const msg = wf.scanning
       ? `Scanning RF channels via ${wifiIfLbl}...`
       : (wf.error || 'No networks in this filter. Tap SCAN WI-FI above.');
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${esc(msg)}</td></tr>`;
-  } else {
+    if (hasChanged('wifi-tbody', ['empty', msg])) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${esc(msg)}</td></tr>`;
+    }
+  } else if (hasChanged('wifi-tbody', filtered)) {
     tbody.innerHTML = filtered.map((n, idx) => {
       const col = signalColor(n.signal_dbm);
       const assocDot = n.associated ? `<span style="color:#4ade80">● </span>` : '';
@@ -1960,12 +2453,17 @@ function renderWifiView(wf) {
   }
 }
 
+function toggleHighlightWifiAp(bssid) {
+  highlightedWifiBssid = (highlightedWifiBssid === bssid) ? '' : bssid;
+  if (latestSnap && latestSnap.wifi) {
+    renderWifiView(latestSnap.wifi);
+  }
+}
+
 function renderWifiChanCanvas(wf) {
   const canvas = document.getElementById('wifi-chan-canvas');
   if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
+  const { ctx, w, h } = sizeCanvasForDpr(canvas);
   ctx.clearRect(0, 0, w, h);
 
   const is24 = wifiGraphBand === '2.4 GHz';
@@ -1974,7 +2472,25 @@ function renderWifiChanCanvas(wf) {
   document.getElementById('wifi-graph-hdr-left').textContent = `${wifiGraphBand} CHANNEL OVERLAP & DENSITY`;
   document.getElementById('wifi-graph-hdr-right').textContent = `${aps.length} APs Visible`;
 
-  const padL = 46, padR = 16, padT = 18, padB = 26;
+  const sideEl = document.getElementById('wifi-graph-ap-list');
+  if (sideEl) {
+    const sideHtml = aps.length
+      ? aps.slice(0, 14).map((ap, i) => {
+          const sel = highlightedWifiBssid && highlightedWifiBssid === ap.bssid;
+          const col = WIFI_PALETTE[i % WIFI_PALETTE.length];
+          return `<div class="wifi-side-item ${sel ? 'selected' : ''}" onclick="toggleHighlightWifiAp('${esc(ap.bssid)}')">
+            <div style="min-width:0;">
+              <div style="font-weight:800;font-size:10.5px;color:${col};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ap.ssid)}</div>
+              <div style="font-size:9px;color:#9ca3af;">Ch ${ap.channel} · ${esc(ap.security)}</div>
+            </div>
+            <span style="font-weight:800;font-size:10.5px;color:${signalColor(ap.signal_dbm)}">${ap.signal_dbm}dBm</span>
+          </div>`;
+        }).join('')
+      : '<div style="font-size:10px;color:#71717a;padding:8px;">No APs in band</div>';
+    if (hasChanged('wifi-graph-ap-list', sideHtml)) sideEl.innerHTML = sideHtml;
+  }
+
+  const padL = 46, padR = 16, padT = 20, padB = 26;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
   const minDbm = -100, maxDbm = -30;
@@ -1984,7 +2500,6 @@ function renderWifiChanCanvas(wf) {
   const xForCh = (ch) => padL + ((ch - chMin) / (chMax - chMin)) * plotW;
   const yForDbm = (dbm) => padT + plotH - ((Math.max(minDbm, Math.min(maxDbm, dbm)) - minDbm) / (maxDbm - minDbm)) * plotH;
 
-  // Highlight clean non-overlapping 2.4 GHz bands (1, 6, 11) subtly
   if (is24 && wf.best_24g_channel) {
     const bx = xForCh(wf.best_24g_channel);
     const bw = (xForCh(wf.best_24g_channel + 2) - xForCh(wf.best_24g_channel - 2));
@@ -1992,7 +2507,6 @@ function renderWifiChanCanvas(wf) {
     ctx.fillRect(bx - bw / 2, padT, bw, plotH);
   }
 
-  // Horizontal dBm guide lines
   ctx.strokeStyle = '#252830';
   ctx.lineWidth = 1;
   ctx.font = '10px Consolas, monospace';
@@ -2006,7 +2520,6 @@ function renderWifiChanCanvas(wf) {
     ctx.fillText(`${db}dB`, 4, y + 3);
   });
 
-  // Channel X-axis labels
   const ticks = is24
     ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     : (is6 ? [1, 33, 65, 97, 129, 161, 193, 229] : [36, 48, 52, 64, 100, 116, 132, 149, 165]);
@@ -2033,6 +2546,7 @@ function renderWifiChanCanvas(wf) {
   }
 
   const baseY = yForDbm(minDbm);
+  const peakLabels = [];
   aps.forEach((ap, idx) => {
     const col = WIFI_PALETTE[idx % WIFI_PALETTE.length];
     const halfSpan = is24
@@ -2044,6 +2558,8 @@ function renderWifiChanCanvas(wf) {
     const xTR = xForCh(cx + halfSpan * 0.52);
     const xR = xForCh(cx + halfSpan);
     const yPeak = yForDbm(ap.signal_dbm);
+    const isSel = highlightedWifiBssid && highlightedWifiBssid === ap.bssid;
+    const isDim = highlightedWifiBssid && highlightedWifiBssid !== ap.bssid;
 
     ctx.save();
     ctx.beginPath();
@@ -2053,34 +2569,76 @@ function renderWifiChanCanvas(wf) {
     ctx.quadraticCurveTo(xR - (xR - xTR) * 0.25, yPeak, xR, baseY);
     ctx.closePath();
 
-    ctx.globalAlpha = ap.associated ? 0.28 : 0.14;
+    ctx.globalAlpha = isSel ? 0.34 : (isDim ? 0.06 : (ap.associated ? 0.28 : 0.14));
     ctx.fillStyle = col;
     ctx.fill();
 
-    ctx.globalAlpha = ap.associated ? 1.0 : 0.85;
-    ctx.strokeStyle = ap.associated ? '#ffffff' : col;
-    ctx.lineWidth = ap.associated ? 2.4 : 1.7;
+    ctx.globalAlpha = isSel ? 1.0 : (isDim ? 0.3 : (ap.associated ? 1.0 : 0.85));
+    ctx.strokeStyle = isSel ? '#ffffff' : (ap.associated ? '#ffffff' : col);
+    ctx.lineWidth = isSel ? 2.8 : (ap.associated ? 2.4 : 1.7);
+    ctx.stroke();
+    ctx.restore();
+
+    if (idx < 7 || isSel) {
+      const shortSsid = ap.ssid.length > 16 ? ap.ssid.slice(0, 15) + '…' : ap.ssid;
+      peakLabels.push({
+        txt: `${shortSsid} ${ap.signal_dbm}`,
+        px: xForCh(cx),
+        py: yPeak,
+        col: ap.associated ? '#4ade80' : col
+      });
+    }
+  });
+
+  // Greedy bounding-box label-dodging collision avoidance
+  ctx.font = 'bold 9.5px Consolas, monospace';
+  const placedBoxes = [];
+  peakLabels.sort((a, b) => a.py - b.py).forEach(lb => {
+    const tw = Math.ceil(ctx.measureText(lb.txt).width) + 10;
+    const bh = 16;
+    let bx = Math.max(padL, Math.min(w - padR - tw, lb.px - tw / 2));
+    let by = Math.max(padT + 2, lb.py - bh - 5);
+    let tries = 0;
+    while (tries < 6 && placedBoxes.some(o => !(bx + tw + 3 < o.x || bx - 3 > o.x + o.w || by + bh + 2 < o.y || by - 2 > o.y + o.h))) {
+      by += bh + 4;
+      if (by + bh > baseY - 6) {
+        by = Math.max(padT + 2, lb.py - bh - 5 - tries * (bh + 3));
+      }
+      tries += 1;
+    }
+    by = Math.max(padT + 2, Math.min(baseY - bh - 4, by));
+    placedBoxes.push({ x: bx, y: by, w: tw, h: bh });
+
+    if (Math.abs((by + bh / 2) - lb.py) > 10) {
+      ctx.save();
+      ctx.strokeStyle = lb.col;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(lb.px, lb.py);
+      ctx.lineTo(bx + tw / 2, by + bh);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#14171d';
+    ctx.strokeStyle = lb.col;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw, bh, 3);
+    ctx.fill();
     ctx.stroke();
 
-    // Label top APs cleanly without vertical crowding
-    if (idx < 7) {
-      ctx.globalAlpha = 1.0;
-      ctx.fillStyle = ap.associated ? '#4ade80' : col;
-      ctx.font = 'bold 10px Consolas, monospace';
-      ctx.textAlign = 'center';
-      const shortSsid = ap.ssid.length > 14 ? ap.ssid.slice(0, 13) + '…' : ap.ssid;
-      ctx.fillText(`${shortSsid} (${ap.signal_dbm})`, xForCh(cx), Math.max(padT + 10, yPeak - 4));
-    }
-    ctx.restore();
+    ctx.fillStyle = lb.col;
+    ctx.textAlign = 'center';
+    ctx.fillText(lb.txt, bx + tw / 2, by + 11.5);
   });
+  ctx.textAlign = 'left';
 }
 
 function renderWifiWalkCanvas(walk) {
   const canvas = document.getElementById('wifi-walk-canvas');
   if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
+  const { ctx, w, h } = sizeCanvasForDpr(canvas);
   ctx.clearRect(0, 0, w, h);
 
   const samples = (walk && walk.samples) || [];
@@ -2216,6 +2774,14 @@ function isTouchKeyboardOpen() {
 }
 
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    const cm = document.getElementById('confirm-modal');
+    if (cm && !cm.classList.contains('hidden')) {
+      ev.preventDefault();
+      closeConfirmModal();
+      return;
+    }
+  }
   if (!isTouchKeyboardOpen()) return;
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.key === 'Enter') {
@@ -2224,12 +2790,9 @@ document.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'Escape') {
     ev.preventDefault();
     closeTouchKeyboard();
-  } else if (ev.key === 'Backspace') {
+  } else if (ev.key === 'Backspace' || ev.key === 'Delete') {
     ev.preventDefault();
     kbBackspace();
-  } else if (ev.key === 'Delete') {
-    ev.preventDefault();
-    kbClear();
   } else if (ev.key.length === 1) {
     ev.preventDefault();
     kbType(ev.key);
@@ -2321,7 +2884,7 @@ function renderTouchKeyboard() {
       { lbl: '1', fn: "kbType('1')" },
       { lbl: '2', fn: "kbType('2')" },
       { lbl: '3', fn: "kbType('3')" },
-      { lbl: '-', fn: "kbType('-')" },
+      { lbl: '/', fn: "kbType('/')" },
       { lbl: '4', fn: "kbType('4')" },
       { lbl: '5', fn: "kbType('5')" },
       { lbl: '6', fn: "kbType('6')" },
@@ -2350,8 +2913,8 @@ function renderTouchKeyboard() {
   if (kbSymbols) {
     const s1 = ['!', '@', '#', '$', '%', '^', '&', '*', '(', ')'];
     const s2 = ['-', '_', '=', '+', '[', ']', '{', '}', ';', ':'];
-    const s3 = ["'", '"', ',', '.', '/', '?', '\\', '|', '~', '`'];
-    const s4 = ['<', '>', '1', '2', '3', '4', '5', '6', '7', '8'];
+    const s3 = ["'", '"', ',', '.', '/', '?', '\\', '|', '<', '>'];
+    const s4 = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
     container.innerHTML = `
       <div class="kb-row">${renderRow(s1)}</div>
       <div class="kb-row">${renderRow(s2)}</div>
@@ -2452,9 +3015,30 @@ async function quickSavePort() {
   if (snapRes.ok) renderSnapshot(await snapRes.json());
 }
 
-async function deleteSavedPort(rowId) {
-  const res = await fetch(`/api/audit/port/${rowId}`, { method: 'DELETE' });
-  if (res.ok) renderSnapshot(await res.json());
+function deleteSavedPort(rowId, dropLabel = '') {
+  const lbl = dropLabel ? ` "${dropLabel}"` : '';
+  openConfirmModal({
+    title: 'DELETE SAVED DROP',
+    message: `Delete logged wall drop${lbl} from the active audit job?`,
+    confirmText: 'Delete Drop',
+    danger: true,
+    onConfirm: async () => {
+      const res = await fetch(`/api/audit/port/${rowId}`, { method: 'DELETE' });
+      if (res.ok) renderSnapshot(await res.json());
+    }
+  });
+}
+
+function editPortNotesByIdx(idx) {
+  const r = auditRecentRows[idx];
+  if (!r) return;
+  editPortNotes(r.id, r.drop_label, r.notes || '');
+}
+
+function deleteSavedPortByIdx(idx) {
+  const r = auditRecentRows[idx];
+  if (!r) return;
+  deleteSavedPort(r.id, r.drop_label || '');
 }
 
 // ==========================================
@@ -2469,6 +3053,7 @@ function setSwTab(tab) {
   });
   const panelCmds = document.getElementById('sw-panel-cmds');
   if (panelCmds) panelCmds.classList.toggle('hidden', tab !== 'panel');
+  if (latestSnap) renderActiveView(latestSnap);
 }
 
 function setSecTab(tab) {
@@ -2478,6 +3063,7 @@ function setSecTab(tab) {
     document.getElementById('sec-pane-' + t).classList.toggle('hidden', t !== secTab);
   });
   if (secTab === 'pcap') refreshNicsNow();
+  if (latestSnap) renderActiveView(latestSnap);
 }
 
 function openAddVlanPreset() {
@@ -2645,12 +3231,19 @@ function openNewJobKeyboard() {
   });
 }
 
-async function deleteActiveAuditJob() {
+function deleteActiveAuditJob() {
   if (!latestSnap || !latestSnap.audit) return;
   const cur = latestSnap.audit.job_name;
-  if (!confirm(`Delete job "${cur}" and all its logged drops?`)) return;
-  const res = await fetch(`/api/audit/job/${encodeURIComponent(cur)}`, { method: 'DELETE' });
-  if (res.ok) renderSnapshot(await res.json());
+  openConfirmModal({
+    title: 'DELETE AUDIT JOB',
+    message: `Delete job "${cur}" and all its logged drops?`,
+    confirmText: 'Delete Job',
+    danger: true,
+    onConfirm: async () => {
+      const res = await fetch(`/api/audit/job/${encodeURIComponent(cur)}`, { method: 'DELETE' });
+      if (res.ok) renderSnapshot(await res.json());
+    }
+  });
 }
 
 function setDropPrefix(pref) {
@@ -2674,12 +3267,21 @@ function setOrientation(flipped) {
 
 function clearAuditJob() {
   const name = (latestSnap && latestSnap.audit && latestSnap.audit.job_name) || 'Site Audit';
-  if (!confirm(`Clear all saved drops in "${name}" and reset counter to -01?`)) return;
-  apiPost('/api/audit/job', { job_name: name, next_drop: 1, clear_ports: true });
+  openConfirmModal({
+    title: 'RESET AUDIT JOB',
+    message: `Clear all saved drops in "${name}" and reset counter to -01?`,
+    confirmText: 'Reset Job',
+    danger: true,
+    onConfirm: () => {
+      apiPost('/api/audit/job', { job_name: name, next_drop: 1, clear_ports: true });
+    }
+  });
 }
 
 function startPcap(durationSec = 15.0) {
-  apiPost('/api/audit/pcap/start', { duration_sec: Number(durationSec) || 15.0 });
+  const n = Number(durationSec);
+  const dur = Number.isFinite(n) ? n : 15.0;
+  apiPost('/api/audit/pcap/start', { duration_sec: dur });
 }
 
 let pdfActiveTab = 'sheet';
@@ -2778,12 +3380,16 @@ function toggleHotspot() {
   if (!latestSnap) return;
   const enable = !latestSnap.audit.wifi_ap_active;
   if (enable) {
-    const ok = confirm(
-      'Switch wlan0 from client Wi-Fi into standalone Field Hotspot (SSID: JackTrace-AP / Pass: jacktrace)?\n\nNote: If you are currently viewing this page over home/office Wi-Fi, your browser will disconnect until you join JackTrace-AP.'
-    );
-    if (!ok) return;
+    openConfirmModal({
+      title: 'ENABLE FIELD HOTSPOT',
+      message: 'Switch wlan0 from client Wi-Fi into standalone Field Hotspot (SSID: JackTrace-AP)?\n\nIf you are viewing this page over Wi-Fi, your browser will disconnect until you join JackTrace-AP.',
+      confirmText: 'Start Field AP',
+      danger: false,
+      onConfirm: () => apiPost('/api/audit/hotspot', { enable: true })
+    });
+    return;
   }
-  apiPost('/api/audit/hotspot', { enable });
+  apiPost('/api/audit/hotspot', { enable: false });
 }
 
 function toggleSysModal() {
@@ -2792,6 +3398,7 @@ function toggleSysModal() {
   if (!m.classList.contains('hidden')) {
     if (sysTab === 'nics') refreshNicsNow();
     else if (sysTab === 'wifi') refreshWifiClientNow();
+    if (latestSnap) renderActiveView(latestSnap);
   }
 }
 
@@ -2805,6 +3412,7 @@ function setSysTab(tab) {
   });
   if (sysTab === 'nics') refreshNicsNow();
   else if (sysTab === 'wifi') refreshWifiClientNow();
+  if (latestSnap) renderActiveView(latestSnap);
 }
 
 function renderSysNetCalPane(s) {
@@ -2977,8 +3585,13 @@ function toggleOverlayFs() {
   const msg = nextEnable
     ? 'Enable Read-Only Root (OverlayFS) on next reboot? OS & system config become immutable against SD power loss (data/ stays writable if separate).'
     : 'Disable Read-Only Root (OverlayFS) on next reboot?';
-  if (!confirm(msg)) return;
-  apiPost('/api/system/overlayfs', { enable: nextEnable });
+  openConfirmModal({
+    title: nextEnable ? 'ENABLE READ-ONLY ROOT' : 'DISABLE READ-ONLY ROOT',
+    message: msg,
+    confirmText: nextEnable ? 'Enable OverlayFS' : 'Disable OverlayFS',
+    danger: false,
+    onConfirm: () => apiPost('/api/system/overlayfs', { enable: nextEnable })
+  });
 }
 
 function openSysWifiTab() {
@@ -3091,7 +3704,14 @@ function _confirmWifiLeaveOrConnect(ssid, fn) {
   const wc = (latestSnap && latestSnap.wifi_client) || {};
   const isRemoteBrowser = window.location.hostname && !['localhost', '127.0.0.1'].includes(window.location.hostname);
   if (wc.ap_mode_active && isRemoteBrowser) {
-    if (!confirm(`Joining "${ssid}" will disable Field AP (JackTrace-AP) and switch wlan0 to client Wi-Fi. Continue?`)) return;
+    openConfirmModal({
+      title: 'SWITCH WI-FI MODE',
+      message: `Joining "${ssid}" will disable Field AP (JackTrace-AP) and switch wlan0 to client Wi-Fi. Continue?`,
+      confirmText: 'Join Network',
+      danger: false,
+      onConfirm: fn
+    });
+    return;
   }
   fn();
 }
@@ -3170,15 +3790,25 @@ function openHiddenWifiJoin() {
 function disconnectWifiNow() {
   const wc = (latestSnap && latestSnap.wifi_client) || {};
   if (!wc.connected) return;
-  if (!confirm(`Disconnect wlan0 from "${wc.active_ssid}"? If managing remotely over Wi-Fi, you will lose connection until reconnected on touchscreen.`)) return;
-  apiPost('/api/wifi/client/disconnect', {});
+  openConfirmModal({
+    title: 'DISCONNECT WI-FI',
+    message: `Disconnect wlan0 from "${wc.active_ssid}"? If managing remotely over Wi-Fi, you will lose connection until reconnected on touchscreen.`,
+    confirmText: 'Disconnect',
+    danger: true,
+    onConfirm: () => apiPost('/api/wifi/client/disconnect', {})
+  });
 }
 
 function forgetClientIdx(idx) {
   const p = wifiClientSavedRows[idx];
   if (!p) return;
-  if (!confirm(`Forget saved Wi-Fi network "${p.ssid || p.name}"?`)) return;
-  apiPost('/api/wifi/client/forget', { uuid: p.uuid, name: p.name });
+  openConfirmModal({
+    title: 'FORGET SAVED WI-FI',
+    message: `Forget saved Wi-Fi network "${p.ssid || p.name}"?`,
+    confirmText: 'Forget Network',
+    danger: true,
+    onConfirm: () => apiPost('/api/wifi/client/forget', { uuid: p.uuid, name: p.name })
+  });
 }
 
 function setAuditTab(tab) {
@@ -3187,6 +3817,7 @@ function setAuditTab(tab) {
     document.getElementById('atab-' + t).classList.toggle('active', t === tab);
     document.getElementById('audit-pane-' + t).classList.toggle('hidden', t !== tab);
   });
+  if (latestSnap) renderActiveView(latestSnap);
 }
 
 function renderSyncPane(sy) {
@@ -3245,6 +3876,7 @@ function editWebhookToken() {
     title: 'Webhook Bearer Token (Stored Masked)',
     initialValue: '',
     mode: 'text',
+    secret: true,
     onDone: (val) => {
       if (val.trim()) apiPost('/api/sync/config', { webhook_token: val.trim() });
     }
@@ -3275,6 +3907,7 @@ function editNetboxToken() {
     title: 'NetBox API Token (Stored Masked)',
     initialValue: '',
     mode: 'text',
+    secret: true,
     onDone: (val) => {
       if (val.trim()) apiPost('/api/sync/config', { netbox_token: val.trim() });
     }
@@ -3319,11 +3952,12 @@ function renderPrinterPane(prt, audit) {
     : 'Not Paired';
 
   const devs = prt.devices || [];
+  printerDevRows = devs;
   const listEl = document.getElementById('prt-dev-list');
   if (!devs.length) {
     listEl.innerHTML = '<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">No Bluetooth printers listed yet. Tap 🔍 Scan BT or ✎ MAC.</div>';
   } else {
-    listEl.innerHTML = devs.map(d => {
+    listEl.innerHTML = devs.map((d, idx) => {
       const sel = d.mac && d.mac === prt.selected_mac;
       const badge = d.paired ? 'Paired' : 'Discovered';
       return `<div class="prt-row ${sel ? 'selected' : ''}">
@@ -3331,7 +3965,7 @@ function renderPrinterPane(prt, audit) {
           <div style="font-size:11px;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.name)}</div>
           <div style="font-size:9.5px;color:#94a3b8;font-family:Consolas,monospace;">${esc(d.mac)} • ${badge}</div>
         </div>
-        <button class="mini-btn ${sel ? 'active' : ''}" onclick="selectPrinterDevice('${esc(d.mac)}', '${esc(d.name)}')">${sel ? '✓ Active' : 'Pair / Use'}</button>
+        <button class="mini-btn ${sel ? 'active' : ''}" onclick="selectPrinterByIdx(${idx})">${sel ? '✓ Active' : 'Pair / Use'}</button>
       </div>`;
     }).join('');
   }
@@ -3353,6 +3987,12 @@ function scanPrintersNow() {
 
 function selectPrinterDevice(mac, name) {
   apiPost('/api/printer/select', { mac, name, channel: 1 });
+}
+
+function selectPrinterByIdx(idx) {
+  const d = printerDevRows[idx];
+  if (!d) return;
+  selectPrinterDevice(d.mac || '', d.name || 'BT Thermal');
 }
 
 function openManualPrinterMac() {
@@ -3802,7 +4442,7 @@ function renderTailcatUI(s) {
   const qrEmpty = document.getElementById('tc-qr-empty');
   if (qrImg && qrEmpty) {
     if (tc.running && tc.qr_svg_data_uri) {
-      qrImg.src = tc.qr_svg_data_uri;
+      setQrSrc(qrImg, tc.qr_svg_data_uri);
       qrImg.classList.remove('hidden');
       qrEmpty.classList.add('hidden');
     } else {
@@ -4014,7 +4654,7 @@ function renderPentestViews(s) {
   const snfQrEmpty = document.getElementById('pt-sniff-qr-empty');
   if (snfQr && snfQrEmpty) {
     if (tc.running && tc.mode === 'pcap_stream' && tc.qr_svg_data_uri) {
-      snfQr.src = tc.qr_svg_data_uri;
+      setQrSrc(snfQr, tc.qr_svg_data_uri);
       snfQr.classList.remove('hidden');
       snfQrEmpty.classList.add('hidden');
     } else {
@@ -4129,13 +4769,21 @@ function setBacklight(pct) {
   apiPost('/api/system/backlight', { pct });
 }
 
-async function powerAction(action) {
-  const label = action === 'shutdown'
-    ? 'Safely shut down the Raspberry Pi now? Wait 10 seconds for the green LED to stop flashing before unplugging USB-C power.'
+function powerAction(action) {
+  const isShut = action === 'shutdown';
+  const label = isShut
+    ? 'Safely shut down the device now? Wait 10 seconds for the LED to stop flashing before unplugging USB-C power.'
     : 'Reboot JackTrace now?';
-  if (!confirm(label)) return;
-  await apiPost('/api/system/power', { action });
-  toggleSysModal();
+  openConfirmModal({
+    title: isShut ? 'SAFE SHUTDOWN' : 'REBOOT JACKTRACE',
+    message: label,
+    confirmText: isShut ? 'Shut Down' : 'Reboot',
+    danger: true,
+    onConfirm: async () => {
+      await apiPost('/api/system/power', { action });
+      toggleSysModal();
+    }
+  });
 }
 
 function changeMode() {
@@ -4170,15 +4818,38 @@ function enterAppMode() {
 // ==================== RS-232 / USB SERIAL CONSOLE ====================
 let serialWs = null;
 let serialTextBuf = '';
+let serialFlushScheduled = false;
 
-function _appendSerialTermText(chunk) {
-  if (!chunk) return;
-  serialTextBuf = (serialTextBuf + chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n')).slice(-32768);
+function stripAnsi(str) {
+  return String(str || '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+}
+
+function _flushSerialTermText() {
+  serialFlushScheduled = false;
   const term = document.getElementById('serial-term');
   if (term) {
     term.textContent = serialTextBuf;
     term.scrollTop = term.scrollHeight;
   }
+}
+
+function _appendSerialTermText(chunk) {
+  if (!chunk) return;
+  const clean = stripAnsi(chunk).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  serialTextBuf = (serialTextBuf + clean).slice(-32768);
+  if (!serialFlushScheduled) {
+    serialFlushScheduled = true;
+    requestAnimationFrame(_flushSerialTermText);
+  }
+}
+
+function disconnectSerialWs() {
+  if (!serialWs) return;
+  try {
+    serialWs.onclose = null;
+    serialWs.close();
+  } catch (_) {}
+  serialWs = null;
 }
 
 function connectSerialWs() {
@@ -4352,22 +5023,167 @@ document.addEventListener('keydown', (ev) => {
   }
 });
 
-function connectWs() {
+function openCmdPalette() {
+  const modal = document.getElementById('cmd-palette-modal');
+  const inp = document.getElementById('cmd-palette-input');
+  if (!modal) return;
+  cmdPaletteActiveIdx = 0;
+  modal.classList.remove('hidden');
+  if (inp) {
+    inp.value = '';
+    setTimeout(() => inp.focus(), 30);
+  }
+  renderCmdPaletteResults();
+}
+
+function closeCmdPalette() {
+  const modal = document.getElementById('cmd-palette-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function renderCmdPaletteResults() {
+  const listEl = document.getElementById('cmd-palette-list');
+  const inp = document.getElementById('cmd-palette-input');
+  if (!listEl) return;
+  const q = (inp ? inp.value : '').trim().toLowerCase();
+  const baseItems = [
+    { label: '⚡ Pulse Hardware Cable TDR', cat: 'Action', run: () => { nav('link'); setLinkTab('tdr'); runTdrPulse(); } },
+    { label: '🔄 Re-Run AutoTest Checklist', cat: 'Action', run: () => { nav('autotest'); runAutotestNow(); } },
+    { label: '⚡ Blink Switch Port LED', cat: 'Action', run: () => toggleBlink() },
+    { label: '💾 Quick Save Active Drop', cat: 'Action', run: () => quickSavePort() },
+    { label: '▶ Run WAN Speed Test', cat: 'Action', run: () => { nav('diag'); setDiagTab('speed'); runSpeedTestNow(); } },
+    { label: '⊞ LIVE Workbench', cat: 'View', run: () => nav('home') },
+    { label: '▦ Switch & Port Faceplate', cat: 'View', run: () => nav('sw') },
+    { label: '∿ Cable TDR & Wiremap', cat: 'View', run: () => nav('link') },
+    { label: '◔ Speed & Path Diagnostics', cat: 'View', run: () => nav('diag') },
+    { label: '◎ Subnet Host Scanner', cat: 'View', run: () => nav('scan') },
+    { label: '◉ Wi-Fi Spectrum & Survey', cat: 'View', run: () => nav('wifi') },
+    { label: '⛨ Security Grade & PCAP/Tap', cat: 'View', run: () => nav('sec') },
+    { label: '▤ Audit Log & Reports', cat: 'View', run: () => nav('audit') },
+    { label: '>_ Serial Switch Console', cat: 'View', run: () => nav('serial') }
+  ];
+  const hosts = ((latestSnap && latestSnap.scan && latestSnap.scan.hosts) || []).slice(0, 20).map(h => ({
+    label: `Host ${h.ip} · ${h.hostname || h.vendor}`,
+    cat: 'Host',
+    run: () => { nav('scan'); openHostModal(h.ip); }
+  }));
+  const drops = ((latestSnap && latestSnap.audit && latestSnap.audit.recent_ports) || []).slice(0, 15).map(r => ({
+    label: `Drop ${r.drop_label} · ${r.switch_name} ${r.port_id}`,
+    cat: r.verdict,
+    run: () => nav('audit')
+  }));
+  cmdPaletteItems = [...baseItems, ...hosts, ...drops].filter(it => !q || it.label.toLowerCase().includes(q) || it.cat.toLowerCase().includes(q)).slice(0, 12);
+  if (cmdPaletteActiveIdx >= cmdPaletteItems.length) cmdPaletteActiveIdx = 0;
+
+  listEl.innerHTML = cmdPaletteItems.length
+    ? cmdPaletteItems.map((it, idx) => `<div class="cmdp-item ${idx === cmdPaletteActiveIdx ? 'active' : ''}" onclick="runCmdPaletteIdx(${idx})">
+        <span>${esc(it.label)}</span><span class="cmdp-cat">${esc(it.cat)}</span>
+      </div>`).join('')
+    : '<div style="font-size:11px;color:#71717a;padding:12px;text-align:center;">No matching views, hosts, or drops</div>';
+}
+
+function runCmdPaletteIdx(idx) {
+  const item = cmdPaletteItems[idx];
+  closeCmdPalette();
+  if (item && item.run) item.run();
+}
+
+function onCmdPaletteKey(ev) {
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    closeCmdPalette();
+  } else if (ev.key === 'ArrowDown') {
+    ev.preventDefault();
+    if (cmdPaletteItems.length) {
+      cmdPaletteActiveIdx = (cmdPaletteActiveIdx + 1) % cmdPaletteItems.length;
+      renderCmdPaletteResults();
+    }
+  } else if (ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    if (cmdPaletteItems.length) {
+      cmdPaletteActiveIdx = (cmdPaletteActiveIdx - 1 + cmdPaletteItems.length) % cmdPaletteItems.length;
+      renderCmdPaletteResults();
+    }
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    runCmdPaletteIdx(cmdPaletteActiveIdx);
+  }
+}
+
+document.addEventListener('keydown', (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+    ev.preventDefault();
+    const modal = document.getElementById('cmd-palette-modal');
+    if (modal && !modal.classList.contains('hidden')) closeCmdPalette();
+    else openCmdPalette();
+  }
+});
+
+let _resizeRedrawTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(_resizeRedrawTimer);
+  _resizeRedrawTimer = setTimeout(() => {
+    if (latestSnap) renderActiveView(latestSnap);
+  }, 120);
+});
+
+let wsRetryDelayMs = 1000;
+let wsReconnectTimer = null;
+
+function _setWsOfflineBanner(offline) {
+  const banner = document.getElementById('ws-offline-banner');
+  if (banner) banner.classList.toggle('hidden', !offline);
+  const wsPill = document.getElementById('pill-ws');
+  if (wsPill) {
+    wsPill.classList.toggle('offline', Boolean(offline));
+    wsPill.textContent = offline ? '● OFFLINE' : '● WS';
+  }
+}
+
+function connectWs(immediate = false) {
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  if (immediate) wsRetryDelayMs = 1000;
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${window.location.host}/ws`);
+  ws.onopen = () => {
+    wsRetryDelayMs = 1000;
+    _setWsOfflineBanner(false);
+  };
   ws.onmessage = (ev) => {
     try {
       renderSnapshot(JSON.parse(ev.data));
     } catch (_) {}
   };
+  ws.onerror = () => {
+    try { ws.close(); } catch (_) {}
+  };
   ws.onclose = () => {
-    setTimeout(connectWs, 2000);
+    ws = null;
+    _setWsOfflineBanner(true);
+    const delay = wsRetryDelayMs;
+    wsRetryDelayMs = Math.min(10000, wsRetryDelayMs * 2);
+    wsReconnectTimer = setTimeout(() => connectWs(false), delay);
   };
 }
 
-fetch('/api/snapshot')
-  .then(r => r.json())
-  .then(renderSnapshot)
-  .catch(() => {});
+checkAuthStatus().then((st) => {
+  if (st && !st.authenticated && st.pin_required) return;
+  fetch('/api/snapshot')
+    .then(r => {
+      if (r.status === 401) {
+        openAuthPinModal('');
+        return null;
+      }
+      return r.ok ? r.json() : null;
+    })
+    .then(d => { if (d) renderSnapshot(d); })
+    .catch(() => {});
 
-connectWs();
+  connectWs();
+});

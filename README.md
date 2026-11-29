@@ -76,27 +76,27 @@ JackTrace adapts cleanly across form factors: a zero-scroll **`800×480` Wayland
 
 JackTrace ships with two presentation modes backed by the same Chromium + Wayland (`cage`) stack and embedded touch keyboard (`#kb-modal`):
 - **Handheld Kiosk (`?kiosk=1`):** Fixed `800×480` zero-scroll layout with invisible touch cursor for the Raspberry Pi 4 + Waveshare 5" DSI display.
-- **Laptop / UMPC App Mode (`?mode=app`):** Responsive fullscreen scaling (ideal for the `8"` `1920×1200` GPD Pocket 3 and standard laptops) with visible pointer cursor, full physical keyboard + clipboard paste support inside inputs, an on-screen `Hide/Show Keys` toggle, and dynamic host scan paging.
+- **Laptop / UMPC App Mode (`?mode=app`):** Responsive fullscreen scaling (ideal for the `8"` `1920×1200` GPD Pocket 3 and standard laptops) with visible pointer cursor, full physical keyboard + clipboard paste support inside inputs, an on-screen `Hide/Show Keys` toggle, `⌘K` / `Ctrl+K` **Command Palette**, a **Docked Live Inspector + Quick Copy** sidebar on `LIVE`, and a side-by-side **AP Highlight Sidebar** on `WIFI`.
 
-- **Top Status Bar:** Mode badge (`LIVE` / `PENTEST`), Tailcat tunnel badge (`TC`), PoE badge (`PoE+`), battery status pill (`BAT` on laptops/UMPCs), dynamic wired link/IP pill (`eth0`/`enp*`), dynamic Wi-Fi link/IP pill (`wlan0`/`wlo*`), and `SYS` shortcut.
+- **Top Status Bar:** Compact `JT` monogram badge + live **`● WS` / `● OFFLINE`** telemetry indicator (paired with an instant reconnect banner), `⌘K` shortcut (App Mode), Mode badge (`LIVE` / `PENTEST`), Tailcat tunnel badge (`TC`), PoE badge (`PoE+`), battery status pill (`BAT` on laptops/UMPCs), dynamic wired link/IP pill (`eth0`/`enp*`), dynamic Wi-Fi link/IP pill (`wlan0`/`wlo*`), and `SYS` temp/settings shortcut.
 - **Left Instrument Rail:**
-  - *Standard Mode:* `LIVE` (`view-home`), `PORT` (`view-sw`), `TDR` (`view-link`), `PATH` (`view-diag`), `SCAN` (`view-scan`), `WIFI` (`view-wifi`), `CON` (`view-serial`), `SEC` (`view-sec`), `LOG` (`view-audit`), plus `SYS` modal (`DISPLAY & POWER`, `WI-FI`, `IP & CAL`, `NICs & TAP`, `REMOTE`).
-  - *Authorized Pentest Mode:* `HUB` (`view-pt-hub`), `RECON` (`view-pt-recon`), `SNIFF` (`view-pt-sniff`), `NAC` (`view-pt-nac`), `WIFI+` (`view-pt-wifi`), `LOG` (`view-audit`), plus `SYS`.
+  - *Standard Mode:* **`800×480` Kiosk** groups `LIVE`, `PORT`, `TDR`, `PATH`, `WIFI`, and `LOG` on the primary rail plus a **`TOOLS` drawer** for `SCAN` (`view-scan`), `SEC` (`view-sec`), `CON` (`view-serial`), and `AUTO` (`view-autotest`) — keeping touch targets `>=48 px` tall. Tall **App Mode** (`min-height: 580 px`) expands all 9 views directly onto the rail alongside `SYS`.
+  - *Authorized Pentest Mode:* `HUB` (`view-pt-hub`), `RECON` (`view-pt-recon`), `SNIFF` (`view-pt-sniff`), `NAC` (`view-pt-nac`), `WIFI+` (`view-pt-wifi`), `LOG` (`view-audit`), plus `TOOLS` and `SYS`.
 
 ### UI Screenshots (Demo Mode)
 
 <p align="center">
-  <img src="docs/screenshots/01_live_workbench.png" alt="JackTrace Live Workbench" width="380">
+  <img src="docs/screenshots/01_live_workbench.png" alt="JackTrace Live Workbench (800x480 Kiosk)" width="380">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/02_switch_faceplate.png" alt="JackTrace Switch Faceplate &amp; Port ID" width="380">
+  <img src="docs/screenshots/02_switch_faceplate.png" alt="JackTrace Switch Faceplate &amp; Port Intelligence Deck" width="380">
 </p>
 <p align="center">
   <img src="docs/screenshots/03_cable_tdr_fault.png" alt="JackTrace Broadcom Cable TDR Fault" width="380">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/07_pentest_hub.png" alt="JackTrace Authorized Pentest Mode Hub" width="380">
+  <img src="docs/screenshots/10_app_mode_workbench.png" alt="JackTrace App Mode Split-Pane Workbench" width="380">
 </p>
 
-More screen captures (including Wiremap &amp; PHY, WAN Speed, Wi-Fi Channel Overlap, and Passive Exposure Sniffing) are available in [`docs/features.md`](docs/features.md) and [`docs/pentest-and-remote.md`](docs/pentest-and-remote.md).
+More screen captures (including Wiremap &amp; PHY, WAN Speed &amp; ETH/Wi-Fi Run Comparison, DPR-sharp Wi-Fi Channel Overlap, Audit Baseline Drift, and Authorized Pentest Mode) are available in [`docs/features.md`](docs/features.md) and [`docs/pentest-and-remote.md`](docs/pentest-and-remote.md).
 
 ---
 
@@ -166,7 +166,7 @@ See [`docs/hardware-and-setup.md`](docs/hardware-and-setup.md) for x86_64 / GPD 
 cmd /c "tar --exclude=.venv --exclude=.pytest_cache --exclude=__pycache__ --exclude=data -czf - . | ssh jacktrace ""mkdir -p ~/jacktrace && tar -xzf - -C ~/jacktrace""" ; if ($LASTEXITCODE -eq 0) { ssh jacktrace "sudo systemctl restart pi-nettester.service jacktrace-kiosk.service && sleep 3 && systemctl is-active pi-nettester jacktrace-kiosk" }
 ```
 
-### 5. Run the Automated Test Suite (**63 tests** across 14 test modules)
+### 5. Run the Automated Test Suite (**87 tests** across 17 test modules)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
@@ -177,6 +177,7 @@ cmd /c "tar --exclude=.venv --exclude=.pytest_cache --exclude=__pycache__ --excl
 ## Safety, Legal & Authorized-Use Guardrails
 
 - **Authorized Networks Only:** Pentest Mode is intended solely for networks you own or have explicit written authorization to audit. It is **disabled by default on every boot**, gated behind an explicit confirmation modal (`authorized_ack=true`), and enforced server-side (`HTTP 403` when inactive).
+- **LAN Remote PIN & Hotspot Hygiene:** Local kiosk/loopback UI access works seamlessly without prompts, while non-local LAN browsers and WebSockets are gated by a per-boot **6-digit Remote Access PIN** (`SYS → REMOTE`, cookie-authenticated + brute-force rate-limited) and QR portal tokens (`app/auth.py`). Field Hotspot (`JackTrace-AP`) generates a unique per-device `JT-XXXX-XXXX` WPA2 passphrase instead of a static default, and CSV report cells neutralize formula-injection prefixes.
 - **No Unintended Routing / Bridging:** `net.ipv4.ip_forward=0` is enforced across setup, Field AP toggling, and Dual-NIC `br0` Inline Tap teardown.
 - **No Orphaned State:** Ephemeral `eth0.<vid>` VLAN subinterfaces, `br0` tap bridges, temporary `wpa_supplicant` `/tmp` configs (`0600`), Tailcat `tcpdump` pipes, and spoofed MAC addresses are automatically torn down or restored on stop, mode change, or service shutdown.
 - **Credential Hygiene:** Wi-Fi passphrases, 802.1X EAP passwords, Webhook Bearer tokens, and NetBox API tokens are never emitted in API/WebSocket snapshots, and passive cleartext password captures are redacted before storage.

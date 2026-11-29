@@ -1,6 +1,9 @@
 import asyncio
+import contextlib
 import json
+import os
 import sqlite3
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -172,12 +175,15 @@ class SyncManager:
             self.on_change()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
         return conn
 
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS sync_queue (
@@ -211,7 +217,14 @@ class SyncManager:
             pass
 
     def _save_settings(self) -> None:
-        self.settings_path.write_text(json.dumps(self._config, indent=2), encoding="utf-8")
+        self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".sync_", suffix=".tmp", dir=str(self.settings_path.parent))
+        os.close(fd)
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(self._config, indent=2))
+        if os.name != "nt":
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, self.settings_path)
 
     @property
     def auto_sync_on_save(self) -> bool:
@@ -269,7 +282,7 @@ class SyncManager:
         payload_json = json.dumps(self.build_port_payload(port))
         now = _now_utc_str()
         added = 0
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             for tgt in targets:
                 conn.execute(
                     """
@@ -296,7 +309,7 @@ class SyncManager:
         return total
 
     def clear_queue(self, only_sent: bool = False) -> None:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn, conn:
             if only_sent:
                 conn.execute("DELETE FROM sync_queue WHERE status='SENT'")
             else:
@@ -306,7 +319,7 @@ class SyncManager:
         self._notify()
 
     def pending_count(self) -> int:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM sync_queue WHERE status='PENDING' OR (status='FAILED' AND attempts < ?)",
                 (MAX_SYNC_ATTEMPTS,),
@@ -381,19 +394,22 @@ class SyncManager:
         last_err = ""
 
         try:
-            with self._connect() as conn:
-                rows = [
-                    dict(r)
-                    for r in conn.execute(
-                        """
-                        SELECT * FROM sync_queue
-                        WHERE status='PENDING' OR (status='FAILED' AND attempts < ?)
-                        ORDER BY id ASC
-                        LIMIT 25
-                        """,
-                        (MAX_SYNC_ATTEMPTS,),
-                    ).fetchall()
-                ]
+            def _fetch_pending() -> List[dict]:
+                with contextlib.closing(self._connect()) as conn:
+                    return [
+                        dict(r)
+                        for r in conn.execute(
+                            """
+                            SELECT * FROM sync_queue
+                            WHERE status='PENDING' OR (status='FAILED' AND attempts < ?)
+                            ORDER BY id ASC
+                            LIMIT 25
+                            """,
+                            (MAX_SYNC_ATTEMPTS,),
+                        ).fetchall()
+                    ]
+
+            rows = await asyncio.to_thread(_fetch_pending)
 
             if not rows:
                 self._last_status = "Queue empty — nothing to sync"
@@ -411,16 +427,19 @@ class SyncManager:
                     failed_now += 1
                     last_err = msg
 
-                with self._connect() as conn:
-                    conn.execute(
-                        """
-                        UPDATE sync_queue
-                        SET status=?, attempts=?, updated_at=?, last_error=?
-                        WHERE id=?
-                        """,
-                        (next_status, next_attempts, now, err_txt, row["id"]),
-                    )
-                    conn.commit()
+                def _mark_row(st=next_status, att=next_attempts, ts=now, err=err_txt, rid=row["id"]) -> None:
+                    with contextlib.closing(self._connect()) as conn, conn:
+                        conn.execute(
+                            """
+                            UPDATE sync_queue
+                            SET status=?, attempts=?, updated_at=?, last_error=?
+                            WHERE id=?
+                            """,
+                            (st, att, ts, err, rid),
+                        )
+                        conn.commit()
+
+                await asyncio.to_thread(_mark_row)
 
             self._last_sync_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
             if failed_now == 0:
@@ -453,7 +472,7 @@ class SyncManager:
         return _post_webhook_sync(url, token, payload)
 
     def snapshot(self) -> SyncState:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn:
             counts_rows = conn.execute(
                 "SELECT status, COUNT(*) AS cnt FROM sync_queue GROUP BY status"
             ).fetchall()

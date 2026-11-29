@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import logging
 import os
 import struct
 import time
@@ -7,6 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Set
+from weakref import WeakKeyDictionary
 
 from fastapi import Body, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -14,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .audit import DATA_DIR, AuditStore, toggle_wlan_hotspot
+from .auth import SESSION_COOKIE_NAME, LanAuthManager
 from .autotest import evaluate_autotest
 from .blinker import PortLedBlinker, _exec_net_cmd
 from .config import settings
@@ -93,6 +96,11 @@ from .wifi_survey import WifiSurveyManager
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
+logger = logging.getLogger("jacktrace")
+
+
+class AuthLoginRequest(BaseModel):
+    pin: str = ""
 
 
 class BlinkRequest(BaseModel):
@@ -346,6 +354,8 @@ class TesterRuntime:
 
         self.clients: Set[WebSocket] = set()
         self._push_event = asyncio.Event()
+        self._snapshot_locks: WeakKeyDictionary = WeakKeyDictionary()
+        self.auth_mgr = LanAuthManager()
         self.diag = DiagnosticsManager(on_change=self.trigger_push)
         self.wifi_mgr = WifiSurveyManager(iface=self.wifi_iface, on_change=self.trigger_push)
         self.wifi_client = WifiClientManager(iface=self.wifi_iface, on_change=self.trigger_push)
@@ -377,6 +387,7 @@ class TesterRuntime:
             eth_ip="—",
             pcap_dict=self.sniffer.pcap_status(),
             wifi_iface=self.wifi_iface,
+            portal_token=self.auth_mgr.portal_token,
         )
         sys_init = read_system_health(
             self.screen_flipped,
@@ -487,7 +498,25 @@ class TesterRuntime:
             self._last_nic_poll_ts = now_m
         return self._cached_hw_nics
 
+    def _get_snapshot_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._snapshot_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._snapshot_locks[loop] = lock
+        return lock
+
     async def collect_snapshot(
+        self, force_l3: bool = False, force_nics: bool = False, force_wcli: bool = False
+    ) -> TesterSnapshot:
+        async with self._get_snapshot_lock():
+            return await self._collect_snapshot_locked(
+                force_l3=force_l3,
+                force_nics=force_nics,
+                force_wcli=force_wcli,
+            )
+
+    async def _collect_snapshot_locked(
         self, force_l3: bool = False, force_nics: bool = False, force_wcli: bool = False
     ) -> TesterSnapshot:
         pcap_info = self.sniffer.pcap_status()
@@ -498,6 +527,7 @@ class TesterRuntime:
             eth_ip_hint,
             pcap_info,
             self.wifi_iface,
+            self.auth_mgr.portal_token,
         )
         sys_state = await asyncio.to_thread(
             read_system_health,
@@ -525,10 +555,13 @@ class TesterRuntime:
         wifi_state = self.wifi_mgr.snapshot(demo_mode=self.demo_mode)
         vp_state = self.vlan_prober.snapshot()
         snmp_state = self.snmp_mgr.snapshot()
-        sync_state = self.sync_mgr.snapshot()
+        sync_state = await asyncio.to_thread(self.sync_mgr.snapshot)
         printer_state = self.printer_mgr.snapshot()
         hw_nics = await self._get_hw_nics(force=force_nics)
         wcli_state = await self._get_wifi_client(force=force_wcli)
+        serial_state = await asyncio.to_thread(
+            self.serial_mgr.snapshot, demo_mode=self.demo_mode, include_output=False
+        )
 
         if self.demo_mode:
             snap = build_demo_snapshot(
@@ -561,7 +594,7 @@ class TesterRuntime:
                 snap.wifi,
             )
             snap.tailcat = self.tailcat_mgr.snapshot(demo_mode=True)
-            snap.serial = self.serial_mgr.snapshot(demo_mode=True)
+            snap.serial = serial_state
             self.latest_snapshot = snap
             return snap
 
@@ -592,7 +625,7 @@ class TesterRuntime:
                         wifi_state,
                     ),
                     "tailcat": self.tailcat_mgr.snapshot(demo_mode=False),
-                    "serial": self.serial_mgr.snapshot(demo_mode=False),
+                    "serial": serial_state,
                 }
             )
             self.latest_snapshot = frozen
@@ -616,7 +649,10 @@ class TesterRuntime:
                 self._autotest_duration = 0.0
                 self.sniffer.reset_session()
                 self.stress_state = StressTestResult()
-                self.tdr_state = TdrReportState()
+                self.tdr_state = TdrReportState(
+                    cable_type=self.tdr_cable_type,
+                    nvp_pct=self.tdr_nvp_pct,
+                )
                 self.scan_state = SubnetScanState()
                 self.dhcp_offers = []
                 self.diag.reset_for_link_change()
@@ -709,6 +745,7 @@ class TesterRuntime:
                 dot1x=self.dot1x_mgr.snapshot(),
                 pentest=self.build_pentest_state(link.mac_address, sec_down.forensics.exposure, wifi_state),
                 tailcat=self.tailcat_mgr.snapshot(demo_mode=False),
+                serial=serial_state,
             )
             self.latest_snapshot = snap
             return snap
@@ -723,11 +760,8 @@ class TesterRuntime:
         if probed_live_vlans:
             vlan_info.tagged_vlans = sorted(set(vlan_info.tagged_vlans) | set(probed_live_vlans))
 
-        if (
-            force_l3
-            or (now_m - self._last_l3_probe_ts) >= 6.0
-            or self._cached_l3.ipv4_address in ("—", "")
-        ):
+        l3_interval = 4.0 if self._cached_l3.ipv4_address in ("—", "") else 6.0
+        if force_l3 or (now_m - self._last_l3_probe_ts) >= l3_interval:
             self._cached_l3 = await asyncio.to_thread(
                 probe_l3_connectivity, self.iface, link.carrier_up
             )
@@ -808,7 +842,7 @@ class TesterRuntime:
             dot1x=self.dot1x_mgr.snapshot(),
             pentest=self.build_pentest_state(link.mac_address, sec_state.forensics.exposure, wifi_state),
             tailcat=self.tailcat_mgr.snapshot(demo_mode=False),
-            serial=self.serial_mgr.snapshot(demo_mode=False),
+            serial=serial_state,
         )
 
         if (
@@ -833,9 +867,10 @@ class TesterRuntime:
                 self._cached_l3.ipv4_address,
                 pcap_info,
                 self.wifi_iface,
+                self.auth_mgr.portal_token,
             )
             snap.audit = audit_refreshed
-            snap.sync = self.sync_mgr.snapshot()
+            snap.sync = await asyncio.to_thread(self.sync_mgr.snapshot)
 
         self.latest_snapshot = snap
         return snap
@@ -925,13 +960,19 @@ class TesterRuntime:
         if not self.clients:
             return
         payload = snap.model_dump_json()
-        dead: Set[WebSocket] = set()
-        for ws in list(self.clients):
+        clients = list(self.clients)
+
+        async def _send_one(ws: WebSocket) -> Optional[WebSocket]:
             try:
-                await ws.send_text(payload)
+                await asyncio.wait_for(ws.send_text(payload), timeout=1.5)
+                return None
             except Exception:
-                dead.add(ws)
-        self.clients -= dead
+                return ws
+
+        results = await asyncio.gather(*(_send_one(ws) for ws in clients))
+        dead = {ws for ws in results if ws is not None}
+        if dead:
+            self.clients -= dead
 
 
 runtime = TesterRuntime()
@@ -947,21 +988,32 @@ async def lifespan(_app: FastAPI):
 
     async def poll_worker():
         while not stop_flag.is_set():
-            snap = await runtime.collect_snapshot()
-            await runtime.broadcast(snap)
+            try:
+                runtime._push_event.clear()
+                snap = await runtime.collect_snapshot()
+                await runtime.broadcast(snap)
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception("poll_worker iteration failed")
+                try:
+                    await asyncio.sleep(1.0)
+                except asyncio.CancelledError:
+                    break
             try:
                 await asyncio.wait_for(
                     runtime._push_event.wait(), timeout=settings.poll_interval_sec
                 )
-                runtime._push_event.clear()
             except asyncio.TimeoutError:
                 pass
+            except asyncio.CancelledError:
+                break
 
     async def sync_retry_worker():
         while not stop_flag.is_set():
             try:
                 await asyncio.sleep(30.0)
-                if not runtime.demo_mode and runtime.sync_mgr.pending_count() > 0:
+                if not runtime.demo_mode and (await asyncio.to_thread(runtime.sync_mgr.pending_count)) > 0:
                     await runtime.sync_mgr.flush_queue(demo_mode=False)
             except asyncio.CancelledError:
                 break
@@ -995,6 +1047,50 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_PORTAL_PATHS = frozenset(
+    {
+        "/api/audit/report.pdf",
+        "/api/audit/report.csv",
+        "/api/audit/report.json",
+        "/api/audit/latest.pcap",
+    }
+)
+_PUBLIC_API_PATHS = frozenset(
+    {
+        "/api/auth/status",
+        "/api/auth/login",
+        "/api/auth/logout",
+    }
+)
+
+
+@app.middleware("http")
+async def lan_auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/"):
+        if path in _PUBLIC_API_PATHS:
+            return await call_next(request)
+        if path in _PORTAL_PATHS:
+            if not runtime.auth_mgr.is_portal_authorized(request):
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "detail": "Remote access PIN or QR portal token required",
+                        "auth_required": True,
+                    },
+                )
+            return await call_next(request)
+        if not runtime.auth_mgr.is_request_authorized(request):
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": "Remote access PIN required",
+                    "auth_required": True,
+                },
+            )
+    return await call_next(request)
+
+
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -1002,6 +1098,46 @@ if STATIC_DIR.is_dir():
 @app.get("/")
 async def index():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/auth/status")
+async def api_auth_status(request: Request):
+    client_host = request.client.host if request.client else None
+    is_local = runtime.auth_mgr.is_local_host(client_host)
+    is_auth = runtime.auth_mgr.is_request_authorized(request)
+    pin_required = (not runtime.auth_mgr.allow_unauth_lan) and (not is_local)
+    return {
+        "authenticated": is_auth,
+        "is_local": is_local,
+        "pin_required": pin_required,
+        "pin": runtime.auth_mgr.pin if (is_local or is_auth) else None,
+    }
+
+
+@app.post("/api/auth/login")
+async def api_auth_login(req: AuthLoginRequest, request: Request, response: Response):
+    client_host = request.client.host if request.client else "unknown"
+    try:
+        ok = runtime.auth_mgr.verify_pin(req.pin, client_host)
+    except PermissionError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    if not ok:
+        raise HTTPException(status_code=401, detail="Invalid remote access PIN")
+    token = runtime.auth_mgr.issue_session_cookie()
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="strict",
+        path="/",
+    )
+    return {"ok": True, "authenticated": True}
+
+
+@app.post("/api/auth/logout")
+async def api_auth_logout(response: Response):
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"ok": True}
 
 
 @app.get("/api/snapshot", response_model=TesterSnapshot)
@@ -1534,7 +1670,14 @@ async def api_vlan_probe(req: VlanProbeRequest):
 @app.post("/api/snmp/query", response_model=TesterSnapshot)
 async def api_snmp_query(req: SnmpQueryRequest):
     cur = runtime.latest_snapshot
-    target = (req.target_ip or cur.switch.mgmt_ip or "").strip()
+    raw_target = (req.target_ip or cur.switch.mgmt_ip or "").strip()
+    if raw_target and raw_target != "—":
+        try:
+            target = validate_host_target(raw_target)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    else:
+        target = raw_target
     await runtime.snmp_mgr.query(
         target_ip=target,
         community=req.community,
@@ -2250,6 +2393,9 @@ async def api_serial_clear():
 
 @app.websocket("/ws/serial")
 async def websocket_serial(ws: WebSocket):
+    if not runtime.auth_mgr.validate_ws_origin(ws) or not runtime.auth_mgr.is_ws_authorized(ws):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     runtime.serial_mgr.set_event_loop(asyncio.get_running_loop())
     q = runtime.serial_mgr.subscribe()
@@ -2303,6 +2449,9 @@ async def websocket_serial(ws: WebSocket):
 
 @app.websocket("/ws")
 async def websocket_stream(ws: WebSocket):
+    if not runtime.auth_mgr.validate_ws_origin(ws) or not runtime.auth_mgr.is_ws_authorized(ws):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     runtime.clients.add(ws)
     try:

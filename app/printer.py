@@ -202,20 +202,8 @@ def render_label_to_orgbro_x3_frames(header: str, lines: List[str], qr_data: str
     if qr_img is not None:
         img.paste(qr_img, ((ORGBRO_X3_WIDTH - qr_size) // 2, y))
 
-    bw = img.point(lambda p: 0 if p < 128 else 255, mode="1")
-    pixels = bw.load()
-    raster = bytearray(ORGBRO_X3_BYTES_PER_ROW * padded_h)
-    for row_y in range(padded_h):
-        row_off = row_y * ORGBRO_X3_BYTES_PER_ROW
-        for byte_x in range(ORGBRO_X3_BYTES_PER_ROW):
-            val = 0
-            base_x = byte_x * 8
-            for bit in range(8):
-                if pixels[base_x + bit, row_y] == 0:
-                    val |= 1 << (7 - bit)
-            raster[row_off + byte_x] = val
-
-    return build_orgbro_x3_frames(bytes(raster))
+    bw = img.point(lambda p: 255 if p < 128 else 0, mode="1")
+    return build_orgbro_x3_frames(bw.tobytes())
 
 
 def _escpos_qr(data: str) -> bytes:
