@@ -4,11 +4,17 @@
   <img src="branding/logos/splash_800x480.png" alt="JackTrace Handheld Network Analyzer" width="520">
 </p>
 
-**JackTrace** is an open-source field network analyzer built to run on a **Raspberry Pi 4 Model B** (with a Waveshare 5" DSI capacitive touchscreen), **any x86_64 Linux laptop or mini-PC** (via bare-metal Debian/Ubuntu install or the zero-install **JackTrace OS Live USB ISO**), and is **ideal on a GPD Pocket 3** (`8"` `1920×1200` swivel touchscreen, native `2.5GbE`, Wi-Fi 6/6E, built-in keyboard, battery telemetry, live 180° screen flip, and modular **RS-232** switch console port).
+**JackTrace** is an open-source field network analyzer built to run on:
+
+A **Raspberry Pi 4 Model B** (with a Waveshare 5" DSI capacitive touchscreen) 
+
+**Any x86_64 Linux laptop or mini-PC** (via bare-metal Debian/Ubuntu install or the **JackTrace OS Live USB ISO**) 
+
+It is **ideal on a GPD Pocket 3** (`8"` `1920×1200` swivel touchscreen, native `2.5GbE`, Wi-Fi 6/6E, built-in keyboard, and modular **RS-232** switch console port)
 
 Built to trace wall jacks to switch ports, measure Ethernet pairs down to the Broadcom PHY register level (on Raspberry Pi 4), benchmark LAN/WAN throughput and `2.4 / 5 / 6 GHz` Wi-Fi coverage, manage switches over serial console, capture Layer-2 forensics and authorized pentest audits, print Bluetooth thermal drop labels, and sync floor audits directly to NetBox or a custom Webhook.
 
-JackTrace adapts cleanly across form factors: a zero-scroll **`800×480` Wayland kiosk UI** (`?kiosk=1`) with an embedded QWERTY + IP Numpad touch keyboard for handheld Pi builds, plus a **responsive fullscreen App Mode** (`?mode=app`) with physical keyboard & paste support, a built-in **Serial Switch Console (`CON`)**, a gated **Crimson Authorized Pentest Mode**, and zero-account **Tailcat WireGuard/DERP remote tunneling**.
+JackTrace adapts cleanly across form factors: a zero-scroll **`800×480` Wayland kiosk UI** (`?kiosk=1`) with an embedded QWERTY + IP Numpad touch keyboard for handheld Pi builds, plus a **responsive fullscreen App Mode** (`?mode=app`) with physical keyboard & paste support, a built-in **Serial Switch Console (`CON`)**, a gated **Authorized Pentest Mode**, and zero-account **Tailcat WireGuard/DERP remote tunneling**.
 
 ---
 
@@ -16,9 +22,9 @@ JackTrace adapts cleanly across form factors: a zero-scroll **`800×480` Wayland
 
 | Platform | Form Factor | Highlights & Hardware Notes |
 | :--- | :--- | :--- |
-| **GPD Pocket 3** *(Ideal x86 Field Form-Factor)* | `8"` `1920×1200` swivel UMPC (`?mode=app`) | Pocketable metal clamshell with built-in keyboard & touchscreen, native `2.5GbE` (`RTL8125`), Wi-Fi 6/6E, modular **RS-232** (`COM`) switch console port, battery telemetry (`BAT`), live 180° Wayland flip, and dual-boot Debian 13 or Live USB ISO support. *(Broadcom Pulse TDR is safely disabled on non-Broadcom PHYs.)* |
-| **Raspberry Pi 4 Model B** *(Dedicated 5" Handheld)* | `800×480` Waveshare 5" DSI touchscreen (`?kiosk=1`) | Ultra-compact 3D-printable enclosures (`Minimal Field Bumper` & `Extended-Grip`), full **Broadcom `BCM54213PE` hardware Pulse TDR** (works even on dead/unpatched wall sockets) & live PHY register wiremap, and PoE HAT / USB-C power options. |
-| **Any x86_64 Laptop / Mini-PC** *(Bare-Metal or Live USB)* | Responsive fullscreen (`?mode=app`) or `?kiosk=1` | Boot zero-install **JackTrace OS Live ISO** (`amd64`, UEFI/BIOS, Ventoy/Rufus/Etcher, optional USB persistence) or provision onto Debian 13 / Ubuntu via `scripts/setup_x86.sh` with automatic wired (`enp*`/`eth*`) and Wi-Fi (`wlo*`/`wlan*`) interface discovery. |
+| **GPD Pocket 3** *(Ideal x86 Field Form-Factor)* | `8"` `1920×1200` swivel UMPC | Pocketable metal clamshell with built-in keyboard & touchscreen, native `2.5GbE` (`RTL8125`), Wi-Fi 6/6E, modular **RS-232** (`COM`) switch console port, battery telemetry, and Debian 13 or Live USB ISO support. *(Broadcom Pulse TDR is safely disabled on non-Broadcom PHYs.)* |
+| **Raspberry Pi 4 Model B** *(Dedicated 5" Handheld)* | `800×480` Waveshare 5" DSI touchscreen | Ultra-compact 3D-printable enclosures (`Minimal Field Bumper` & `Extended-Grip`), full **Broadcom `BCM54213PE` hardware Pulse TDR** (works even on dead/unpatched wall sockets) & live PHY register wiremap, and PoE HAT / USB-C power options. |
+| **Any x86_64 Laptop / Mini-PC** *(Bare-Metal or Live USB)* | Responsive fullscreen | Zero-install **JackTrace OS Live ISO** (`amd64`, UEFI/BIOS, Ventoy/Rufus/Etcher, optional USB persistence) or provision onto Debian 13 / Ubuntu via `scripts/setup_x86.sh` with automatic wired (`enp*`/`eth*`) and Wi-Fi (`wlo*`/`wlan*`) interface discovery. |
 
 ---
 
