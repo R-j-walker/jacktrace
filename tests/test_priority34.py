@@ -683,3 +683,91 @@ def test_dual_homed_jacktrace_mdns_prefers_txt_wired_ip():
     assert "ip=192.0.2.22" in adv._txt
     assert "ip=192.0.2.21" not in adv._txt
     adv.stop()
+
+
+def test_iperf_self_exclusion_source_bind_custom_port_and_nic_switch_burnin(tmp_path: Path, monkeypatch):
+    from app.diagnostics import DiagnosticsManager
+    from app.models import DiscoveredService
+
+    # 1. Local active iPerf3 server must NOT appear in its own client peer list
+    dm = DiagnosticsManager(settings_path=tmp_path / "diag_self.json")
+    dm.toggle_iperf_server(True, "192.0.2.10", demo_mode=True, hostname="unit-a", iface="eth0", speed_mbps=1000)
+    peers_raw = [
+        DiscoveredService(
+            name="JackTrace-unit-a",
+            service_type=IPERF_MDNS_TYPE,
+            protocol="mDNS",
+            category="iperf3",
+            host="unit-a.local",
+            ip="192.0.2.10",
+            port=5201,
+            txt=["app=jacktrace", "ip=192.0.2.10"],
+            is_jacktrace=True,
+        ),
+        DiscoveredService(
+            name="JackTrace-unit-b",
+            service_type=IPERF_MDNS_TYPE,
+            protocol="mDNS",
+            category="iperf3",
+            host="unit-b.local",
+            ip="192.0.2.20",
+            port=5202,
+            txt=["app=jacktrace", "ip=192.0.2.20"],
+            is_jacktrace=True,
+        ),
+    ]
+    snap_d = dm.snapshot(bind_ip="192.0.2.10", discovered_iperf=peers_raw, iface="eth0", speed_mbps=1000)
+    assert [p.name for p in snap_d.iperf.discovered_servers] == ["JackTrace-unit-b"]
+
+    # 2. Wired source binding helper: bind only when target IPv4 is on wired subnet
+    assert DiagnosticsManager._should_bind_iperf_source("192.0.2.20", "192.0.2.10", "192.0.2.10/24") is True
+    assert DiagnosticsManager._should_bind_iperf_source("198.51.100.5", "192.0.2.10", "192.0.2.10/24") is False
+    assert DiagnosticsManager._should_bind_iperf_source("iperf.example.com", "192.0.2.10", "192.0.2.10/24") is False
+
+    # 3. Custom port passed through POST /api/diag/iperf/client
+    with TestClient(app) as client:
+        client.post("/api/mode", json={"demo_mode": True, "demo_scenario": "healthy_1g"})
+        r_cli = client.post("/api/diag/iperf/client", json={"target": "192.0.2.20", "duration_sec": 3, "port": 5202})
+        assert r_cli.status_code == 200
+        assert r_cli.json()["diagnostics"]["iperf"]["target"] == "192.0.2.20:5202"
+
+    # 4. Switching test NIC via POST /api/nics/select stops active Burn-In
+    orig_csv = runtime.burnin._csv_path
+    orig_iface = runtime.iface
+    runtime.burnin._csv_path = tmp_path / "nic_switch_bi.csv"
+    try:
+        with TestClient(app) as client:
+            client.post("/api/mode", json={"demo_mode": True, "demo_scenario": "healthy_1g"})
+            r_bi = client.post("/api/diag/burnin/start", json={"duration_min": 15, "target": "gw"})
+            assert r_bi.json()["burnin"]["running"] is True
+            alt_if = "eth1" if runtime.iface != "eth1" else "eth0"
+            r_nic = client.post("/api/nics/select", json={"iface": alt_if})
+            assert r_nic.status_code == 200
+            assert r_nic.json()["burnin"]["running"] is False
+    finally:
+        runtime.burnin.stop(notify=False, record_stop=False)
+        runtime.burnin._csv_path = orig_csv
+        runtime.iface = orig_iface
+        runtime.blinker.iface = orig_iface
+
+
+def test_frontend_burnin_canvas_kiosk_portal_and_inspect_race_guards():
+    views_diag = (BASE_DIR / "static" / "js" / "views_diag.js").read_text(encoding="utf-8")
+    views_audit = (BASE_DIR / "static" / "js" / "views_audit_sys.js").read_text(encoding="utf-8")
+    html = (BASE_DIR / "static" / "index.html").read_text(encoding="utf-8")
+
+    # Burn-in canvas must NOT call nested beginPath() inside the RTT polyline loop
+    m_bi = re.search(r"export function renderBurnInCanvas\(bi\)\s*\{(.+?)\n\}", views_diag, re.S)
+    assert m_bi is not None
+    bi_body = m_bi.group(1)
+    assert "Pass 1:" in bi_body and "Pass 2:" in bi_body
+    # Ensure ctx.save() hack is gone
+    assert "ctx.save()" not in bi_body
+
+    # Audit portal link must stay inside kiosk via openAuditPortalLink
+    assert 'id="audit-pdf-link" href="/mobile" data-action="openAuditPortalLink" data-prevent="1"' in html
+    assert "export function openAuditPortalLink()" in views_audit
+    assert "document.body.classList.contains('kiosk-mode')" in views_audit
+
+    # Host inspector must guard against out-of-order responses
+    assert "_hostInspectSeq" in views_diag

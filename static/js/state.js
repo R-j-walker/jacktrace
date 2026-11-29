@@ -21,6 +21,7 @@ export const S = {
   selectedTraceTarget: '1.1.1.1',
   customTraceTarget: '',
   selectedIperfTarget: '',
+  selectedIperfPort: 5201,
   speedIfaceMode: 'auto',
   staticIpDraft: { ip_cidr: '192.168.0.50/24', gateway: '', dns: '' },
   dot1xDraft: { identity: '', password: '' },

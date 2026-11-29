@@ -123,6 +123,11 @@ async def api_nics_select(req: NicSelectRequest, rt=Depends(get_runtime)):
         if rt.mac_mgr.state.spoofed:
             await rt.mac_mgr.restore_mac(demo_mode=rt.demo_mode, notify=False)
         await rt.dot1x_mgr.stop_test()
+        if rt.burnin.state.running:
+            rt.burnin.stop(notify=False, record_stop=False)
+        rt.service_mgr.state.services.clear()
+        rt.service_mgr.state.last_scan_at = None
+        rt.diag._iperf_mdns.update_metadata(iface=clean_if)
         rt.sniffer.stop()
         rt.iface = clean_if
         rt.blinker.iface = clean_if

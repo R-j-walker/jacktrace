@@ -1,5 +1,6 @@
 import asyncio
 import http.client
+import ipaddress
 import json
 import os
 import random
@@ -295,6 +296,8 @@ class DiagnosticsManager:
         self,
         bind_ip: str = "—",
         discovered_iperf: Optional[List[DiscoveredService]] = None,
+        iface: str = "",
+        speed_mbps: Optional[int] = None,
     ) -> DiagnosticsState:
         with self._iperf_proc_lock:
             if self._iperf_proc is not None and self._iperf_proc.poll() is not None:
@@ -304,12 +307,26 @@ class DiagnosticsManager:
                 self.iperf.mdns_advertising = False
                 self.iperf.mdns_service_name = ""
         self.iperf.server_bind_ip = bind_ip or "—"
-        if self._iperf_mdns.active and self.iperf.server_running and bind_ip and bind_ip != "—":
-            self._iperf_mdns.update_bind_ip(bind_ip)
+        if self._iperf_mdns.active and self.iperf.server_running:
+            self._iperf_mdns.update_metadata(
+                bind_ip=bind_ip if bind_ip and bind_ip != "—" else "",
+                iface=iface,
+                speed_mbps=speed_mbps,
+            )
         self.iperf.mdns_advertising = bool(self._iperf_mdns.active and self.iperf.server_running)
         self.iperf.mdns_service_name = self._iperf_mdns.service_name if self.iperf.mdns_advertising else ""
         if discovered_iperf is not None:
-            self.iperf.discovered_servers = [s.model_copy(deep=True) for s in discovered_iperf]
+            own_name = self.iperf.mdns_service_name.lower() if self.iperf.server_running else ""
+            own_ip = bind_ip.strip() if (self.iperf.server_running and bind_ip and bind_ip != "—") else ""
+            own_port = self.iperf.server_port
+            filtered_peers = []
+            for s in discovered_iperf:
+                if own_name and s.name.strip().lower() == own_name:
+                    continue
+                if own_ip and s.ip == own_ip and s.port == own_port:
+                    continue
+                filtered_peers.append(s.model_copy(deep=True))
+            self.iperf.discovered_servers = filtered_peers
         return DiagnosticsState(
             ping=self.ping.model_copy(deep=True),
             traceroute=self.traceroute.model_copy(deep=True),
@@ -691,12 +708,35 @@ class DiagnosticsManager:
         self._on_change()
         return self.speedtest
 
-    async def run_iperf_client(self, target: str, duration_sec: int, demo_mode: bool) -> IperfState:
+    @staticmethod
+    def _should_bind_iperf_source(target: str, bind_ip: str, subnet_cidr: str) -> bool:
+        """Bind iperf3 client to wired source IP when target lies on the wired test subnet."""
+        if not bind_ip or bind_ip == "—" or not subnet_cidr or "/" not in subnet_cidr:
+            return False
+        try:
+            net = ipaddress.ip_network(subnet_cidr, strict=False)
+            tgt_ip = ipaddress.ip_address(target)
+            src_ip = ipaddress.ip_address(bind_ip)
+            return tgt_ip.version == 4 and src_ip.version == 4 and tgt_ip in net and src_ip in net
+        except ValueError:
+            return False
+
+    async def run_iperf_client(
+        self,
+        target: str,
+        duration_sec: int,
+        demo_mode: bool,
+        port: int = 5201,
+        bind_ip: str = "",
+        subnet_cidr: str = "",
+    ) -> IperfState:
         clean_target = validate_host_target(target)
         dur = max(2, min(int(duration_sec), 20))
+        clean_port = max(1, min(int(port or 5201), 65535))
+        disp_target = f"{clean_target}:{clean_port}" if clean_port != 5201 else clean_target
         self.iperf.client_running = True
-        self.iperf.target = clean_target
-        self.iperf.status = f"Testing {clean_target} ({dur}s)..."
+        self.iperf.target = disp_target
+        self.iperf.status = f"Testing {disp_target} ({dur}s)..."
         self.iperf.error = ""
         self._on_change()
 
@@ -711,10 +751,15 @@ class DiagnosticsManager:
             self._on_change()
             return self.iperf
 
+        use_bind = self._should_bind_iperf_source(clean_target, bind_ip, subnet_cidr)
+
         def _exec() -> Tuple[Optional[float], Optional[float], Optional[int], str]:
             try:
+                cmd = ["iperf3", "-J", "-c", clean_target, "-p", str(clean_port), "-t", str(dur), "--connect-timeout", "3000"]
+                if use_bind:
+                    cmd.extend(["-B", bind_ip.strip()])
                 proc = subprocess.run(
-                    ["iperf3", "-J", "-c", clean_target, "-t", str(dur), "--connect-timeout", "3000"],
+                    cmd,
                     capture_output=True,
                     text=True,
                     timeout=dur + 10,
@@ -798,27 +843,35 @@ class DiagnosticsManager:
 
             if enable:
                 try:
-                    self._iperf_proc = subprocess.Popen(
+                    proc = subprocess.Popen(
                         ["iperf3", "-s", "-p", str(self.iperf.server_port)],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                     )
-                    self.iperf.server_running = True
-                    self.iperf.error = ""
-                    if advertise_mdns:
-                        _ok, svc_name = self._iperf_mdns.start(
-                            hostname=hostname,
-                            bind_ip=bind_ip,
-                            port=self.iperf.server_port,
-                            iface=iface,
-                            speed_mbps=speed_mbps,
-                            demo_mode=False,
-                        )
-                        self.iperf.mdns_advertising = True
-                        self.iperf.mdns_service_name = svc_name
-                        self.iperf.status = f"Server listening :5201 (mDNS {svc_name})"
+                    time.sleep(0.15)
+                    if proc.poll() is not None:
+                        self._iperf_proc = None
+                        self.iperf.server_running = False
+                        self.iperf.error = f"iperf3 server exited immediately (port {self.iperf.server_port} in use?)"
+                        self.iperf.status = "Server Failed"
                     else:
-                        self.iperf.status = "Server listening on :5201"
+                        self._iperf_proc = proc
+                        self.iperf.server_running = True
+                        self.iperf.error = ""
+                        if advertise_mdns:
+                            _ok, svc_name = self._iperf_mdns.start(
+                                hostname=hostname,
+                                bind_ip=bind_ip,
+                                port=self.iperf.server_port,
+                                iface=iface,
+                                speed_mbps=speed_mbps,
+                                demo_mode=False,
+                            )
+                            self.iperf.mdns_advertising = True
+                            self.iperf.mdns_service_name = svc_name
+                            self.iperf.status = f"Server listening :5201 (mDNS {svc_name})"
+                        else:
+                            self.iperf.status = "Server listening on :5201"
                 except FileNotFoundError:
                     self.iperf.server_running = False
                     self.iperf.error = "iperf3 not installed — run sudo bash scripts/setup_pi.sh"

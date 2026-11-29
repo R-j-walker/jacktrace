@@ -103,7 +103,15 @@ async def api_diag_iperf_client(req: IperfClientRequest, rt=Depends(get_runtime)
         validate_host_target(req.target)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await rt.diag.run_iperf_client(req.target, req.duration_sec, rt.demo_mode)
+    cur = rt.latest_snapshot
+    await rt.diag.run_iperf_client(
+        req.target,
+        req.duration_sec,
+        rt.demo_mode,
+        port=req.port,
+        bind_ip=cur.l3.ipv4_address,
+        subnet_cidr=cur.l3.subnet_cidr,
+    )
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
     return snap
@@ -143,10 +151,15 @@ async def api_diag_iperf_targets(req: IperfTargetsRequest, rt=Depends(get_runtim
 
 @router.post("/api/diag/iperf/discover", response_model=TesterSnapshot)
 async def api_diag_iperf_discover(rt=Depends(get_runtime)):
+    cur = rt.latest_snapshot
+    ex_ips = {cur.l3.ipv4_address} if rt.diag.iperf.server_running else set()
+    ex_names = {rt.diag.iperf.mdns_service_name} if (rt.diag.iperf.server_running and rt.diag.iperf.mdns_service_name) else set()
     await rt.service_mgr.discover_iperf_peers(
         demo_mode=rt.demo_mode,
         demo_scenario=rt.demo_scenario,
-        bind_ip=rt.latest_snapshot.l3.ipv4_address,
+        bind_ip=cur.l3.ipv4_address,
+        exclude_ips=ex_ips,
+        exclude_names=ex_names,
     )
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)

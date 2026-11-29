@@ -60,6 +60,7 @@ class TargetRequest(BaseModel):
 class IperfClientRequest(BaseModel):
     target: str
     duration_sec: int = 5
+    port: int = 5201
 
 
 class IperfServerRequest(BaseModel):

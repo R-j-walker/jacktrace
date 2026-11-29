@@ -557,18 +557,27 @@ def browse_mdns_sync(
 
     # Bonus: merge avahi-browse output on Linux if avahi-daemon is running
     if os.name != "nt" and shutil.which("avahi-browse"):
-        try:
-            proc = subprocess.run(
-                ["avahi-browse", "-a", "-r", "-p", "-t"],
-                capture_output=True,
-                text=True,
-                timeout=3.0,
-                check=False,
-            )
-            if proc.returncode == 0 and proc.stdout:
-                results = _merge_services(results, parse_avahi_browse_output(proc.stdout, service_types))
-        except (subprocess.TimeoutExpired, OSError):
-            pass
+        avahi_cmds: List[List[str]] = []
+        if service_types and len(service_types) <= 3:
+            for st in service_types:
+                st_clean = (st or "").strip().rstrip(".").removesuffix(".local")
+                if st_clean and not st_clean.startswith("_services."):
+                    avahi_cmds.append(["avahi-browse", "-r", "-p", "-t", st_clean])
+        if not avahi_cmds:
+            avahi_cmds.append(["avahi-browse", "-a", "-r", "-p", "-t"])
+        for cmd in avahi_cmds:
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    results = _merge_services(results, parse_avahi_browse_output(proc.stdout, service_types))
+            except (subprocess.TimeoutExpired, OSError):
+                pass
 
     return results
 
@@ -797,22 +806,38 @@ class IperfMdnsAdvertiser:
         t.start()
         return True, svc_name
 
+    def update_metadata(
+        self,
+        bind_ip: str = "",
+        iface: str = "",
+        speed_mbps: Optional[int] = None,
+    ) -> None:
+        """Non-blocking update of advertised IPv4 / iface / speed metadata."""
+        clean_ip = bind_ip.strip() if _is_valid_lan_ipv4(bind_ip) else ""
+        clean_if = (iface or "").strip()
+        with self._lock:
+            if not self.active:
+                return
+            changed = False
+            if clean_ip and clean_ip != self._bind_ip:
+                self._bind_ip = clean_ip
+                changed = True
+            if clean_if and clean_if != self._iface:
+                self._iface = clean_if
+                changed = True
+            if speed_mbps is not None and speed_mbps != self._speed_mbps:
+                self._speed_mbps = speed_mbps
+                changed = True
+            if not changed:
+                return
+            self._txt = self._build_txt(self._iface, self._speed_mbps, self._bind_ip)
+            self._dirty_ev.set()
+
     def update_bind_ip(self, bind_ip: str) -> None:
         """Update advertised IPv4 dynamically when a DHCP lease arrives after server start."""
         if not _is_valid_lan_ipv4(bind_ip):
             return
-        clean = bind_ip.strip()
-        respawn_args: Optional[Tuple[str, int, List[str]]] = None
-        with self._lock:
-            if not self.active or clean == self._bind_ip:
-                return
-            self._bind_ip = clean
-            self._txt = self._build_txt(getattr(self, "_iface", "eth0"), getattr(self, "_speed_mbps", None), clean)
-            self._dirty_ev.set()
-            if not getattr(self, "_demo_mode", False):
-                respawn_args = (self.service_name, self._port, list(self._txt))
-        if respawn_args is not None:
-            self._spawn_avahi_publish(*respawn_args)
+        self.update_metadata(bind_ip=bind_ip)
 
     def _build_current_packet(self, ttl: int = 120) -> Tuple[bytes, str, str, str]:
         with self._lock:
@@ -889,6 +914,10 @@ class IperfMdnsAdvertiser:
                     self._dirty_ev.clear()
                     announce_pkt, svc_name, host_fqdn, bind_ip = self._build_current_packet(ttl=120)
                     inst_fqdn_low = f"{svc_name}.{IPERF_MDNS_TYPE}".lower()
+                    with self._lock:
+                        cur_port = self._port
+                        cur_txt = list(self._txt)
+                    self._spawn_avahi_publish(svc_name, cur_port, cur_txt)
                     if bound_ok and _is_valid_lan_ipv4(bind_ip):
                         try:
                             mreq = struct.pack("4s4s", socket.inet_aton(MDNS_ADDR), socket.inet_aton(bind_ip))
@@ -1130,8 +1159,20 @@ class ServiceDiscoveryManager:
         demo_mode: bool = False,
         demo_scenario: str = "healthy_1g",
         bind_ip: str = "",
+        exclude_ips: Optional[set] = None,
+        exclude_names: Optional[set] = None,
     ) -> List[DiscoveredService]:
         """Fast targeted mDNS discovery for `_iperf3._tcp.local` servers."""
+        ex_ips = {ip.strip() for ip in (exclude_ips or set()) if ip and ip != "—"}
+        ex_names = {nm.strip().lower() for nm in (exclude_names or set()) if nm}
+
+        def _is_self(svc: DiscoveredService) -> bool:
+            if svc.ip in ex_ips and svc.port == 5201:
+                return True
+            if svc.name.strip().lower() in ex_names:
+                return True
+            return False
+
         if demo_mode:
             svcs = build_demo_services(demo_scenario)
             with self._lock:
@@ -1145,7 +1186,7 @@ class ServiceDiscoveryManager:
                         services=svcs,
                     )
             self._on_change()
-            return [s for s in svcs if s.category == "iperf3"]
+            return [s for s in svcs if s.category == "iperf3" and not _is_self(s)]
 
         t0 = time.monotonic()
         found = await asyncio.to_thread(
@@ -1161,4 +1202,4 @@ class ServiceDiscoveryManager:
             self.state.duration_s = elapsed
             self.state.last_scan_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
         self._on_change()
-        return [s for s in found if s.category == "iperf3"]
+        return [s for s in found if s.category == "iperf3" and not _is_self(s)]

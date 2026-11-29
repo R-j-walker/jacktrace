@@ -284,16 +284,19 @@ export function renderDiagnosticsView(s) {
   if (mdnsChipsEl) {
     const mdnsHtml = discPeers.length
       ? discPeers.map(p => {
-          const active = p.ip === S.selectedIperfTarget ? 'active' : '';
+          const pPort = Number(p.port) || 5201;
+          const active = (p.ip === S.selectedIperfTarget && pPort === (S.selectedIperfPort || 5201)) ? 'active' : '';
           const jtTag = p.is_jacktrace ? '⚡ ' : '📡 ';
-          return `<button class="target-chip vlan-chip-auto ${active}" data-action="selectIperfTarget" data-arg="${esc(p.ip)}" title="${esc(p.host)}:${p.port} (${esc((p.txt || []).join(', '))})">${jtTag}${esc(p.name)} (${esc(p.ip)})</button>`;
+          const portSuffix = pPort !== 5201 ? `:${pPort}` : '';
+          const argVal = `${p.ip}|${pPort}`;
+          return `<button class="target-chip vlan-chip-auto ${active}" data-action="selectIperfTarget" data-arg="${esc(argVal)}" title="${esc(p.host)}:${pPort} (${esc((p.txt || []).join(', '))})">${jtTag}${esc(p.name)} (${esc(p.ip)}${portSuffix})</button>`;
         }).join('')
       : '<span class="stat-micro">No mDNS _iperf3._tcp peers found yet — tap 📡 Discover or enable server on peer JackTrace</span>';
     if (hasChanged('iperf-mdns-chips', mdnsHtml)) mdnsChipsEl.innerHTML = mdnsHtml;
   }
 
   const chipsHtml = savedTargets.map(t => {
-    const active = t === S.selectedIperfTarget ? 'active' : '';
+    const active = (t === S.selectedIperfTarget && (S.selectedIperfPort || 5201) === 5201) ? 'active' : '';
     const delBtn = savedTargets.length > 1
       ? `<span class="target-del" data-action="removeIperfTarget" data-arg="${esc(t)}" data-stop="1" title="Remove">×</span>`
       : '';
@@ -303,7 +306,9 @@ export function renderDiagnosticsView(s) {
     document.getElementById('iperf-target-chips').innerHTML = chipsHtml;
   }
 
-  document.getElementById('ipf-target').textContent = S.selectedIperfTarget;
+  document.getElementById('ipf-target').textContent = (S.selectedIperfPort && S.selectedIperfPort !== 5201)
+    ? `${S.selectedIperfTarget}:${S.selectedIperfPort}`
+    : S.selectedIperfTarget;
   document.getElementById('ipf-tx').textContent = ipf.tx_mbps !== null && ipf.tx_mbps !== undefined ? `${ipf.tx_mbps} Mbps` : '—';
   document.getElementById('ipf-rx').textContent = ipf.rx_mbps !== null && ipf.rx_mbps !== undefined ? `${ipf.rx_mbps} Mbps` : '—';
   const retTxt = ipf.retransmits !== null && ipf.retransmits !== undefined ? `${ipf.retransmits} retr • ` : '';
@@ -381,8 +386,22 @@ export function renderBurnInCanvas(bi) {
   const stepX = plotW / Math.max(1, slots - 1);
   const offset = slots - samples.length;
 
-  // Draw RTT trace
-  ctx.strokeStyle = isSun ? '#0284c7' : '#38bdf8';
+  // Pass 1: Draw red vertical fault bars for link-down or ping-loss ticks (separate path so RTT polyline is never wiped)
+  samples.forEach((pt, i) => {
+    if (!pt.carrier_up || !pt.ping_ok || pt.ping_ms === null) {
+      const x = padL + (offset + i) * stepX;
+      ctx.strokeStyle = !pt.carrier_up ? '#ef4444' : 'rgba(248, 113, 113, 0.72)';
+      ctx.lineWidth = !pt.carrier_up ? 2.2 : 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+    }
+  });
+
+  // Pass 2: Draw continuous RTT trace across healthy segments
+  const traceColor = isSun ? '#0284c7' : '#38bdf8';
+  ctx.strokeStyle = traceColor;
   ctx.lineWidth = 1.8;
   ctx.beginPath();
   let drawing = false;
@@ -390,15 +409,6 @@ export function renderBurnInCanvas(bi) {
     const x = padL + (offset + i) * stepX;
     if (!pt.carrier_up || !pt.ping_ok || pt.ping_ms === null) {
       drawing = false;
-      // Red vertical fault tick for link down or ping loss
-      ctx.save();
-      ctx.strokeStyle = !pt.carrier_up ? '#ef4444' : 'rgba(248, 113, 113, 0.65)';
-      ctx.lineWidth = !pt.carrier_up ? 2.2 : 1.3;
-      ctx.beginPath();
-      ctx.moveTo(x, padT);
-      ctx.lineTo(x, padT + plotH);
-      ctx.stroke();
-      ctx.restore();
       return;
     }
     const y = padT + plotH - (Math.min(pt.ping_ms, maxRtt) / maxRtt) * plotH;
@@ -411,10 +421,17 @@ export function renderBurnInCanvas(bi) {
   });
   ctx.stroke();
 
-  // Amber dot overlay for CRC delta ticks
+  // Pass 3: Sample dots (ensures isolated points & spikes read clearly) + amber CRC delta markers
   samples.forEach((pt, i) => {
+    const x = padL + (offset + i) * stepX;
+    if (pt.carrier_up && pt.ping_ok && pt.ping_ms !== null) {
+      const y = padT + plotH - (Math.min(pt.ping_ms, maxRtt) / maxRtt) * plotH;
+      ctx.fillStyle = pt.ping_ms > 50 ? '#facc15' : traceColor;
+      ctx.beginPath();
+      ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (pt.crc_delta > 0) {
-      const x = padL + (offset + i) * stepX;
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
       ctx.arc(x, padT + 6, 3.2, 0, Math.PI * 2);
@@ -597,7 +614,8 @@ export function renderServicesPane(svcState) {
       const txtShort = (sv.txt && sv.txt.length) ? sv.txt.slice(0, 2).join(' · ') : sv.host;
       let actBtn = '';
       if (sv.category === 'iperf3' && sv.ip && sv.ip !== '—') {
-        actBtn = `<button class="mini-btn active" data-action="launchIperfFromService" data-arg="${esc(sv.ip)}" title="Test throughput with this iPerf3 server">⚡ iPerf</button>`;
+        const ipArg = `${sv.ip}|${Number(sv.port) || 5201}`;
+        actBtn = `<button class="mini-btn active" data-action="launchIperfFromService" data-arg="${esc(ipArg)}" title="Test throughput with this iPerf3 server">⚡ iPerf</button>`;
       } else if (sv.ip && sv.ip !== '—') {
         actBtn = `<button class="mini-btn" data-action="inspectScanHost" data-arg="${esc(sv.ip)}" title="Inspect host ports &amp; WoL">Inspect</button>`;
       }
@@ -917,12 +935,24 @@ export function scanServicesNow() {
   return apiPost('/api/services/scan', {});
 }
 
-export function launchIperfFromService(ip) {
+function _parseIperfTargetArg(arg) {
+  const raw = String(arg || '').trim();
+  if (raw.includes('|')) {
+    const [ip, pStr] = raw.split('|', 2);
+    const p = parseInt(pStr, 10);
+    return { ip: ip.trim(), port: (!Number.isNaN(p) && p >= 1 && p <= 65535) ? p : 5201 };
+  }
+  return { ip: raw, port: 5201 };
+}
+
+export function launchIperfFromService(arg) {
+  const { ip, port } = _parseIperfTargetArg(arg);
   if (!ip || ip === '—') return;
   S.selectedIperfTarget = ip;
+  S.selectedIperfPort = port;
   H.nav('diag');
   setDiagTab('iperf');
-  showToast(`iPerf3 target set to ${ip}`, 'ok', 2000);
+  showToast(`iPerf3 target set to ${port !== 5201 ? `${ip}:${port}` : ip}`, 'ok', 2000);
 }
 
 export function selectPingTarget(key) {
@@ -993,8 +1023,10 @@ export function runSpeedTestNow() {
   apiPost('/api/diag/speedtest', { iface_mode: S.speedIfaceMode });
 }
 
-export function selectIperfTarget(ip) {
+export function selectIperfTarget(arg) {
+  const { ip, port } = _parseIperfTargetArg(arg);
   S.selectedIperfTarget = ip;
+  S.selectedIperfPort = port;
   if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
 }
 
@@ -1024,7 +1056,11 @@ export function removeIperfTarget(ip) {
 }
 
 export function runIperfClientNow() {
-  apiPost('/api/diag/iperf/client', { target: S.selectedIperfTarget || '192.168.0.1', duration_sec: 5 });
+  apiPost('/api/diag/iperf/client', {
+    target: S.selectedIperfTarget || '192.168.0.1',
+    duration_sec: 5,
+    port: S.selectedIperfPort || 5201,
+  });
 }
 
 export function toggleIperfServerNow() {
@@ -1174,15 +1210,19 @@ function _populateHostDetailPane(res, loadingIp = '') {
   }
 }
 
+let _hostInspectSeq = 0;
+
 export async function inspectScanHost(ip) {
   S.selectedScanHostIp = ip;
   if (S.latestSnap && S.latestSnap.scan) renderScanView(S.latestSnap.scan);
 
   // On wide App Mode (1080px+) in SCAN → Hosts, use the docked master-detail pane instead of a blocking modal
   if (isWideAppMode() && S.currentView === 'scan' && S.scanTab === 'hosts') {
+    const seq = ++_hostInspectSeq;
+    S.activeHostInspect = null;
     _populateHostDetailPane(null, ip);
     const res = await apiPost('/api/host/inspect', { ip });
-    if (!res) return;
+    if (!res || seq !== _hostInspectSeq) return;
     S.activeHostInspect = res;
     _populateHostDetailPane(res);
     return;
@@ -1191,6 +1231,8 @@ export async function inspectScanHost(ip) {
 }
 
 export async function openHostModal(ip) {
+  const seq = ++_hostInspectSeq;
+  S.activeHostInspect = null;
   document.getElementById('host-modal').classList.remove('hidden');
   document.getElementById('hm-title').textContent = `🔍 HOST DEEP DIVE • ${ip}`;
   document.getElementById('hm-host').textContent = 'Scanning ports...';
@@ -1202,7 +1244,7 @@ export async function openHostModal(ip) {
   document.getElementById('hm-mdns').textContent = '—';
 
   const res = await apiPost('/api/host/inspect', { ip });
-  if (!res) return;
+  if (!res || seq !== _hostInspectSeq) return;
   S.activeHostInspect = res;
   _populateHostDetailPane(res);
   document.getElementById('hm-title').textContent = `🔍 HOST DEEP DIVE • ${res.ip}`;

@@ -664,6 +664,8 @@ class TesterRuntime:
             diagnostics=self.diag.snapshot(
                 bind_ip=self._cached_l3.ipv4_address,
                 discovered_iperf=discovered_iperf,
+                iface=self.iface,
+                speed_mbps=link.speed_mbps,
             ),
             wifi=wifi_state,
             vlan_probe=vp_state,

@@ -188,18 +188,19 @@ export function renderAuditView(audit) {
         : (goldenDriftStr
             ? `<span class="drift-badge" title="${esc(goldenDriftStr)}">DRIFT</span>`
             : (hasHeuristicDrift ? `<span class="drift-badge">DRIFT</span>` : ''));
+      const spdCompact = (r.speed_summary || '').replace(/\s+Full$/i, '');
       return `<tr>
         <td style="font-weight:800;color:#fff">${esc(r.drop_label)}${noteMark}</td>
-        <td>${esc(swPort)}</td>
-        <td style="color:#fbbf24">${esc(r.tdr_summary || r.vlan_summary)}</td>
-        <td>${esc(r.speed_summary)}${driftBadge}</td>
-        <td><span style="padding:1px 5px;border-radius:3px;font-weight:700;font-size:9px;${badgeCol}">${esc(r.verdict)}</span></td>
+        <td style="max-width:110px;overflow:hidden;text-overflow:ellipsis;" title="${esc(swPort)}">${esc(swPort)}</td>
+        <td style="color:#fbbf24;max-width:108px;overflow:hidden;text-overflow:ellipsis;" title="${esc(r.tdr_summary || r.vlan_summary)}">${esc(r.tdr_summary || r.vlan_summary)}</td>
+        <td title="${esc(r.speed_summary)}">${esc(spdCompact)}${driftBadge}</td>
+        <td><span style="padding:1px 4px;border-radius:3px;font-weight:700;font-size:8.5px;${badgeCol}">${esc(r.verdict)}</span></td>
         <td style="white-space:nowrap;text-align:right;">
           <div class="audit-act-group">
             <button class="audit-act-btn" style="color:${isGoldenSrc ? '#f59e0b' : '#94a3b8'};" data-action="captureGoldenFromPort" data-arg="${Number(r.id)}" data-arg-type="num" title="Set as Golden Port Baseline">★</button>
             <button class="audit-act-btn" style="color:#fbbf24;" data-action="printSavedPort" data-arg="${Number(r.id)}" data-arg-type="num" title="Print 58mm Label">🖨</button>
             <button class="audit-act-btn" style="color:${r.notes ? '#fbbf24' : '#cbd5e1'};" data-action="editPortNotesByIdx" data-arg="${idx}" data-arg-type="num" title="Add/Edit Drop Notes">📝</button>
-            <button class="audit-act-btn danger" data-action="deleteSavedPortByIdx" data-arg="${idx}" data-arg-type="num" title="Delete Drop">Del</button>
+            <button class="audit-act-btn danger" data-action="deleteSavedPortByIdx" data-arg="${idx}" data-arg-type="num" title="Delete Drop">✕</button>
           </div>
         </td>
       </tr>`;
@@ -636,6 +637,17 @@ export function openPdfReport() {
   modal.classList.remove('hidden');
   const preferSheet = document.body.classList.contains('kiosk-mode') || window.innerWidth <= 820;
   setPdfTab(preferSheet ? 'sheet' : 'raw');
+}
+
+export function openAuditPortalLink() {
+  // Never navigate the kiosk browser out of ?kiosk=1; open the touch PDF sheet modal instead
+  if (document.body.classList.contains('kiosk-mode')) {
+    openPdfReport();
+    return;
+  }
+  const el = document.getElementById('audit-pdf-link');
+  const href = el ? el.getAttribute('href') : '/mobile';
+  window.open(href || '/mobile', '_blank', 'noopener');
 }
 
 export function closePdfReport() {
