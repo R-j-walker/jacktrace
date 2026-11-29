@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Generate clean GRUB menu for JackTrace OS Live ISO (UEFI + BIOS)
+VMLINUZ="$(find binary/live -maxdepth 1 -name 'vmlinuz*' | sort | head -n 1 || true)"
+INITRD="$(find binary/live -maxdepth 1 -name 'initrd*' | sort | head -n 1 || true)"
+
+if [[ -z "${VMLINUZ}" || -z "${INITRD}" ]]; then
+  echo "ERROR: Could not locate kernel/initrd in binary/live/" >&2
+  exit 1
+fi
+
+VMLINUZ_REL="/${VMLINUZ#binary/}"
+INITRD_REL="/${INITRD#binary/}"
+
+mkdir -p binary/boot/grub
+cat >binary/boot/grub/grub.cfg <<EOF
+set default=0
+set timeout=5
+
+menuentry "JackTrace OS Live (Auto-Detect x86_64)" {
+    linux ${VMLINUZ_REL} boot=live components quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0 plymouth.ignore-serial-consoles
+    initrd ${INITRD_REL}
+}
+
+menuentry "JackTrace OS Live — GPD Pocket 3 (Rotated Console & Splash)" {
+    linux ${VMLINUZ_REL} boot=live components fbcon=rotate:1 video=DSI-1:panel_orientation=right_side_up quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0 plymouth.ignore-serial-consoles
+    initrd ${INITRD_REL}
+}
+
+menuentry "JackTrace OS Live — Persistent USB (Save Audit Logs & Wi-Fi)" {
+    linux ${VMLINUZ_REL} boot=live components persistence quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0 plymouth.ignore-serial-consoles
+    initrd ${INITRD_REL}
+}
+
+menuentry "JackTrace OS Live — GPD Pocket 3 + Persistent USB" {
+    linux ${VMLINUZ_REL} boot=live components persistence fbcon=rotate:1 video=DSI-1:panel_orientation=right_side_up quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0 plymouth.ignore-serial-consoles
+    initrd ${INITRD_REL}
+}
+
+menuentry "JackTrace OS Live — Debug Shell (Verbose Boot)" {
+    linux ${VMLINUZ_REL} boot=live components systemd.unit=multi-user.target
+    initrd ${INITRD_REL}
+}
+EOF

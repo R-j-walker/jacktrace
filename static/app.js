@@ -1,7 +1,9 @@
 let latestSnap = null;
 let currentView = 'home';
 let scanPage = 0;
-const SCAN_PAGE_SIZE = 6;
+function getScanPageSize() {
+  return (document.body.classList.contains('app-mode') && window.innerHeight >= 650) ? 12 : 6;
+}
 let ws = null;
 
 // Milestone 1 + Milestone 2 + Milestone 3 UI state
@@ -48,6 +50,8 @@ let wifiClientAvailRows = [];
 const params = new URLSearchParams(window.location.search);
 if (params.get('kiosk') === '1') {
   document.body.classList.add('kiosk-mode');
+} else if (params.get('mode') === 'app' || params.get('mode') === 'fluid') {
+  document.body.classList.add('app-mode');
 }
 
 function esc(s) {
@@ -61,7 +65,7 @@ function esc(s) {
 function nav(viewId) {
   currentView = viewId;
   const allViews = [
-    'home', 'autotest', 'sw', 'link', 'diag', 'scan', 'wifi', 'sec', 'audit',
+    'home', 'autotest', 'sw', 'link', 'diag', 'scan', 'wifi', 'sec', 'audit', 'serial',
     'pt-hub', 'pt-recon', 'pt-sniff', 'pt-nac', 'pt-wifi'
   ];
   allViews.forEach(v => {
@@ -78,6 +82,7 @@ function nav(viewId) {
     wifi: 'rail-wifi',
     sec: 'rail-sec',
     audit: pentestUiActive ? 'rail-pt-log' : 'rail-audit',
+    serial: 'rail-serial',
     'pt-hub': 'rail-pt-hub',
     'pt-recon': 'rail-pt-recon',
     'pt-sniff': 'rail-pt-sniff',
@@ -85,7 +90,7 @@ function nav(viewId) {
     'pt-wifi': 'rail-pt-wifi'
   };
   [
-    'rail-home', 'rail-sw', 'rail-link', 'rail-diag', 'rail-scan', 'rail-wifi', 'rail-sec', 'rail-audit',
+    'rail-home', 'rail-sw', 'rail-link', 'rail-diag', 'rail-scan', 'rail-wifi', 'rail-sec', 'rail-audit', 'rail-serial',
     'rail-pt-hub', 'rail-pt-recon', 'rail-pt-sniff', 'rail-pt-nac', 'rail-pt-wifi', 'rail-pt-log'
   ].forEach(id => {
     const r = document.getElementById(id);
@@ -95,12 +100,13 @@ function nav(viewId) {
     home: 'LIVE WORKBENCH',
     autotest: 'AUTOTEST CHECKLIST',
     sw: 'SWITCH & PORT ANALYZER',
-    link: 'BCM54213PE CABLE TDR',
+    link: 'CABLE TDR & PHY',
     diag: 'SPEED & PATH DIAGNOSTICS',
     scan: 'SUBNET HOST DISCOVERY',
     wifi: 'WI-FI SITE SURVEY',
     sec: 'SECURITY, L2 & CAPTURE',
     audit: 'AUDIT LOG & REPORTS',
+    serial: 'SERIAL SWITCH CONSOLE',
     'pt-hub': 'PENTEST COMMAND HUB',
     'pt-recon': 'ACTIVE RECON & PROFILES',
     'pt-sniff': 'PASSIVE SNIFF & STREAM',
@@ -108,6 +114,14 @@ function nav(viewId) {
     'pt-wifi': 'EXTERNAL WI-FI & ROGUE AP'
   };
   document.getElementById('top-title').textContent = titles[viewId] || 'JACKTRACE';
+  if (viewId === 'serial') {
+    connectSerialWs();
+    refreshSerialPorts();
+    requestAnimationFrame(() => {
+      const term = document.getElementById('serial-term');
+      if (term) term.scrollTop = term.scrollHeight;
+    });
+  }
   if (viewId === 'diag' && latestSnap && latestSnap.diagnostics) {
     requestAnimationFrame(() => renderPingCanvas(latestSnap.diagnostics.ping));
   }
@@ -259,6 +273,7 @@ function renderTdrSection(s) {
   const pBanner = document.getElementById('pair-banner');
   const pChip = document.getElementById('pair-chip');
 
+  const tdrSupported = tdr.supported !== false && (!s.system || !s.system.capabilities || s.system.capabilities.supports_tdr !== false);
   const hasTdr = tdr.pairs && tdr.pairs.length === 4;
   if (hasTdr) {
     document.getElementById('pair-banner-title').textContent = tdr.summary;
@@ -270,17 +285,20 @@ function renderTdrSection(s) {
     setVerdictClass(pChip, tdr.overall_verdict);
   } else {
     document.getElementById('pair-banner-title').textContent = link.pair_diagnostic_note;
-    document.getElementById('pair-banner-sub').textContent =
-      `Tap PULSE HARDWARE TDR below to measure all 4 pairs (works on dead or live sockets)`;
+    document.getElementById('pair-banner-sub').textContent = tdrSupported
+      ? 'Tap PULSE HARDWARE TDR below to measure all 4 pairs (works on dead or live sockets)'
+      : (tdr.summary || `Hardware TDR unsupported on ${link.iface} — showing active link speed & 20-Pkt Stress`);
     pBanner.classList.toggle('warn', link.pair_downshift_suspected);
     const lv = !link.carrier_up ? 'UNPROBED' : (link.pair_downshift_suspected ? 'WARN' : 'PASS');
     pChip.textContent = lv;
     setVerdictClass(pChip, lv === 'UNPROBED' ? 'WARN' : lv);
   }
 
-  document.getElementById('btn-tdr-title').textContent = tdr.running
-    ? 'PULSING...'
-    : 'PULSE TDR';
+  const btnTdr = document.getElementById('btn-tdr');
+  if (btnTdr) btnTdr.disabled = !tdrSupported;
+  document.getElementById('btn-tdr-title').textContent = !tdrSupported
+    ? 'NO HW TDR'
+    : (tdr.running ? 'PULSING...' : 'PULSE TDR');
 
   const swatches = ['sw-ora', 'sw-grn', 'sw-blu', 'sw-brn'];
   const defaultSpecs = [
@@ -336,14 +354,15 @@ function renderTdrSection(s) {
     } else {
       if (!link.carrier_up) {
         pct = 0;
-        barTxt = 'Tap PULSE HARDWARE TDR to measure dead cable';
+        barTxt = tdrSupported ? 'Tap PULSE HARDWARE TDR to measure dead cable' : 'No carrier detected on Ethernet port';
         statTxt = 'NO CARRIER';
         statCol = '';
       } else if (link.speed_mbps >= 1000) {
         pct = 100;
-        barTxt = link.speed_mbps >= 2500
-          ? `Active ${(link.speed_mbps / 1000).toFixed(1)}GBASE-T (Pulse TDR for length)`
-          : 'Active 1000BASE-T (Pulse TDR for length)';
+        const spdLbl = link.speed_mbps >= 2500 ? `${(link.speed_mbps / 1000).toFixed(1)}GBASE-T` : '1000BASE-T';
+        barTxt = tdrSupported
+          ? `Active ${spdLbl} (Pulse TDR for length)`
+          : `Active ${spdLbl} (4 pairs verified)`;
         statTxt = link.speed_mbps >= 2500 ? `${(link.speed_mbps / 1000).toFixed(1)}G ACTIVE` : '1G ACTIVE';
         statCol = 'v-good';
       } else if (link.speed_mbps === 100 && idx < 2) {
@@ -412,11 +431,14 @@ function renderWiremapSection(s) {
   const subEl = document.getElementById('wm-sub');
   if (!banner || !chip || !titleEl || !subEl) return;
 
+  const tdrSupported = tdr.supported !== false && (!s.system || !s.system.capabilities || s.system.capabilities.supports_tdr !== false);
+  const btnWmTdr = document.getElementById('btn-wm-tdr');
+  if (btnWmTdr) btnWmTdr.classList.toggle('hidden', !tdrSupported);
   banner.classList.toggle('warn', verdict === 'FAIL' || verdict === 'WARN');
   chip.textContent = verdict;
   setVerdictClass(chip, verdict);
   titleEl.textContent = pw.summary || 'Waiting for link or TDR pulse';
-  const phySub = pw.phy_name && pw.phy_name !== '—' ? pw.phy_name : 'IEEE / ethtool PHY';
+  const phySub = pw.phy_name && pw.phy_name !== '—' ? pw.phy_name : (tdrSupported ? 'IEEE / ethtool PHY' : 'IEEE 802.3 & NIC Link Integrity');
   subEl.textContent = `${link.iface || 'eth0'} · ${phySub}${tdr.tested_at ? ` · TDR: ${tdr.tested_at}` : ''}`;
 
   const mdixEl = document.getElementById('wm-mdix');
@@ -826,13 +848,14 @@ function renderDiagnosticsView(s) {
 }
 
 function renderScanView(scan) {
+  const pageSize = getScanPageSize();
   const hosts = scan.hosts || [];
   const total = hosts.length;
-  const maxPage = Math.max(0, Math.ceil(total / SCAN_PAGE_SIZE) - 1);
+  const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1);
   if (scanPage > maxPage) scanPage = 0;
 
-  const startIdx = scanPage * SCAN_PAGE_SIZE;
-  const slice = hosts.slice(startIdx, startIdx + SCAN_PAGE_SIZE);
+  const startIdx = scanPage * pageSize;
+  const slice = hosts.slice(startIdx, startIdx + pageSize);
 
   document.getElementById('scan-hdr-left').textContent = total > 0
     ? `SHOWING ${startIdx + 1}–${startIdx + slice.length} OF ${total} DEVICES • SUBNET: ${scan.subnet}`
@@ -1337,19 +1360,21 @@ function renderSnapshot(s) {
   document.getElementById('home-badge-06').textContent = wcTop.ap_mode_active
     ? 'AP ON'
     : (wifiState.total_count > 0 ? `CH ${wifiState.best_24g_channel || '?'}` : (wcTop.connected ? 'CLIENT' : 'OFF'));
+  const wifiIf = (s.system && s.system.wifi_iface) || (s.wifi && s.wifi.iface) || 'wlan0';
   if (wcTop.ap_mode_active) {
     setMetric('home-val-06', 'Field AP', 'v-amber');
     document.getElementById('home-sub-06').textContent = 'JackTrace-AP (10.42.0.1)';
   } else if (wcTop.connected) {
     setMetric('home-val-06', `${wcTop.active_ssid || 'Wi-Fi'}${sigTop ? ' · ' + sigTop : ''}`, 'v-good');
-    document.getElementById('home-sub-06').textContent = `IP ${wcTop.ipv4 || '—'} · wlan0`;
+    document.getElementById('home-sub-06').textContent = `IP ${wcTop.ipv4 || '—'} · ${wifiIf}`;
   } else {
     setMetric('home-val-06', 'Disconnected', '');
     document.getElementById('home-sub-06').textContent = 'Tap SYS → Wi-Fi to join';
   }
+  const cnt6Home = wifiState.count_6g ? `/6G:${wifiState.count_6g}` : '';
   document.getElementById('home-meta-06').textContent = wifiState.total_count > 0
-    ? `Survey: ${wifiState.total_count} APs (2.4G:${wifiState.count_24g}/5G:${wifiState.count_5g})`
-    : '2.4 / 5 GHz Analyzer';
+    ? `Survey: ${wifiState.total_count} APs (2.4G:${wifiState.count_24g}/5G:${wifiState.count_5g}${cnt6Home})`
+    : (wifiState.count_6g ? '2.4 / 5 / 6 GHz Analyzer' : '2.4 / 5 GHz Analyzer');
 
   // Tile 07: Security & Tap
   const tapTxt = tapActive ? 'TAP ON' : (s.security.rogue_dhcp_detected ? 'ROGUE!' : 'GUARD');
@@ -1509,28 +1534,72 @@ function renderSnapshot(s) {
   renderSysNetCalPane(s);
   renderTailcatUI(s);
   renderPentestViews(s);
+  renderSerialPane(s.serial || {});
   const pdfModal = document.getElementById('pdf-modal');
   if (pdfModal && !pdfModal.classList.contains('hidden') && pdfActiveTab === 'sheet') {
     renderPdfTouchSheet();
   }
 
-  // System Modal values
+  // System Modal & Battery Pill values
   if (s.system) {
+    const caps = s.system.capabilities || {};
+    const sysWifiIf = s.system.wifi_iface || (s.wifi && s.wifi.iface) || 'wlan0';
+    const batPill = document.getElementById('pill-bat');
+    if (batPill) {
+      const bp = s.system.battery_pct;
+      if (bp !== null && bp !== undefined) {
+        const bst = String(s.system.battery_status || '').toLowerCase();
+        const isChg = bst.includes('charg') && !bst.includes('discharg');
+        batPill.classList.remove('hidden', 'bat-low', 'bat-warn', 'bat-chg');
+        if (isChg) batPill.classList.add('bat-chg');
+        else if (bp <= 15) batPill.classList.add('bat-low');
+        else if (bp <= 35) batPill.classList.add('bat-warn');
+        batPill.textContent = `${isChg ? '⚡' : '🔋'} ${bp}%`;
+        batPill.title = `Battery: ${bp}%${s.system.battery_status ? ' (' + s.system.battery_status + ')' : ''}`;
+      } else {
+        batPill.classList.add('hidden');
+      }
+    }
+
     document.getElementById('sys-host').textContent = `${s.system.hostname} • ${s.system.uptime_str}`;
     document.getElementById('sys-temp').textContent = s.system.cpu_temp_c !== null ? `${s.system.cpu_temp_c} °C` : '—';
+    const sysWlanIfEl = document.getElementById('sys-wlan-iface');
+    if (sysWlanIfEl) sysWlanIfEl.textContent = sysWifiIf;
     document.getElementById('sys-wlan').textContent = `${s.audit.wifi_ssid} (${s.audit.wifi_ip})`;
     document.getElementById('sys-eth').textContent = `${s.link.iface}: ${s.l3.ipv4_address}`;
+
+    const blSec = document.getElementById('sys-sec-backlight');
+    if (blSec) blSec.classList.toggle('hidden', caps.supports_backlight === false);
+
+    const dsiFlipSupported = caps.supports_dsi_flip !== false;
+    const liveFlipSupported = Boolean(caps.supports_live_flip);
+    const anyFlipSupported = dsiFlipSupported || liveFlipSupported;
+    const overlaySupported = caps.supports_overlayfs !== false;
+    document.getElementById('btn-ori-normal').classList.toggle('hidden', !anyFlipSupported);
+    document.getElementById('btn-ori-flipped').classList.toggle('hidden', !anyFlipSupported);
     document.getElementById('btn-ori-normal').classList.toggle('active', !s.system.screen_flipped);
     document.getElementById('btn-ori-flipped').classList.toggle('active', Boolean(s.system.screen_flipped));
     document.getElementById('sys-reboot-note').classList.toggle('hidden', !s.system.reboot_required);
+
     const btnRo = document.getElementById('btn-sys-ro');
     if (btnRo) {
+      btnRo.classList.toggle('hidden', !overlaySupported);
       const roActive = Boolean(s.system.overlayfs_active);
       const roPending = Boolean(s.system.overlayfs_pending_enable);
       btnRo.classList.toggle('active', roActive || roPending);
       btnRo.textContent = roActive
         ? '🛡 RO Root: ON'
         : (roPending ? '🛡 RO Root: REBOOT' : '🛡 RO Root: OFF');
+    }
+    const optsLbl = document.getElementById('sys-opts-label');
+    if (optsLbl) {
+      if (liveFlipSupported) {
+        optsLbl.textContent = 'Display Orientation (Live Flip) & Testing Mode';
+      } else if (dsiFlipSupported || overlaySupported) {
+        optsLbl.textContent = 'DSI Orientation & Read-Only Root (OverlayFS)';
+      } else {
+        optsLbl.textContent = 'Security & Testing Mode';
+      }
     }
   }
 
@@ -1787,6 +1856,15 @@ function renderWifiView(wf) {
   document.getElementById('wcnt-all').textContent = wf.total_count ?? nets.length;
   document.getElementById('wcnt-24').textContent = wf.count_24g ?? 0;
   document.getElementById('wcnt-5').textContent = wf.count_5g ?? 0;
+  const cnt6 = wf.count_6g ?? nets.filter(n => n.band === '6 GHz').length;
+  const wcnt6El = document.getElementById('wcnt-6');
+  if (wcnt6El) wcnt6El.textContent = cnt6;
+  const show6 = cnt6 > 0 || wifiBandFilter === '6 GHz' || wifiGraphBand === '6 GHz';
+  const btnBand6 = document.getElementById('btn-wband-6g');
+  if (btnBand6) btnBand6.classList.toggle('hidden', !show6);
+  const btnGraph6 = document.getElementById('btn-wgraph-6g');
+  if (btnGraph6) btnGraph6.classList.toggle('hidden', !show6);
+
   const bestChTxt = wf.best_24g_channel ? `Best 2.4G: Ch ${wf.best_24g_channel}` : 'Best 2.4G: Ch —';
   document.getElementById('wifi-best-ch').textContent = bestChTxt;
   document.getElementById('wifi-graph-best-ch').textContent = bestChTxt;
@@ -1805,15 +1883,16 @@ function renderWifiView(wf) {
 
   const tbody = document.getElementById('wifi-tbody');
   if (!filtered.length) {
+    const wifiIfLbl = wf.iface || 'wlan0';
     const msg = wf.scanning
-      ? 'Scanning 2.4 & 5 GHz RF channels via wlan0...'
+      ? `Scanning RF channels via ${wifiIfLbl}...`
       : (wf.error || 'No networks in this filter. Tap SCAN WI-FI above.');
     tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${esc(msg)}</td></tr>`;
   } else {
     tbody.innerHTML = filtered.map((n, idx) => {
       const col = signalColor(n.signal_dbm);
       const assocDot = n.associated ? `<span style="color:#4ade80">● </span>` : '';
-      const bndShort = n.band === '2.4 GHz' ? '2.4G' : (n.band === '5 GHz' ? '5G' : n.band);
+      const bndShort = n.band === '2.4 GHz' ? '2.4G' : (n.band === '5 GHz' ? '5G' : (n.band === '6 GHz' ? '6G' : n.band));
       const joinBtn = (!n.associated && n.ssid && n.ssid !== '<Hidden>')
         ? `<button class="mini-btn" style="padding:1px 5px;font-size:9px;margin-left:5px;" onclick="event.stopPropagation(); joinSurveyWifiIdx(${idx})">Join</button>`
         : '';
@@ -1890,6 +1969,7 @@ function renderWifiChanCanvas(wf) {
   ctx.clearRect(0, 0, w, h);
 
   const is24 = wifiGraphBand === '2.4 GHz';
+  const is6 = wifiGraphBand === '6 GHz';
   const aps = (wf.networks || []).filter(n => n.band === wifiGraphBand);
   document.getElementById('wifi-graph-hdr-left').textContent = `${wifiGraphBand} CHANNEL OVERLAP & DENSITY`;
   document.getElementById('wifi-graph-hdr-right').textContent = `${aps.length} APs Visible`;
@@ -1899,8 +1979,8 @@ function renderWifiChanCanvas(wf) {
   const plotH = h - padT - padB;
   const minDbm = -100, maxDbm = -30;
 
-  const chMin = is24 ? -1 : 30;
-  const chMax = is24 ? 15 : 171;
+  const chMin = is24 ? -1 : (is6 ? -5 : 30);
+  const chMax = is24 ? 15 : (is6 ? 240 : 171);
   const xForCh = (ch) => padL + ((ch - chMin) / (chMax - chMin)) * plotW;
   const yForDbm = (dbm) => padT + plotH - ((Math.max(minDbm, Math.min(maxDbm, dbm)) - minDbm) / (maxDbm - minDbm)) * plotH;
 
@@ -1927,7 +2007,9 @@ function renderWifiChanCanvas(wf) {
   });
 
   // Channel X-axis labels
-  const ticks = is24 ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] : [36, 48, 52, 64, 100, 116, 132, 149, 165];
+  const ticks = is24
+    ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    : (is6 ? [1, 33, 65, 97, 129, 161, 193, 229] : [36, 48, 52, 64, 100, 116, 132, 149, 165]);
   ctx.textAlign = 'center';
   ticks.forEach(ch => {
     const x = xForCh(ch);
@@ -2083,7 +2165,32 @@ function renderWifiWalkCanvas(walk) {
   });
 }
 
-// On-Screen Touch Keyboard & Numpad Modal
+// On-Screen Touch Keyboard & Numpad Modal (+ Physical Keyboard Support)
+let kbShowVirtualKeys = (() => {
+  try {
+    const stored = localStorage.getItem('jacktrace_kb_virtual');
+    if (stored === '0' || stored === '1') return stored === '1';
+  } catch (_) {}
+  return !document.body.classList.contains('app-mode');
+})();
+
+function applyKbVirtualKeysState() {
+  const modal = document.getElementById('kb-modal');
+  const toggleBtn = document.getElementById('btn-kb-keys-toggle');
+  const hint = document.getElementById('kb-hw-hint');
+  if (modal) modal.classList.toggle('kb-compact', !kbShowVirtualKeys);
+  if (toggleBtn) toggleBtn.textContent = kbShowVirtualKeys ? 'Hide Keys' : 'Show Keys';
+  if (hint) hint.classList.toggle('hidden', kbShowVirtualKeys);
+}
+
+function toggleKbVirtualKeys() {
+  kbShowVirtualKeys = !kbShowVirtualKeys;
+  try {
+    localStorage.setItem('jacktrace_kb_virtual', kbShowVirtualKeys ? '1' : '0');
+  } catch (_) {}
+  applyKbVirtualKeysState();
+}
+
 function openTouchKeyboard({ title, initialValue, mode, secret, onDone }) {
   kbValue = String(initialValue ?? '');
   kbMode = mode === 'ip' ? 'ip' : 'text';
@@ -2099,8 +2206,45 @@ function openTouchKeyboard({ title, initialValue, mode, secret, onDone }) {
     eyeBtn.textContent = '👁 Show';
   }
   document.getElementById('kb-modal').classList.remove('hidden');
+  applyKbVirtualKeysState();
   renderTouchKeyboard();
 }
+
+function isTouchKeyboardOpen() {
+  const m = document.getElementById('kb-modal');
+  return Boolean(m && !m.classList.contains('hidden'));
+}
+
+document.addEventListener('keydown', (ev) => {
+  if (!isTouchKeyboardOpen()) return;
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    kbSubmit();
+  } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    closeTouchKeyboard();
+  } else if (ev.key === 'Backspace') {
+    ev.preventDefault();
+    kbBackspace();
+  } else if (ev.key === 'Delete') {
+    ev.preventDefault();
+    kbClear();
+  } else if (ev.key.length === 1) {
+    ev.preventDefault();
+    kbType(ev.key);
+  }
+});
+
+document.addEventListener('paste', (ev) => {
+  if (!isTouchKeyboardOpen()) return;
+  const txt = ev.clipboardData ? ev.clipboardData.getData('text') : '';
+  if (txt) {
+    ev.preventDefault();
+    kbValue += txt.replace(/[\r\n]+/g, '');
+    renderKbDisplay();
+  }
+});
 
 function closeTouchKeyboard() {
   document.getElementById('kb-modal').classList.add('hidden');
@@ -2275,7 +2419,7 @@ function startSubnetScan() {
 
 function nextScanPage() {
   if (!latestSnap || !latestSnap.scan.hosts.length) return;
-  const maxPage = Math.max(0, Math.ceil(latestSnap.scan.hosts.length / SCAN_PAGE_SIZE) - 1);
+  const maxPage = Math.max(0, Math.ceil(latestSnap.scan.hosts.length / getScanPageSize()) - 1);
   scanPage = (scanPage + 1) > maxPage ? 0 : (scanPage + 1);
   renderScanView(latestSnap.scan);
 }
@@ -2883,7 +3027,7 @@ function renderWifiClientPane(wc) {
   wifiClientSavedRows = saved;
   const savedEl = document.getElementById('wcli-saved-list');
   if (!saved.length) {
-    savedEl.innerHTML = '<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">No saved Wi-Fi profiles on wlan0.</div>';
+    savedEl.innerHTML = `<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">No saved Wi-Fi profiles on ${esc(wc.iface || 'wlan0')}.</div>`;
   } else {
     savedEl.innerHTML = saved.map((p, idx) => `
       <div class="wcli-row ${p.active ? 'selected' : ''}">
@@ -4013,8 +4157,199 @@ function toggleRawJson() {
 }
 
 function enterKiosk() {
+  document.body.classList.remove('app-mode');
   document.body.classList.toggle('kiosk-mode');
 }
+
+function enterAppMode() {
+  document.body.classList.remove('kiosk-mode');
+  document.body.classList.toggle('app-mode');
+}
+
+// ==================== RS-232 / USB SERIAL CONSOLE ====================
+let serialWs = null;
+let serialTextBuf = '';
+
+function _appendSerialTermText(chunk) {
+  if (!chunk) return;
+  serialTextBuf = (serialTextBuf + chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n')).slice(-32768);
+  const term = document.getElementById('serial-term');
+  if (term) {
+    term.textContent = serialTextBuf;
+    term.scrollTop = term.scrollHeight;
+  }
+}
+
+function connectSerialWs() {
+  if (serialWs && (serialWs.readyState === WebSocket.OPEN || serialWs.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  serialWs = new WebSocket(`${proto}://${window.location.host}/ws/serial`);
+  serialWs.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'init') {
+        serialTextBuf = '';
+        _appendSerialTermText(msg.data || '');
+      } else if (msg.type === 'rx') {
+        _appendSerialTermText(msg.data || '');
+      } else if (msg.type === 'clear') {
+        serialTextBuf = '';
+        const term = document.getElementById('serial-term');
+        if (term) term.textContent = '';
+      }
+    } catch (_) {}
+  };
+  serialWs.onclose = () => {
+    serialWs = null;
+    if (currentView === 'serial') setTimeout(connectSerialWs, 2000);
+  };
+}
+
+function renderSerialPane(sr) {
+  const selPort = document.getElementById('sel-serial-port');
+  const ports = sr.ports || [];
+  if (selPort && ports.length) {
+    const prev = selPort.value || sr.port || '';
+    const sig = ports.map(p => p.device).join('|');
+    if (selPort.dataset.sig !== sig) {
+      selPort.dataset.sig = sig;
+      selPort.innerHTML = ports.map(p =>
+        `<option value="${esc(p.device)}">${esc(p.device)} (${esc(p.description || 'Serial')})</option>`
+      ).join('');
+      if (prev && ports.some(p => p.device === prev)) selPort.value = prev;
+    }
+  } else if (selPort && !ports.length && !sr.connected) {
+    selPort.dataset.sig = '';
+    selPort.innerHTML = '<option value="">No serial ports found</option>';
+  }
+
+  const stLbl = document.getElementById('serial-status-lbl');
+  if (stLbl) {
+    stLbl.textContent = sr.error ? sr.error : (sr.status || 'Disconnected');
+    stLbl.style.color = sr.error ? '#fda4af' : (sr.connected ? '#4ade80' : '#a1a1aa');
+  }
+  const btnConn = document.getElementById('btn-serial-conn');
+  if (btnConn) {
+    btnConn.textContent = sr.connected ? 'DISCONNECT' : 'CONNECT';
+    btnConn.classList.toggle('running', Boolean(sr.connected));
+  }
+  const cntEl = document.getElementById('serial-counters');
+  if (cntEl) cntEl.textContent = `RX ${sr.bytes_rx || 0} B · TX ${sr.bytes_tx || 0} B`;
+
+  if (!serialWs && sr.recent_output && !serialTextBuf) {
+    _appendSerialTermText(sr.recent_output);
+  }
+}
+
+async function refreshSerialPorts() {
+  try {
+    const res = await fetch('/api/serial/ports');
+    if (res.ok) {
+      const sr = await res.json();
+      if (latestSnap) latestSnap.serial = sr;
+      renderSerialPane(sr);
+    }
+  } catch (_) {}
+}
+
+async function toggleSerialConnect() {
+  const sr = (latestSnap && latestSnap.serial) || {};
+  if (sr.connected) {
+    await apiPost('/api/serial/disconnect', {});
+    return;
+  }
+  const port = document.getElementById('sel-serial-port').value;
+  const baud = Number(document.getElementById('sel-serial-baud').value || 9600);
+  if (!port) return;
+  connectSerialWs();
+  await apiPost('/api/serial/connect', { port, baud });
+  const term = document.getElementById('serial-term');
+  if (term) term.focus();
+}
+
+function serialSendRaw(data, appendCr = false) {
+  if (serialWs && serialWs.readyState === WebSocket.OPEN && !appendCr) {
+    serialWs.send(JSON.stringify({ type: 'tx', data }));
+  } else {
+    apiPost('/api/serial/send', { data, append_cr: appendCr });
+  }
+}
+
+function serialQuickCmd(cmd) {
+  serialSendRaw(cmd, true);
+}
+
+function serialSendBreak() {
+  if (serialWs && serialWs.readyState === WebSocket.OPEN) {
+    serialWs.send(JSON.stringify({ type: 'break' }));
+  } else {
+    apiPost('/api/serial/break', {});
+  }
+}
+
+function serialSendCtrlC() {
+  serialSendRaw('\x03', false);
+}
+
+function serialClearTerm() {
+  serialTextBuf = '';
+  const term = document.getElementById('serial-term');
+  if (term) term.textContent = '';
+  apiPost('/api/serial/clear', {});
+}
+
+function openSerialKeyboard() {
+  openTouchKeyboard({
+    title: 'SERIAL CONSOLE COMMAND',
+    initialValue: '',
+    mode: 'text',
+    secret: false,
+    onDone: (val) => serialSendRaw(val, true)
+  });
+}
+
+function serialDownloadLog() {
+  const blob = new Blob([serialTextBuf || ''], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'jacktrace_serial_console.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+document.addEventListener('keydown', (ev) => {
+  if (currentView !== 'serial') return;
+  if (isTouchKeyboardOpen()) return;
+  const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  const sr = (latestSnap && latestSnap.serial) || {};
+  if (!sr.connected) return;
+
+  if (ev.ctrlKey && ev.key.toLowerCase() === 'c') {
+    ev.preventDefault();
+    serialSendRaw('\x03', false);
+  } else if (ev.ctrlKey && ev.key.toLowerCase() === 'z') {
+    ev.preventDefault();
+    serialSendRaw('\x1a', false);
+  } else if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+    return;
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    serialSendRaw('\r', false);
+  } else if (ev.key === 'Backspace') {
+    ev.preventDefault();
+    serialSendRaw('\x08', false);
+  } else if (ev.key === 'Tab') {
+    ev.preventDefault();
+    serialSendRaw('\t', false);
+  } else if (ev.key.length === 1) {
+    ev.preventDefault();
+    serialSendRaw(ev.key, false);
+  }
+});
 
 function connectWs() {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';

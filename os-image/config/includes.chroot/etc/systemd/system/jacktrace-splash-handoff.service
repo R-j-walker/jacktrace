@@ -1,0 +1,11 @@
+[Unit]
+Description=JackTrace Seamless Plymouth Splash Handoff
+After=pi-nettester.service plymouth-start.service
+Before=jacktrace-kiosk.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/jacktrace-kiosk-pre
+
+[Install]
+WantedBy=graphical.target multi-user.target
