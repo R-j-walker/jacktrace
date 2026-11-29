@@ -1,6 +1,6 @@
 // Touch Keyboard (QWERTY, Symbols, IP Numpad, Hex MAC Keypad) & Ctrl+K Command Palette.
 
-import { S, H, esc, closeConfirmModal } from './state.js?v=6.4';
+import { S, H, esc, closeConfirmModal } from './state.js?v=6.5';
 
 export function applyKbVirtualKeysState() {
   const modal = document.getElementById('kb-modal');

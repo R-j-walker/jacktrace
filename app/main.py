@@ -2,6 +2,7 @@ import asyncio
 import logging
 import mimetypes
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -33,9 +34,11 @@ from .models import (  # noqa: E402
     PentestState,
     PoeTelemetry,
     SecurityReportState,
+    SerialConsoleState,
     StressTestResult,
     SubnetScanState,
     SwitchNeighbor,
+    SyncState,
     TdrReportState,
     TesterSnapshot,
     VlanAndNacTelemetry,
@@ -133,6 +136,13 @@ class TesterRuntime:
         self._cached_hw_nics: NetworkHardwareState = self.nic_tap.build_state(
             self.iface, demo_mode=self.demo_mode
         )
+        self._last_sync_poll_ts: float = 0.0
+        self._cached_sync: SyncState = self.sync_mgr.snapshot()
+        self._last_serial_poll_ts: float = 0.0
+        self._cached_serial: SerialConsoleState = SerialConsoleState()
+        self._last_broadcast_sig: Optional[str] = None
+        self._last_broadcast_ts: float = 0.0
+        self._last_broadcast_clients: frozenset = frozenset()
 
         self.sniffer = PassiveL2Sniffer(self.iface)
         self.blinker = PortLedBlinker(
@@ -191,7 +201,8 @@ class TesterRuntime:
             self.latest_snapshot.wifi,
         )
         self.latest_snapshot.tailcat = self.tailcat_mgr.snapshot(demo_mode=self.demo_mode)
-        self.latest_snapshot.serial = self.serial_mgr.snapshot(demo_mode=self.demo_mode, refresh_ports=True)
+        self._cached_serial = self.serial_mgr.snapshot(demo_mode=self.demo_mode, refresh_ports=True)
+        self.latest_snapshot.serial = self._cached_serial
 
     def build_pentest_state(
         self,
@@ -229,6 +240,8 @@ class TesterRuntime:
         )
 
     def trigger_push(self) -> None:
+        self._last_sync_poll_ts = 0.0
+        self._last_serial_poll_ts = 0.0
         self._push_event.set()
 
     def reset_phy_error_counters(self) -> None:
@@ -256,6 +269,22 @@ class TesterRuntime:
             self._last_nic_poll_ts = now_m
         return self._cached_hw_nics
 
+    async def _get_sync_state(self, force: bool = False) -> SyncState:
+        now_m = time.monotonic()
+        if force or self.demo_mode or (now_m - self._last_sync_poll_ts) >= 5.0:
+            self._cached_sync = await asyncio.to_thread(self.sync_mgr.snapshot)
+            self._last_sync_poll_ts = now_m
+        return self._cached_sync
+
+    async def _get_serial_state(self, force: bool = False) -> SerialConsoleState:
+        now_m = time.monotonic()
+        if force or self.demo_mode or (now_m - self._last_serial_poll_ts) >= 4.0:
+            self._cached_serial = await asyncio.to_thread(
+                self.serial_mgr.snapshot, demo_mode=self.demo_mode, include_output=False
+            )
+            self._last_serial_poll_ts = now_m
+        return self._cached_serial
+
     def _get_snapshot_lock(self) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
         lock = self._snapshot_locks.get(loop)
@@ -279,21 +308,27 @@ class TesterRuntime:
     ) -> TesterSnapshot:
         pcap_info = self.sniffer.pcap_status()
         eth_ip_hint = self._cached_l3.ipv4_address if not self.demo_mode else "172.24.10.84"
-        audit_state = await asyncio.to_thread(
-            self.audit_store.build_portal_state,
-            settings.port,
-            eth_ip_hint,
-            pcap_info,
-            self.wifi_iface,
-            self.auth_mgr.portal_token,
-        )
-        sys_state = await asyncio.to_thread(
-            read_system_health,
-            self.screen_flipped,
-            self._orientation_reboot_required,
-            self.wifi_iface,
-            self.iface,
-            self.demo_mode,
+        audit_state, sys_state, sync_state, hw_nics, wcli_state, serial_state = await asyncio.gather(
+            asyncio.to_thread(
+                self.audit_store.build_portal_state,
+                settings.port,
+                eth_ip_hint,
+                pcap_info,
+                self.wifi_iface,
+                self.auth_mgr.portal_token,
+            ),
+            asyncio.to_thread(
+                read_system_health,
+                self.screen_flipped,
+                self._orientation_reboot_required,
+                self.wifi_iface,
+                self.iface,
+                self.demo_mode,
+            ),
+            self._get_sync_state(force=self.demo_mode),
+            self._get_hw_nics(force=force_nics),
+            self._get_wifi_client(force=force_wcli),
+            self._get_serial_state(force=self.demo_mode),
         )
         if (
             not self.demo_mode
@@ -313,13 +348,7 @@ class TesterRuntime:
         wifi_state = self.wifi_mgr.snapshot(demo_mode=self.demo_mode)
         vp_state = self.vlan_prober.snapshot()
         snmp_state = self.snmp_mgr.snapshot()
-        sync_state = await asyncio.to_thread(self.sync_mgr.snapshot)
         printer_state = self.printer_mgr.snapshot()
-        hw_nics = await self._get_hw_nics(force=force_nics)
-        wcli_state = await self._get_wifi_client(force=force_wcli)
-        serial_state = await asyncio.to_thread(
-            self.serial_mgr.snapshot, demo_mode=self.demo_mode, include_output=False
-        )
 
         if self.demo_mode:
             snap = build_demo_snapshot(
@@ -513,21 +542,24 @@ class TesterRuntime:
             return snap
 
         sniffer_data = self.sniffer.snapshot()
-        switch_nb, poe_info, vlan_info = await asyncio.to_thread(
-            query_switch_and_vlans, self.iface, sniffer_data
-        )
+        l3_interval = 4.0 if self._cached_l3.ipv4_address in ("—", "") else 6.0
+        l3_due = force_l3 or (now_m - self._last_l3_probe_ts) >= l3_interval
+        if l3_due:
+            (switch_nb, poe_info, vlan_info), self._cached_l3 = await asyncio.gather(
+                asyncio.to_thread(query_switch_and_vlans, self.iface, sniffer_data),
+                asyncio.to_thread(probe_l3_connectivity, self.iface, link.carrier_up),
+            )
+            self._last_l3_probe_ts = now_m
+        else:
+            switch_nb, poe_info, vlan_info = await asyncio.to_thread(
+                query_switch_and_vlans, self.iface, sniffer_data
+            )
+
         probed_live_vlans = [
             e.vlan_id for e in vp_state.results if e.status == "LIVE_DHCP"
         ]
         if probed_live_vlans:
             vlan_info.tagged_vlans = sorted(set(vlan_info.tagged_vlans) | set(probed_live_vlans))
-
-        l3_interval = 4.0 if self._cached_l3.ipv4_address in ("—", "") else 6.0
-        if force_l3 or (now_m - self._last_l3_probe_ts) >= l3_interval:
-            self._cached_l3 = await asyncio.to_thread(
-                probe_l3_connectivity, self.iface, link.carrier_up
-            )
-            self._last_l3_probe_ts = now_m
 
         if (
             self.static_ip_mgr.state.mode == "static"
@@ -723,11 +755,21 @@ class TesterRuntime:
             self._dhcp_probing = False
             self.trigger_push()
 
-    async def broadcast(self, snap: TesterSnapshot) -> None:
+    async def broadcast(self, snap: TesterSnapshot, force: bool = False) -> None:
         if not self.clients:
             return
         payload = snap.model_dump_json()
-        clients = list(self.clients)
+        sig = re.sub(r'"timestamp":"[^"]*"', "", payload, count=1)
+        clients_snap = frozenset(self.clients)
+        now_m = time.monotonic()
+        if (
+            not force
+            and sig == self._last_broadcast_sig
+            and clients_snap == self._last_broadcast_clients
+            and (now_m - self._last_broadcast_ts) < 10.0
+        ):
+            return
+        clients = list(clients_snap)
 
         async def _send_one(ws: WebSocket) -> Optional[WebSocket]:
             try:
@@ -740,6 +782,9 @@ class TesterRuntime:
         dead = {ws for ws in results if ws is not None}
         if dead:
             self.clients -= dead
+        self._last_broadcast_sig = sig
+        self._last_broadcast_ts = now_m
+        self._last_broadcast_clients = frozenset(self.clients)
 
 
 runtime = TesterRuntime()

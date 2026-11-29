@@ -1,6 +1,6 @@
 // JackTrace ES Module Entrypoint & Global Coordinator
 
-import { S, H, acceptConfirmModal, closeConfirmModal } from './js/state.js?v=6.4';
+import { S, H, applyThemeMode, toggleThemeMode, acceptConfirmModal, closeConfirmModal } from './js/state.js?v=6.5';
 import {
   toggleKbVirtualKeys,
   closeTouchKeyboard,
@@ -18,9 +18,11 @@ import {
   renderCmdPaletteResults,
   runCmdPaletteIdx,
   onCmdPaletteKey,
-} from './js/keyboard.js?v=6.4';
+} from './js/keyboard.js?v=6.5';
 import {
   drillAutoTestStep,
+  openLiveFaultAction,
+  quickHomeAction,
   renderAutoTestView,
   renderSwitchView,
   renderLinkView,
@@ -39,7 +41,7 @@ import {
   runAutotestNow,
   setTdrPreset,
   openCustomNvp,
-} from './js/views_core.js?v=6.4';
+} from './js/views_core.js?v=6.5';
 import {
   renderPingCanvas,
   renderDiagnosticsView,
@@ -91,7 +93,7 @@ import {
   toggleWifiWalk,
   joinSurveyWifiIdx,
   toggleHighlightWifiAp,
-} from './js/views_diag.js?v=6.4';
+} from './js/views_diag.js?v=6.5';
 import {
   openAuthPinModal,
   submitAuthPin,
@@ -187,7 +189,7 @@ import {
   toggleRawJson,
   enterKiosk,
   enterAppMode,
-} from './js/views_audit_sys.js?v=6.4';
+} from './js/views_audit_sys.js?v=6.5';
 import {
   applyPentestTheme,
   onModePillClick,
@@ -231,7 +233,7 @@ import {
   serialClearTerm,
   openSerialKeyboard,
   serialDownloadLog,
-} from './js/views_pentest_serial.js?v=6.4';
+} from './js/views_pentest_serial.js?v=6.5';
 
 export function toggleToolsDrawer() {
   const d = document.getElementById('tools-drawer');
@@ -586,6 +588,9 @@ Object.assign(window, {
   kbToggleShift,
   kbSubmit,
   drillAutoTestStep,
+  openLiveFaultAction,
+  quickHomeAction,
+  toggleThemeMode,
   toggleAutotestProfile,
   toggleAutotestAutoLog,
   runAutotestNow,
@@ -760,6 +765,7 @@ Object.assign(window, {
 });
 
 // Bootstrap application
+applyThemeMode();
 checkAuthStatus().then((st) => {
   if (st && !st.authenticated && st.pin_required) return;
   fetch('/api/snapshot')

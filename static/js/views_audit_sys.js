@@ -9,8 +9,8 @@ import {
   showToast,
   openConfirmModal,
   apiPost,
-} from './state.js?v=6.4';
-import { openTouchKeyboard } from './keyboard.js?v=6.4';
+} from './state.js?v=6.5';
+import { openTouchKeyboard } from './keyboard.js?v=6.5';
 
 // ==================== AUTH PIN MODAL ====================
 export function openAuthPinModal(msg = '') {
@@ -91,9 +91,15 @@ export function renderAuditView(audit) {
   const jobs = audit.jobs || [];
   const sel = document.getElementById('sel-audit-job');
   if (sel && document.activeElement !== sel) {
-    sel.innerHTML = jobs.length
-      ? jobs.map(j => `<option value="${esc(j.name)}" ${j.name === audit.job_name ? 'selected' : ''}>${esc(j.name)} (${j.count})</option>`).join('')
+    const optsHtml = jobs.length
+      ? jobs.map(j => `<option value="${esc(j.name)}">${esc(j.name)} (${j.count})</option>`).join('')
       : `<option value="${esc(audit.job_name)}">${esc(audit.job_name)}</option>`;
+    if (hasChanged('sel-audit-job', optsHtml)) {
+      sel.innerHTML = optsHtml;
+    }
+    if (audit.job_name && sel.value !== audit.job_name) {
+      sel.value = audit.job_name;
+    }
   }
 
   const curPref = audit.drop_prefix || 'W';
@@ -526,7 +532,7 @@ export function renderPdfTouchSheet() {
       }).join('')
     : `<tr><td colspan="6" style="text-align:center;color:#71717a;padding:24px;">No wall ports saved yet. Tap ◄ BACK and save a port (e.g. ${esc(audit.next_drop_label || 'W-01')}) to populate the report.</td></tr>`;
 
-  box.innerHTML = `
+  const sheetHtml = `
     <div class="pdf-summary-strip">
       <div class="pdf-stat-box">
         <div class="pdf-stat-lbl">Logged Drops</div>
@@ -559,6 +565,7 @@ export function renderPdfTouchSheet() {
       <tbody>${rowsHtml}</tbody>
     </table>
   `;
+  if (hasChanged('pdf-sheet-body', sheetHtml)) box.innerHTML = sheetHtml;
 }
 
 export function setPdfTab(tab) {
@@ -866,10 +873,9 @@ export function renderWifiClientPane(wc) {
   const saved = wc.saved_profiles || [];
   S.wifiClientSavedRows = saved;
   const savedEl = document.getElementById('wcli-saved-list');
-  if (!saved.length) {
-    savedEl.innerHTML = `<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">No saved Wi-Fi profiles on ${esc(wc.iface || 'wlan0')}.</div>`;
-  } else {
-    savedEl.innerHTML = saved.map((p, idx) => `
+  const savedHtml = !saved.length
+    ? `<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">No saved Wi-Fi profiles on ${esc(wc.iface || 'wlan0')}.</div>`
+    : saved.map((p, idx) => `
       <div class="wcli-row ${p.active ? 'selected' : ''}">
         <div style="min-width:0;flex:1;">
           <div style="font-size:11px;font-weight:800;color:${p.active ? '#4ade80' : '#f8fafc'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.active ? '● ' : ''}${esc(p.ssid)}</div>
@@ -881,15 +887,16 @@ export function renderWifiClientPane(wc) {
         </div>
       </div>
     `).join('');
+  if (savedEl && hasChanged('wcli-saved-list', savedHtml)) {
+    savedEl.innerHTML = savedHtml;
   }
 
   const avail = wc.available_networks || [];
   S.wifiClientAvailRows = avail;
   const availEl = document.getElementById('wcli-avail-list');
-  if (!avail.length) {
-    availEl.innerHTML = `<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">${busy ? 'Scanning nearby 2.4 / 5 GHz SSIDs...' : 'Tap 🔍 Scan to search nearby Wi-Fi networks.'}</div>`;
-  } else {
-    availEl.innerHTML = avail.map((n, idx) => {
+  const availHtml = !avail.length
+    ? `<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">${busy ? 'Scanning nearby 2.4 / 5 GHz SSIDs...' : 'Tap 🔍 Scan to search nearby Wi-Fi networks.'}</div>`
+    : avail.map((n, idx) => {
       const tag = n.saved ? ' • Saved' : '';
       return `<div class="wcli-row ${n.in_use ? 'selected' : ''}">
         <div style="min-width:0;flex:1;">
@@ -899,6 +906,8 @@ export function renderWifiClientPane(wc) {
         <button class="mini-btn ${n.in_use ? 'active' : ''}" ${busy || n.in_use ? 'disabled' : ''} onclick="joinClientAvailIdx(${idx})">${n.in_use ? 'Connected' : 'Join'}</button>
       </div>`;
     }).join('');
+  if (availEl && hasChanged('wcli-avail-list', availHtml)) {
+    availEl.innerHTML = availHtml;
   }
 
   const stEl = document.getElementById('wcli-status');
@@ -1063,10 +1072,9 @@ export function renderSyncPane(sy) {
 
   const rows = (sy.recent_queue || []).slice(0, 4);
   const tbody = document.getElementById('sync-queue-tbody');
-  if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:16px;">Sync queue is empty. Tap ☁️ Push Job or enable Auto-Sync on Save.</td></tr>';
-  } else {
-    tbody.innerHTML = rows.map(q => {
+  const syncHtml = !rows.length
+    ? '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:16px;">Sync queue is empty. Tap ☁️ Push Job or enable Auto-Sync on Save.</td></tr>'
+    : rows.map(q => {
       const col = q.status === 'SENT' ? '#4ade80' : (q.status === 'FAILED' ? '#fda4af' : '#fcd34d');
       const det = q.last_error ? q.last_error : (q.status === 'SENT' ? 'Delivered' : 'Waiting retry');
       return `<tr>
@@ -1076,6 +1084,8 @@ export function renderSyncPane(sy) {
         <td style="color:#94a3b8">#${q.attempts} • ${esc(det)}</td>
       </tr>`;
     }).join('');
+  if (tbody && hasChanged('sync-queue-tbody', syncHtml)) {
+    tbody.innerHTML = syncHtml;
   }
   const tsSuffix = sy.last_sync_at ? ` (${sy.last_sync_at})` : '';
   document.getElementById('sync-last-status').textContent = `${sy.last_status || 'Ready'}${tsSuffix}`;
@@ -1174,10 +1184,9 @@ export function renderPrinterPane(prt, audit) {
   const devs = prt.devices || [];
   S.printerDevRows = devs;
   const listEl = document.getElementById('prt-dev-list');
-  if (!devs.length) {
-    listEl.innerHTML = '<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">No Bluetooth printers listed yet. Tap 🔍 Scan BT or ✎ MAC.</div>';
-  } else {
-    listEl.innerHTML = devs.map((d, idx) => {
+  const prtHtml = !devs.length
+    ? '<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">No Bluetooth printers listed yet. Tap 🔍 Scan BT or ✎ MAC.</div>'
+    : devs.map((d, idx) => {
       const sel = d.mac && d.mac === prt.selected_mac;
       const badge = d.paired ? 'Paired' : 'Discovered';
       return `<div class="prt-row ${sel ? 'selected' : ''}">
@@ -1188,6 +1197,8 @@ export function renderPrinterPane(prt, audit) {
         <button class="mini-btn ${sel ? 'active' : ''}" onclick="selectPrinterByIdx(${idx})">${sel ? '✓ Active' : 'Pair / Use'}</button>
       </div>`;
     }).join('');
+  if (listEl && hasChanged('prt-dev-list', prtHtml)) {
+    listEl.innerHTML = prtHtml;
   }
 
   const hasSaved = Boolean(audit && audit.recent_ports && audit.recent_ports.length);
@@ -1250,10 +1261,9 @@ export function renderNicsPane(hw, link) {
   const tap = hw.tap || {};
   const listEl = document.getElementById('sys-nic-list');
 
-  if (!nics.length) {
-    listEl.innerHTML = '<div style="font-size:11px;color:#64748b;">No wired Ethernet NICs detected</div>';
-  } else {
-    listEl.innerHTML = nics.map(n => {
+  const nicsHtml = !nics.length
+    ? '<div style="font-size:11px;color:#64748b;">No wired Ethernet NICs detected</div>'
+    : nics.map(n => {
       const spd = n.carrier_up
         ? (n.speed_mbps >= 2500 ? `${(n.speed_mbps / 1000).toFixed(1)}GbE` : `${n.speed_mbps || '?'}M`)
         : 'Down';
@@ -1267,6 +1277,8 @@ export function renderNicsPane(hw, link) {
         <button class="mini-btn ${n.active ? 'active' : ''}" ${tap.active ? 'disabled' : ''} onclick="selectTestNic('${esc(n.iface)}')">${n.active ? '✓ Active' : 'Use Port'}</button>
       </div>`;
     }).join('');
+  if (listEl && hasChanged('sys-nic-list', nicsHtml)) {
+    listEl.innerHTML = nicsHtml;
   }
 
   const selA = document.getElementById('sel-tap-nica');
@@ -1275,17 +1287,21 @@ export function renderNicsPane(hw, link) {
   const selSecB = document.getElementById('sel-sec-tap-nicb');
 
   const optsB = nics.length > 1 ? nics : [...nics, { iface: 'eth1' }];
-  [selA, selSecA].forEach(el => {
+  const optsAHtml = nics.map(n => `<option value="${esc(n.iface)}">${esc(n.iface)}</option>`).join('');
+  const optsBHtml = optsB.map(n => `<option value="${esc(n.iface)}">${esc(n.iface)}</option>`).join('');
+  [selA, selSecA].forEach((el, idx) => {
     if (el && document.activeElement !== el) {
       const cur = el.value || tap.nic_a || (nics[0] ? nics[0].iface : 'eth0');
-      el.innerHTML = nics.map(n => `<option value="${esc(n.iface)}" ${n.iface === cur ? 'selected' : ''}>${esc(n.iface)}</option>`).join('');
+      if (hasChanged(`tap-sel-a-${idx}`, optsAHtml)) el.innerHTML = optsAHtml;
+      if (cur && el.value !== cur) el.value = cur;
     }
   });
-  [selB, selSecB].forEach(el => {
+  [selB, selSecB].forEach((el, idx) => {
     if (el && document.activeElement !== el) {
       const defB = nics.length > 1 ? nics[1].iface : 'eth1';
       const cur = el.value || tap.nic_b || defB;
-      el.innerHTML = optsB.map(n => `<option value="${esc(n.iface)}" ${n.iface === cur ? 'selected' : ''}>${esc(n.iface)}</option>`).join('');
+      if (hasChanged(`tap-sel-b-${idx}`, optsBHtml)) el.innerHTML = optsBHtml;
+      if (cur && el.value !== cur) el.value = cur;
     }
   });
 

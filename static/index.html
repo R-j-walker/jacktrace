@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>JackTrace — Field Network Analyzer</title>
-  <link rel="stylesheet" href="/static/style.css?v=6.4">
+  <link rel="stylesheet" href="/static/style.css?v=6.5">
 </head>
 <body>
   <div class="bench-shell">
@@ -137,6 +137,7 @@
               <span id="pill-wifi-txt">Wi-Fi • —</span>
             </button>
             <span class="pill pill-bat hidden" id="pill-bat" title="Battery Status"></span>
+            <button class="pill pill-btn pill-theme" id="pill-theme" onclick="toggleThemeMode()" title="Switch to Sunlight High-Contrast Theme">☀</button>
             <button class="pill pill-btn pill-temp" onclick="toggleSysModal()" title="System, Wi-Fi, IP &amp; Calibration">
               <span id="pill-temp">SYS</span>
             </button>
@@ -153,30 +154,38 @@
           <section class="view active" id="view-home">
             <div class="home-split">
               <div class="home-main">
-                <!-- Top Live Port Hero Strip with 7-Stage AutoTest Pipeline -->
-                <div class="live-hero-card">
-                  <button class="live-port-box" onclick="nav('sw')" title="Open Switch &amp; Faceplate">
-                    <span class="live-port-lbl">PORT</span>
-                    <span class="live-port-num" id="live-port-num">—</span>
-                  </button>
-                  <div class="live-hero-mid" onclick="nav('autotest')" title="Tap to open full AutoTest checklist">
-                    <div class="live-hero-top">
-                      <span class="live-sw-model" id="live-sw-model">Waiting for Switch / Link</span>
-                      <span class="tile-stat live-sw-badge" id="live-sw-badge">PASSIVE</span>
-                      <span class="verdict-chip hidden" id="live-at-chip">AUTOTEST WAIT</span>
-                    </div>
-                    <div class="live-sw-sub" id="live-sw-sub">Plug into wall socket to start diagnostics</div>
-                    <div class="live-stage-strip" id="live-stage-strip"></div>
-                  </div>
-                  <div class="live-hero-acts">
-                    <button class="cmd-btn cmd-primary" id="live-btn-blink" onclick="toggleBlink()">⚡ BLINK LED</button>
-                    <button class="cmd-btn cmd-good" id="live-btn-save" onclick="quickSavePort()">💾 LOG W-01</button>
-                  </div>
+                <!-- Adaptive Fault Callout Banner (Shown Only on Active Faults) -->
+                <div class="live-fault-banner hidden" id="live-fault-banner" onclick="openLiveFaultAction()" role="button" tabindex="0">
+                  <div class="live-fault-txt" id="live-fault-txt">⚠ Fault detected</div>
+                  <span class="live-fault-cta" id="live-fault-cta">INSPECT ▸</span>
                 </div>
 
-                <!-- 3x2 Non-Redundant Instrument Module Grid -->
+                <!-- Top Live Port Hero Strip with Full-Width Tappable 7-Stage AutoTest Pipeline -->
+                <div class="live-hero-card">
+                  <div class="live-hero-top-row">
+                    <button class="live-port-box" onclick="nav('sw')" title="Open Switch &amp; Faceplate">
+                      <span class="live-port-lbl">PORT</span>
+                      <span class="live-port-num" id="live-port-num">—</span>
+                    </button>
+                    <div class="live-hero-mid" onclick="nav('autotest')" title="Tap to open full AutoTest checklist">
+                      <div class="live-hero-top">
+                        <span class="live-sw-model" id="live-sw-model">Waiting for Switch / Link</span>
+                        <span class="tile-stat live-sw-badge" id="live-sw-badge">PASSIVE</span>
+                        <span class="verdict-chip hidden" id="live-at-chip">AUTOTEST WAIT</span>
+                      </div>
+                      <div class="live-sw-sub" id="live-sw-sub">Plug into wall socket to start diagnostics</div>
+                    </div>
+                    <div class="live-hero-acts">
+                      <button class="cmd-btn cmd-primary" id="live-btn-blink" onclick="toggleBlink()">⚡ BLINK LED</button>
+                      <button class="cmd-btn cmd-good" id="live-btn-save" onclick="quickSavePort()">💾 LOG W-01</button>
+                    </div>
+                  </div>
+                  <div class="live-stage-strip" id="live-stage-strip"></div>
+                </div>
+
+                <!-- 3x2 Non-Redundant Instrument Module Grid with One-Tap Action Pills -->
                 <div class="bench-grid">
-                  <button class="bench-tile" onclick="nav('link')">
+                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('link')">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-mint">
@@ -184,7 +193,10 @@
                         </span>
                         <span>CABLE &amp; PHY</span>
                       </span>
-                      <span class="tile-stat" id="home-badge-03">TDR</span>
+                      <div class="bench-tile-right">
+                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('tdr')" title="Run Cable TDR / PHY Check">⚡ PULSE</button>
+                        <span class="tile-stat" id="home-badge-03">TDR</span>
+                      </div>
                     </div>
                     <div class="bench-tile-mid">
                       <div class="bench-tile-metric v-good" id="home-val-03">—</div>
@@ -196,9 +208,9 @@
                       </div>
                       <div class="bench-tile-meta" id="home-meta-03">Cat5e 69% · 0 CRC</div>
                     </div>
-                  </button>
+                  </div>
 
-                  <button class="bench-tile" onclick="nav('diag')">
+                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('diag')">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-silver">
@@ -206,7 +218,10 @@
                         </span>
                         <span>SPEED &amp; PATH</span>
                       </span>
-                      <span class="tile-stat" id="home-badge-04">PING</span>
+                      <div class="bench-tile-right">
+                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('ping')" title="Start Live Ping Monitor">▶ PING</button>
+                        <span class="tile-stat" id="home-badge-04">PING</span>
+                      </div>
                     </div>
                     <div class="bench-tile-metric" id="home-val-04">—</div>
                     <svg class="home-spark" id="home-ping-spark" viewBox="0 0 120 22" preserveAspectRatio="none"></svg>
@@ -214,9 +229,9 @@
                       <div class="bench-tile-meta" id="home-meta-04">DNS · Internet</div>
                       <div class="bench-tile-meta hidden" id="home-sub-04"></div>
                     </div>
-                  </button>
+                  </div>
 
-                  <button class="bench-tile" onclick="nav('wifi')">
+                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('wifi')">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-silver">
@@ -224,7 +239,10 @@
                         </span>
                         <span>WI-FI SURVEY</span>
                       </span>
-                      <span class="tile-stat" id="home-badge-06">SCAN</span>
+                      <div class="bench-tile-right">
+                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('wifi')" title="Scan Nearby Wi-Fi">↻ SCAN</button>
+                        <span class="tile-stat" id="home-badge-06">SCAN</span>
+                      </div>
                     </div>
                     <div class="bench-tile-metric v-cyan" id="home-val-06">—</div>
                     <div class="bench-tile-foot">
@@ -232,9 +250,9 @@
                       <div class="bench-tile-meta" id="home-meta-06">Tap to survey</div>
                       <div class="bench-tile-meta hidden" id="home-sub-06"></div>
                     </div>
-                  </button>
+                  </div>
 
-                  <button class="bench-tile" onclick="nav('scan')">
+                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('scan')">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-silver">
@@ -242,7 +260,10 @@
                         </span>
                         <span>SUBNET HOSTS</span>
                       </span>
-                      <span class="tile-stat" id="home-badge-05">IDLE</span>
+                      <div class="bench-tile-right">
+                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('scan')" title="Sweep Local /24 Subnet">↻ SWEEP</button>
+                        <span class="tile-stat" id="home-badge-05">IDLE</span>
+                      </div>
                     </div>
                     <div class="bench-tile-metric" id="home-val-05">0 HOSTS</div>
                     <div class="bench-tile-foot">
@@ -250,9 +271,9 @@
                       <div class="bench-tile-meta" id="home-meta-05">Sweep /24 &amp; WoL</div>
                       <div class="bench-tile-meta hidden" id="home-sub-05"></div>
                     </div>
-                  </button>
+                  </div>
 
-                  <button class="bench-tile" onclick="nav('sec')">
+                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('sec')">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-mint">
@@ -260,16 +281,19 @@
                         </span>
                         <span>SECURITY L2</span>
                       </span>
-                      <span class="tile-stat" id="home-badge-07">L2</span>
+                      <div class="bench-tile-right">
+                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('pcap')" title="Open Forensics &amp; PCAP">PCAP</button>
+                        <span class="tile-stat" id="home-badge-07">L2</span>
+                      </div>
                     </div>
                     <div class="bench-tile-metric" id="home-val-07">—</div>
                     <div class="bench-tile-foot">
                       <div class="bench-tile-sub" id="home-sub-07">Rogue DHCP, PCAP, br0</div>
                       <div class="bench-tile-meta" id="home-meta-07">STP · 802.1X</div>
                     </div>
-                  </button>
+                  </div>
 
-                  <button class="bench-tile" onclick="nav('audit')">
+                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('audit')">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-amber">
@@ -277,14 +301,17 @@
                         </span>
                         <span>AUDIT &amp; SYNC</span>
                       </span>
-                      <span class="tile-stat" id="home-badge-08">0 LOGS</span>
+                      <div class="bench-tile-right">
+                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('save')" title="Log Current Drop Now">💾 SAVE</button>
+                        <span class="tile-stat" id="home-badge-08">0 LOGS</span>
+                      </div>
                     </div>
                     <div class="bench-tile-metric" id="home-val-08">W-01 NEXT</div>
                     <div class="bench-tile-foot">
                       <div class="bench-tile-sub" id="home-sub-08">West Wing Audit</div>
                       <div class="bench-tile-meta" id="home-meta-08">Queue: 0</div>
                     </div>
-                  </button>
+                  </div>
                 </div>
               </div>
 
@@ -1733,6 +1760,7 @@
                 <button class="sys-btn" id="btn-ori-normal" onclick="setOrientation(false)">0° Normal</button>
                 <button class="sys-btn" id="btn-ori-flipped" onclick="setOrientation(true)">180° Flipped</button>
                 <button class="sys-btn" id="btn-sys-ro" onclick="toggleOverlayFs()">🛡 RO Root: OFF</button>
+                <button class="sys-btn" id="btn-sys-theme" onclick="toggleThemeMode()">☀ Theme: Dark Lab</button>
                 <button class="sys-btn" id="btn-sys-pentest" onclick="onModePillClick()">🔴 Pentest: OFF</button>
               </div>
             </div>
@@ -2102,6 +2130,6 @@
     <pre class="json-drawer hidden" id="json-drawer"></pre>
   </div>
 
-  <script type="module" src="/static/app.js?v=6.4"></script>
+  <script type="module" src="/static/app.js?v=6.5"></script>
 </body>
 </html>

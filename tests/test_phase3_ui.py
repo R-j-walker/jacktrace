@@ -97,7 +97,7 @@ def test_index_route_serves_phase3_assets():
     with TestClient(app) as client:
         res = client.get("/")
         assert res.status_code == 200
-        assert "style.css?v=6.4" in res.text
-        assert 'type="module" src="/static/app.js?v=6.4"' in res.text
+        assert "style.css?v=6.5" in res.text
+        assert 'type="module" src="/static/app.js?v=6.5"' in res.text
         for must_have in ('id="brand-badge"', 'id="cmd-palette-modal"', 'id="rail-group-pt"'):
             assert must_have in res.text

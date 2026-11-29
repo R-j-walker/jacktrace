@@ -9,8 +9,8 @@ import {
   copyToClipboard,
   apiPost,
   recordSpeedRunHistory,
-} from './state.js?v=6.4';
-import { openTouchKeyboard } from './keyboard.js?v=6.4';
+} from './state.js?v=6.5';
+import { openTouchKeyboard } from './keyboard.js?v=6.5';
 
 export function drillAutoTestStep(key) {
   if (key === 'link') { H.nav('link'); return; }
@@ -581,6 +581,47 @@ export function renderHomeView(s) {
   const atVerdict = at.verdict || s.autotest_verdict || 'WAITING';
   const pnum = s.switch.panel && s.switch.panel.port_number;
 
+  // Adaptive Fault Callout Banner (only displayed when an active fault is present)
+  const faultBanner = document.getElementById('live-fault-banner');
+  const faultTxtEl = document.getElementById('live-fault-txt');
+  const faultCtaEl = document.getElementById('live-fault-cta');
+  if (faultBanner && faultTxtEl && faultCtaEl) {
+    let fMsg = '';
+    let fCta = 'INSPECT ▸';
+    let fAct = '';
+    if (s.security && s.security.rogue_dhcp_detected) {
+      fMsg = '🚨 ROGUE DHCP SERVER DETECTED';
+      fCta = 'INSPECT SEC ▸';
+      fAct = 'sec';
+    } else if (s.security && (s.security.arp_conflicts || []).length > 0) {
+      fMsg = '⚠ ARP IP CONFLICT DETECTED';
+      fCta = 'INSPECT SEC ▸';
+      fAct = 'sec';
+    } else if (s.security && s.security.forensics && (s.security.forensics.storm_detected || s.security.forensics.rogue_ra_detected)) {
+      fMsg = '⚠ L2 STORM / ROGUE RA ALERT';
+      fCta = 'INSPECT SEC ▸';
+      fAct = 'sec';
+    } else if (s.link && s.link.pair_downshift_suspected) {
+      fMsg = '⚠ PAIR DOWNSHIFT (100M) — Check Pairs C/D';
+      fCta = 'OPEN TDR ▸';
+      fAct = 'link';
+    } else if (s.tdr && s.tdr.overall_verdict === 'FAIL') {
+      fMsg = `⚠ CABLE FAULT — ${s.tdr.summary || 'Short / Split / Open Pair'}`;
+      fCta = 'OPEN TDR ▸';
+      fAct = 'link';
+    } else if (atVerdict === 'FAIL' && s.link && s.link.carrier_up) {
+      fMsg = `⚠ AUTOTEST FAIL — ${at.summary || 'Checklist Failed'}`;
+      fCta = 'VIEW CHECKLIST ▸';
+      fAct = 'autotest';
+    }
+    S.liveFaultAction = fAct;
+    faultBanner.classList.toggle('hidden', !fAct);
+    if (fAct) {
+      faultTxtEl.textContent = fMsg;
+      faultCtaEl.textContent = fCta;
+    }
+  }
+
   document.getElementById('live-port-num').textContent = s.switch.detected
     ? (pnum ? String(pnum) : s.switch.port_id.slice(0, 4))
     : (s.link.carrier_up ? 'UP' : '—');
@@ -615,7 +656,7 @@ export function renderHomeView(s) {
       const code = shortKeys[st.key] || String(st.label || `S${idx + 1}`).slice(0, 3).toUpperCase();
       const cls = st.status === 'PASS' ? 'pass' : (st.status === 'WARN' ? 'warn' : (st.status === 'FAIL' ? 'fail' : ''));
       const sym = st.status === 'PASS' ? '✓' : (st.status === 'FAIL' ? '✕' : (st.status === 'WARN' ? '!' : '·'));
-      return `<span class="stage-pill ${cls}" title="${esc(st.label)}: ${esc(st.value)}">${sym} ${esc(code)}</span>`;
+      return `<button type="button" class="stage-pill ${cls}" onclick="event.stopPropagation(); drillAutoTestStep('${esc(st.key)}')" title="${esc(st.label)}: ${esc(st.value)}">${sym} ${esc(code)}</button>`;
     }).join('') + `<span class="stage-dur">${at.duration_s ? at.duration_s + 's' : ''}</span>`;
     if (hasChanged('live-stage-strip', pillsHtml)) stageStrip.innerHTML = pillsHtml;
   }
@@ -994,6 +1035,58 @@ export async function runAutotestNow() {
 
 export function setTdrPreset(preset) {
   apiPost('/api/tdr/calibration', { preset });
+}
+
+export function openLiveFaultAction() {
+  const act = S.liveFaultAction || 'autotest';
+  if (act === 'sec') {
+    H.nav('sec');
+    H.setSecTab('grade');
+  } else if (act === 'link') {
+    H.nav('link');
+    setLinkTab('tdr');
+  } else {
+    H.nav('autotest');
+  }
+}
+
+export function quickHomeAction(action) {
+  const s = S.latestSnap;
+  if (action === 'tdr') {
+    H.nav('link');
+    setLinkTab('tdr');
+    const tdrSupported = !s || !s.system || !s.system.capabilities || s.system.capabilities.supports_tdr !== false;
+    if (tdrSupported) runTdrPulse();
+    return;
+  }
+  if (action === 'ping') {
+    H.nav('diag');
+    H.setDiagTab('ping');
+    const pingRunning = Boolean(s && s.diagnostics && s.diagnostics.ping && s.diagnostics.ping.running);
+    if (!pingRunning) {
+      const gw = (s && s.l3 && s.l3.gateway_ip && s.l3.gateway_ip !== '—') ? s.l3.gateway_ip : '1.1.1.1';
+      apiPost('/api/diag/ping/start', { target: S.customPingTarget || gw });
+    }
+    return;
+  }
+  if (action === 'wifi') {
+    H.nav('wifi');
+    apiPost('/api/wifi/scan', {});
+    return;
+  }
+  if (action === 'scan') {
+    H.nav('scan');
+    apiPost('/api/scan/start', {});
+    return;
+  }
+  if (action === 'pcap') {
+    H.nav('sec');
+    H.setSecTab('forensics');
+    return;
+  }
+  if (action === 'save') {
+    H.quickSavePort();
+  }
 }
 
 export function openCustomNvp() {

@@ -64,6 +64,14 @@ export const S = {
   cmdPaletteItems: [],
   cmdPaletteActiveIdx: 0,
   pdfActiveTab: 'sheet',
+  liveFaultAction: '',
+  themeMode: (() => {
+    try {
+      return localStorage.getItem('jacktrace_theme') === 'sunlight' ? 'sunlight' : 'dark';
+    } catch (_) {
+      return 'dark';
+    }
+  })(),
 
   // Job profile modal draft
   jobProfileDraft: {
@@ -126,6 +134,29 @@ if (params.get('kiosk') === '1') {
   document.body.classList.add('kiosk-mode');
 } else if (params.get('mode') === 'app' || params.get('mode') === 'fluid') {
   document.body.classList.add('app-mode');
+}
+
+export function applyThemeMode(mode = S.themeMode) {
+  const isSun = mode === 'sunlight';
+  S.themeMode = isSun ? 'sunlight' : 'dark';
+  document.body.classList.toggle('sunlight-mode', isSun);
+  try {
+    localStorage.setItem('jacktrace_theme', S.themeMode);
+  } catch (_) {}
+  const topBtn = document.getElementById('pill-theme');
+  if (topBtn) {
+    topBtn.textContent = isSun ? '🌙' : '☀';
+    topBtn.title = isSun ? 'Switch to Dark Lab Theme' : 'Switch to Sunlight High-Contrast Theme';
+  }
+  const sysBtn = document.getElementById('btn-sys-theme');
+  if (sysBtn) {
+    sysBtn.textContent = isSun ? '🌙 Theme: Sunlight' : '☀ Theme: Dark Lab';
+    sysBtn.classList.toggle('active', isSun);
+  }
+}
+
+export function toggleThemeMode() {
+  applyThemeMode(S.themeMode === 'sunlight' ? 'dark' : 'sunlight');
 }
 
 export const WIFI_PALETTE = ['#f59e0b', '#4ade80', '#fb7185', '#a78bfa', '#38bdf8', '#fb923c', '#e879f9', '#2dd4bf'];
