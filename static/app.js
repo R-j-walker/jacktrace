@@ -3313,8 +3313,9 @@ function clearSyncQueueNow() {
 
 function renderPrinterPane(prt, audit) {
   document.getElementById('btn-prt-scan').textContent = prt.scanning ? '⏳ Scanning...' : '🔍 Scan BT';
+  const protoTag = prt.resolved_protocol === 'orgbro_x3' ? 'ORGBRO X3' : 'ESC/POS';
   document.getElementById('prt-selected-lbl').textContent = prt.selected_mac
-    ? `${prt.selected_name} (${prt.selected_mac} ch${prt.rfcomm_channel || 1})`
+    ? `${prt.selected_name} (${prt.selected_mac} · ${protoTag})`
     : 'Not Paired';
 
   const devs = prt.devices || [];

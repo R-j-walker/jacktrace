@@ -692,9 +692,11 @@ class PrinterState(BaseModel):
     selected_mac: str = ""
     selected_name: str = "Not Paired"
     rfcomm_channel: int = 1
+    protocol: str = "auto"
+    resolved_protocol: str = "escpos"
     devices: List[BluetoothPrinterDevice] = Field(default_factory=list)
     last_print_at: Optional[str] = None
-    last_status: str = "Tap Scan to find 58mm BT thermal printer"
+    last_status: str = "Tap Scan to find BT thermal printer"
     last_preview: str = ""
 
 

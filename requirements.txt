@@ -2,6 +2,7 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.29.0
 pydantic>=2.6.0
 fpdf2>=2.7.8
+pillow>=10.0.0
 segno>=1.6.1
 pyserial>=3.5
 pytest>=8.0.0

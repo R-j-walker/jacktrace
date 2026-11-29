@@ -179,8 +179,9 @@ Three sub-tabs:
 - **Secret Masking:** Webhook Bearer tokens and NetBox API tokens stay in server-side `data/sync_settings.json` and are never broadcast in `/api/snapshot` or `/ws`.
 
 ### `BT PRINTER`
-- Discovers and pairs 58 mm Bluetooth ESC/POS thermal receipt/label printers via BlueZ, remembers the selected MAC, and prints over native Python `AF_BLUETOOTH` RFCOMM sockets.
-- **1-Tap Print Actions:** Prints either the **Last Saved Drop Label** or a **Live Port Diagnostic Receipt** including an embedded **Epson `GS ( k` Model 2 QR code** (`Drop|Switch|Port|VLAN`), plus an instant 32-column ASCII touchscreen preview.
+- Discovers and pairs Bluetooth Classic SPP thermal receipt/label printers via BlueZ (`AF_BLUETOOTH` RFCOMM), remembers the selected MAC, and shows the active protocol badge (`ESC/POS` or `ORGBRO X3`) in the UI.
+- **Compatible Printers:** Supports standard **58 mm ESC/POS** printers (`MTP-2`, `RPP02N`, `PT-210`, `POS-58`, Bixolon/Epson/Star/Zebra in ESC/POS mode) as well as the **Orgbro X3** 300 DPI / 80 mm sticker printer (auto-detected by `X3` / `ORGBRO` Bluetooth name and rendered as an `864 px` 1-bit raster bitmap). *(BLE-only GATT printers without Classic SPP are not supported.)*
+- **1-Tap Print Actions:** Prints either the **Last Saved Drop Label** (`Drop|Switch|Port|VLAN` QR code) or a **Live Port Diagnostic Receipt** (`Switch|Port|VLAN|IP` QR code) using hardware Epson `GS ( k` QR codes on ESC/POS or Pillow + `segno` raster QR codes on Orgbro X3, alongside an instant touchscreen text preview.
 
 ---
 

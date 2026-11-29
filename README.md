@@ -6,7 +6,7 @@
 
 **JackTrace** is an open-source field network analyzer built to run on a **Raspberry Pi 4 Model B** (with a Waveshare 5" DSI capacitive touchscreen), **any x86_64 Linux laptop or mini-PC** (via bare-metal Debian/Ubuntu install or the zero-install **JackTrace OS Live USB ISO**), and is **ideal on a GPD Pocket 3** (`8"` `1920×1200` swivel touchscreen, native `2.5GbE`, Wi-Fi 6/6E, built-in keyboard, battery telemetry, live 180° screen flip, and modular **RS-232** switch console port).
 
-Built to trace wall jacks to switch ports, measure Ethernet pairs down to the Broadcom PHY register level (on Raspberry Pi 4), benchmark LAN/WAN throughput and `2.4 / 5 / 6 GHz` Wi-Fi coverage, manage switches over serial console, capture Layer-2 forensics and authorized pentest audits, print 58 mm thermal drop labels, and sync floor audits directly to NetBox or a custom Webhook.
+Built to trace wall jacks to switch ports, measure Ethernet pairs down to the Broadcom PHY register level (on Raspberry Pi 4), benchmark LAN/WAN throughput and `2.4 / 5 / 6 GHz` Wi-Fi coverage, manage switches over serial console, capture Layer-2 forensics and authorized pentest audits, print Bluetooth thermal drop labels, and sync floor audits directly to NetBox or a custom Webhook.
 
 JackTrace adapts cleanly across form factors: a zero-scroll **`800×480` Wayland kiosk UI** (`?kiosk=1`) with an embedded QWERTY + IP Numpad touch keyboard for handheld Pi builds, plus a **responsive fullscreen App Mode** (`?mode=app`) with physical keyboard & paste support, a built-in **Serial Switch Console (`CON`)**, a gated **Crimson Authorized Pentest Mode**, and zero-account **Tailcat WireGuard/DERP remote tunneling**.
 
@@ -26,7 +26,7 @@ JackTrace adapts cleanly across form factors: a zero-scroll **`800×480` Wayland
 
 | Document | Scope |
 | :--- | :--- |
-| [**Field Features & Standard Workbench**](docs/features.md) | Live Workbench, 7-Stage AutoTest, Switch Faceplate ID & LED Blinker, Serial Console, Hardware Cable TDR & Software Wiremap/PHY, WAN Speed/Bufferbloat/`iperf3`, Subnet Scanner & WoL, Wi-Fi Survey, L2/DHCP Forensics, Audit PDF/CSV/JSON/PCAP, Webhook/NetBox Sync, 58 mm Bluetooth Printer & `SYS` Controls |
+| [**Field Features & Standard Workbench**](docs/features.md) | Live Workbench, 7-Stage AutoTest, Switch Faceplate ID & LED Blinker, Serial Console, Hardware Cable TDR & Software Wiremap/PHY, WAN Speed/Bufferbloat/`iperf3`, Subnet Scanner & WoL, Wi-Fi Survey, L2/DHCP Forensics, Audit PDF/CSV/JSON/PCAP, Webhook/NetBox Sync, Bluetooth Thermal Printer (`58 mm` ESC/POS & Orgbro X3) & `SYS` Controls |
 | [**Authorized Pentest Mode & Tailcat Remote**](docs/pentest-and-remote.md) | Opt-in Crimson Workbench, Active Recon (`nmap` NSE / SMB / TLS / SNMP defaults), Passive LLMNR/NBT-NS/WPAD & Cleartext Credential Sniffer, Dual-NIC `br0` Tap & Temporary MAC Clone/Spoof, External USB Wi-Fi Rogue AP / Evil Twin Watch, and Tailcat Ephemeral Tunnels |
 | [**Hardware, Enclosures, Setup & API**](docs/hardware-and-setup.md) | Hardware BOM (Pi 4 & GPD Pocket 3 / x86_64), Dual-Input PoE + USB-C Power Architecture, Provisioning Scripts, Systemd Services, Environment Variables, Module Architecture, REST/WebSocket API Reference & Test Suite |
 | [**JackTrace OS Live ISO (x86_64 Bootable USB)**](os-image/README.md) | Reproducible Debian 13 (Trixie) `amd64` Live ISO (`1.2 GiB`), Ventoy/Rufus/Etcher flashing, USB persistence setup, GPD Pocket 3 boot entry, and automated GitHub Actions ISO builds |
@@ -67,7 +67,7 @@ JackTrace adapts cleanly across form factors: a zero-scroll **`800×480` Wayland
 ### Audit Reporting, Integrations & Ephemeral Remote Access
 - **Multi-Job SQLite Audit Logger & QR Portal:** Save wall drops with quick prefixes (`W-`, `AP-`, `CAM-`, `SW-`, `DESK-`) and touch notes; export **landscape PDF** (with built-in touch viewer), **CSV**, and **JSON**; scan the on-screen QR code (over LAN or opt-in `JackTrace-AP` hotspot) to pull reports straight to a phone.
 - **Webhook (JSON) & NetBox DCIM Sync:** Push drops or Tailcat sessions to any HTTP/Bearer webhook or automatically match and patch NetBox `/api/dcim/interfaces/` descriptions — backed by a persistent SQLite offline retry queue (`sync_queue`, 30s background worker) and masked server-side tokens.
-- **Bluetooth 58 mm Thermal Printer:** Pairs via BlueZ (`AF_BLUETOOTH` RFCOMM) to print wall-drop labels and live port receipts complete with hardware `GS ( k` QR codes and a 32-column touchscreen preview.
+- **Bluetooth Thermal Printer (`58 mm` ESC/POS & Orgbro X3):** Pairs via BlueZ (`AF_BLUETOOTH` RFCOMM) to print wall-drop labels and live port receipts with scannable QR codes (Epson `GS ( k` for 58 mm ESC/POS, `864 px` 1-bit raster for Orgbro X3) and an instant touchscreen preview. See [Compatible Bluetooth Thermal Printers](docs/hardware-and-setup.md#compatible-bluetooth-thermal-printers).
 - **Tailcat Ephemeral WireGuard/DERP Tunnels:** Expose the JackTrace Web UI, live Wireshark `tcpdump` pipe, `iperf3`, or key-only SSH over zero-account `tc...` addresses with scannable QR codes and optional Webhook notification.
 
 ---

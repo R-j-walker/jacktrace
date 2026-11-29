@@ -13,9 +13,15 @@ from app.main import app, runtime
 from app.models import AuditPortalState, BlinkState, SavedWallPort, StressTestResult, SystemHealthState
 from app.nic_tap import NicTapManager, parse_ethtool_max_speed, validate_eth_iface
 from app.printer import (
+    ORGBRO_X3_INIT_1,
+    ORGBRO_X3_INIT_2,
+    ORGBRO_X3_PAYLOAD_SIZE,
     BluetoothPrinterManager,
     build_live_receipt,
+    build_live_receipt_frames,
     build_wall_drop_label,
+    build_wall_drop_label_frames,
+    detect_printer_protocol,
     parse_bluetoothctl_devices,
 )
 from app.probes import parse_ethtool_output
@@ -94,6 +100,65 @@ def test_escpos_label_receipt_and_bluetooth_parser(tmp_path: Path):
     pm = BluetoothPrinterManager(settings_path=tmp_path / "prt.json")
     with pytest.raises(ValueError):
         asyncio.run(pm.select_printer("bad-mac", "Bad", 1, demo_mode=True))
+
+
+def test_orgbro_x3_protocol_detection_and_frames(tmp_path: Path):
+    assert detect_printer_protocol("X3") == "orgbro_x3"
+    assert detect_printer_protocol("ORGBRO X3") == "orgbro_x3"
+    assert detect_printer_protocol("X3-1234") == "orgbro_x3"
+    assert detect_printer_protocol("MTP-2 58mm Thermal") == "escpos"
+    assert detect_printer_protocol("X3", "escpos") == "escpos"
+    assert detect_printer_protocol("Generic BT", "orgbro_x3") == "orgbro_x3"
+
+    all_out = "\n".join([
+        "Device AA:BB:CC:11:22:33 WH-1000XM5 Headphones",
+        "Device 02:04:00:00:11:22 X3",
+    ])
+    devs = parse_bluetoothctl_devices(all_out, "")
+    assert devs[0].name == "X3"
+
+    port = _sample_saved_port()
+    snap = build_demo_snapshot("healthy_1g", BlinkState(), StressTestResult(), AuditPortalState(), SystemHealthState())
+
+    for frames, prev in (
+        build_wall_drop_label_frames(port, "orgbro_x3"),
+        build_live_receipt_frames(snap, "orgbro_x3"),
+    ):
+        assert len(frames) > 10
+        assert frames[0] == ORGBRO_X3_INIT_1
+        assert frames[1] == ORGBRO_X3_INIT_2
+        assert prev
+        data_frames = frames[2:-1]
+        non_zero_payload = False
+        for idx, frame in enumerate(data_frames):
+            assert frame[:2] == b"\x64\x00"
+            assert frame[2] == ((5 + idx) & 0xFF)
+            assert int.from_bytes(frame[3:5], "little") == ORGBRO_X3_PAYLOAD_SIZE
+            assert len(frame) == 5 + ORGBRO_X3_PAYLOAD_SIZE + 5
+            assert frame[-5:] == b"\x00\x00\x00\x00\x9b"
+            if any(frame[5:-5]):
+                non_zero_payload = True
+        assert non_zero_payload
+
+        final = frames[-1]
+        assert final[:2] == b"\x64\x02"
+        assert final[2] == ((5 + len(data_frames)) & 0xFF)
+        assert final[3:7] == b"\x02\x00\xc8\x00"
+        assert final[-5:] == b"\x00\x00\x00\x00\x9b"
+
+    pm = BluetoothPrinterManager(settings_path=tmp_path / "x3_prt.json")
+    st = asyncio.run(pm.select_printer("02:04:00:00:11:22", "X3", 1, demo_mode=True))
+    assert st.resolved_protocol == "orgbro_x3"
+    st_printed = asyncio.run(
+        pm.print_payload(
+            build_live_receipt_frames(snap, st.resolved_protocol)[0],
+            "preview",
+            demo_mode=True,
+            protocol=st.resolved_protocol,
+        )
+    )
+    assert st_printed.resolved_protocol == "orgbro_x3"
+    assert "Demo printed" in st_printed.last_status
 
 
 def test_sync_manager_queue_masking_and_http_mocks(tmp_path: Path, monkeypatch):

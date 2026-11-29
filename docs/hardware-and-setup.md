@@ -17,8 +17,19 @@ This document covers physical hardware requirements, 3D-printable enclosures, Ra
 
 ### Supported Optional Peripherals
 - **USB 2.5GbE / Secondary Wired NIC** (e.g., Realtek `r8152` USB-C/USB-A adapter): Auto-enumerated in `SYS → NICs & TAP` for `2.5GbE` testing or paired with `eth0` for a transparent **Dual-NIC Inline Tap (`br0`)**.
-- **58 mm Bluetooth Thermal Printer** (ESC/POS compatible): Paired via `LOG → BT PRINTER` for 1-tap wall-drop QR labels and live receipts.
+- **Bluetooth Thermal Printer** (58 mm ESC/POS or Orgbro X3): Paired via `LOG → BT PRINTER` for 1-tap wall-drop QR labels and live port receipts.
 - **Secondary USB Wi-Fi Adapter:** Auto-detected in Pentest Mode (`WIFI+`) alongside onboard `wlan0`.
+
+### Compatible Bluetooth Thermal Printers
+JackTrace prints directly over BlueZ **Bluetooth Classic SPP / RFCOMM** (`AF_BLUETOOTH` socket, channel `1` by default) and automatically selects the wire protocol from the paired printer's advertised Bluetooth name:
+
+| Printer Family | Transport & Auto-Detection | Print Format & QR Code | Notes |
+| :--- | :--- | :--- | :--- |
+| **58 mm ESC/POS Receipt / Label Printers** *(e.g., MTP-2, RPP02N, PT-210, POS-58, Bixolon, Epson, Star, Zebra in ESC/POS mode)* | Bluetooth Classic SPP / RFCOMM (`escpos` default) | 32-column ASCII text + hardware Epson `GS ( k` Model 2 QR code | Standard portable 58 mm thermal printers that accept raw ESC/POS over SPP. |
+| **Orgbro X3** *(300 DPI / 80 mm thermal sticker & label printer)* | Bluetooth Classic SPP / RFCOMM ch `1`; auto-selected when device name is `X3`, starts with `X3-`/`X3_`/`X3 `, or contains `ORGBRO` (`orgbro_x3`) | 864 px wide 1-bit MSB-first monochrome raster bitmap (`0x64 ... 0x9B` framed protocol, `432 B` / 4 rows per frame) with Pillow text + `segno` QR code | Verified live on hardware. Supports continuous paper and thermal sticker rolls. |
+
+- **Not compatible:** **BLE-only** (GATT-only without Bluetooth Classic SPP `0x1101`) mini-printers and proprietary **TSPL / CPCL / Niimbot-only** labelers are not currently supported.
+- **Manual protocol override:** If a compatible printer advertises a custom Bluetooth name, you can override `protocol` (`"auto"`, `"escpos"`, or `"orgbro_x3"`) via `POST /api/printer/select` or `data/printer_settings.json`.
 
 ---
 
@@ -120,7 +131,7 @@ JackTrace also supports **x86_64 Linux** laptops and UMPCs — especially the **
 All runtime configuration and audit logs live under `data/` (excluded from `tar` deploys and `.gitignore`):
 - `data/jacktrace_audit.db` — SQLite jobs, `wall_ports` test rows, and `sync_queue` offline retry entries
 - `data/sync_settings.json` — Webhook URL/Bearer token, NetBox URL/API token, and auto-sync preferences
-- `data/printer_settings.json` — Selected 58 mm Bluetooth printer MAC & name
+- `data/printer_settings.json` — Selected Bluetooth printer MAC, name, RFCOMM channel, and protocol (`auto` / `escpos` / `orgbro_x3`)
 - `data/tdr_settings.json` — Selected Cable Jacket label & NVP percentage (`55.0–85.0`)
 - `data/vlan_settings.json` — Custom 802.1Q VLAN Trunk Prober presets
 - `data/snmp_settings.json` — Last/saved SNMPv2c community string
@@ -158,7 +169,7 @@ All runtime configuration and audit logs live under `data/` (excluded from `tar`
 | `vlan_probe.py`, `snmp_client.py` | Ephemeral `eth0.<vid>` 802.1Q trunk DHCP prober and pure-Python BER/ASN.1 SNMPv2c client |
 | `scanner.py`, `oui_db.py`, `host_inspect.py` | `/24` ARP sweep + NetBIOS (`UDP/137`), offline IEEE OUI lookup, 17-port TCP Deep Dive, HTTP `<title>`, and Wake-on-LAN |
 | `wifi_survey.py`, `wifi_client.py` | `iw` 2.4/5 GHz survey + 60-sample Signal Walk Meter, and `nmcli` `wlan0` client switcher |
-| `audit.py`, `sync_client.py`, `printer.py` | SQLite wall-drop logger + `fpdf2` PDF/CSV/JSON exports + QR generator + Field AP toggle; Webhook/NetBox offline queue sync; BlueZ 58 mm ESC/POS printer |
+| `audit.py`, `sync_client.py`, `printer.py` | SQLite wall-drop logger + `fpdf2` PDF/CSV/JSON exports + QR generator + Field AP toggle; Webhook/NetBox offline queue sync; BlueZ RFCOMM printer (`58 mm` ESC/POS & Orgbro X3 raster) |
 | `net_config.py`, `dot1x.py`, `nic_tap.py`, `system_ctrl.py` | Non-persistent wired Static IPv4 (`nmcli`), ephemeral wired 802.1X EAP-PEAP tester (`wpa_supplicant`), Multi-NIC + `br0` Inline Tap, DSI backlight/flip/OverlayFS/power |
 | `pentest_mode.py`, `pentest_recon.py`, `pentest_sniffer.py`, `pentest_nac.py`, `pentest_wifi.py`, `tailcat_mgr.py` | Authorized Pentest Mode state gate, bounded `nmap`/SNMP/TLS recon, passive LLMNR/NBT-NS/WPAD/cleartext exposure analyzer, MAC clone/spoof, USB Wi-Fi Rogue AP watch, Tailcat manager |
 

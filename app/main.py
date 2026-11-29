@@ -55,7 +55,13 @@ from .pentest_mode import PentestModeManager
 from .pentest_nac import MacSpoofManager, generate_random_local_mac
 from .pentest_recon import PentestReconManager
 from .pentest_wifi import WifiAuditManager
-from .printer import BluetoothPrinterManager, build_live_receipt, build_wall_drop_label
+from .printer import (
+    BluetoothPrinterManager,
+    build_live_receipt,
+    build_live_receipt_frames,
+    build_wall_drop_label,
+    build_wall_drop_label_frames,
+)
 from .probes import probe_l3_connectivity, query_switch_and_vlans, read_link_telemetry, run_line_stress_test
 from .scanner import sweep_subnet
 from .security import evaluate_security_posture, probe_dhcp_servers_sync
@@ -225,6 +231,7 @@ class PrinterSelectRequest(BaseModel):
     mac: str
     name: str = "BT Thermal"
     channel: int = 1
+    protocol: str = "auto"
 
 
 class NicSelectRequest(BaseModel):
@@ -1719,7 +1726,7 @@ async def api_printer_scan():
 async def api_printer_select(req: PrinterSelectRequest):
     try:
         await runtime.printer_mgr.select_printer(
-            req.mac, req.name, req.channel, demo_mode=runtime.demo_mode
+            req.mac, req.name, req.channel, demo_mode=runtime.demo_mode, protocol=req.protocol
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1731,8 +1738,11 @@ async def api_printer_select(req: PrinterSelectRequest):
 @app.post("/api/printer/print-live", response_model=TesterSnapshot)
 async def api_printer_print_live():
     snap_now = await runtime.collect_snapshot()
-    raw, preview = build_live_receipt(snap_now)
-    await runtime.printer_mgr.print_payload(raw, preview, demo_mode=runtime.demo_mode)
+    proto = runtime.printer_mgr.effective_protocol()
+    frames, preview = build_live_receipt_frames(snap_now, proto)
+    await runtime.printer_mgr.print_payload(
+        frames, preview, demo_mode=runtime.demo_mode, protocol=proto
+    )
     snap = await runtime.collect_snapshot()
     await runtime.broadcast(snap)
     return snap
@@ -1744,8 +1754,11 @@ async def api_printer_print_port(row_id: int):
         port_rec = await asyncio.to_thread(runtime.audit_store.get_port_by_id, row_id)
     except (TypeError, KeyError, ValueError) as exc:
         raise HTTPException(status_code=404, detail="Saved wall port not found") from exc
-    raw, preview = build_wall_drop_label(port_rec)
-    await runtime.printer_mgr.print_payload(raw, preview, demo_mode=runtime.demo_mode)
+    proto = runtime.printer_mgr.effective_protocol()
+    frames, preview = build_wall_drop_label_frames(port_rec, proto)
+    await runtime.printer_mgr.print_payload(
+        frames, preview, demo_mode=runtime.demo_mode, protocol=proto
+    )
     snap = await runtime.collect_snapshot()
     await runtime.broadcast(snap)
     return snap
