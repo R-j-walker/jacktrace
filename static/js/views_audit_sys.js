@@ -125,14 +125,43 @@ export function renderAuditView(audit) {
 
   const rows = audit.recent_ports || [];
   S.auditRecentRows = rows;
+  const golden = audit.baseline || null;
+  const bdiff = (S.latestSnap && S.latestSnap.baseline_diff) || {};
   const baseline = computeAuditBaseline(rows);
   const basePill = document.getElementById('audit-baseline-pill');
+  const clearGoldenBtn = document.getElementById('btn-clear-golden');
+  const setGoldenBtn = document.getElementById('btn-set-golden');
   if (basePill) {
-    if (baseline && (baseline.speed || baseline.vlan)) {
+    if (golden) {
+      const parts = [];
+      if (golden.speed_mbps) parts.push(`${golden.speed_mbps}M`);
+      if (golden.native_vlan != null) parts.push(`V${golden.native_vlan}`);
+      if (golden.poe_enabled) parts.push(golden.poe_standard ? golden.poe_standard.split(' ')[0] : 'PoE');
       basePill.classList.remove('hidden');
+      basePill.classList.add('golden-pill');
+      basePill.textContent = `★ ${golden.source_label || 'Golden'}${parts.length ? ' · ' + parts.join(' ') : ''}`;
+      basePill.title = `Golden Port Baseline (${golden.saved_at || 'Saved'})`;
+    } else if (baseline && (baseline.speed || baseline.vlan)) {
+      basePill.classList.remove('hidden', 'golden-pill');
       basePill.textContent = `Base: ${[baseline.speed, baseline.vlan].filter(Boolean).join(' · ')}`;
     } else {
       basePill.classList.add('hidden');
+    }
+  }
+  if (clearGoldenBtn) clearGoldenBtn.classList.toggle('hidden', !golden);
+  if (setGoldenBtn) setGoldenBtn.classList.toggle('active', Boolean(golden));
+
+  const driftStrip = document.getElementById('audit-golden-drift');
+  if (driftStrip) {
+    if (golden && bdiff.active && bdiff.status === 'DRIFT') {
+      const msgs = (bdiff.drifts || []).slice(0, 3).map(d => d.message).join(' · ');
+      driftStrip.className = 'golden-drift-strip drift';
+      driftStrip.textContent = `⚠ LIVE PORT DRIFT (${bdiff.drift_count}): ${msgs}`;
+    } else if (golden && bdiff.active && bdiff.status === 'MATCH') {
+      driftStrip.className = 'golden-drift-strip match';
+      driftStrip.textContent = `★ LIVE PORT MATCHES GOLDEN BASELINE (${golden.source_label || 'Active'})`;
+    } else {
+      driftStrip.className = 'golden-drift-strip hidden';
     }
   }
 
@@ -148,11 +177,17 @@ export function renderAuditView(audit) {
       const noteMark = r.notes ? ` <span style="color:#fbbf24;" title="${esc(r.notes)}">•</span>` : '';
       const rowSpd = (r.speed_summary || '').split(' ')[0];
       const rowVlan = (r.vlan_summary || '').replace(/\s*\(.*\)$/, '');
-      const hasDrift = Boolean(baseline && (
+      const goldenDriftStr = (r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK') ? r.baseline_drift : '';
+      const isGoldenSrc = Boolean(golden && golden.source_label === r.drop_label);
+      const hasHeuristicDrift = Boolean(!golden && baseline && (
         (baseline.speed && rowSpd && rowSpd !== baseline.speed) ||
         (baseline.vlan && rowVlan && rowVlan !== baseline.vlan)
       ));
-      const driftBadge = hasDrift ? `<span class="drift-badge">DRIFT</span>` : '';
+      const driftBadge = isGoldenSrc
+        ? `<span class="golden-tag" title="Golden Port Baseline">★ GOLD</span>`
+        : (goldenDriftStr
+            ? `<span class="drift-badge" title="${esc(goldenDriftStr)}">DRIFT</span>`
+            : (hasHeuristicDrift ? `<span class="drift-badge">DRIFT</span>` : ''));
       return `<tr>
         <td style="font-weight:800;color:#fff">${esc(r.drop_label)}${noteMark}</td>
         <td>${esc(swPort)}</td>
@@ -161,9 +196,10 @@ export function renderAuditView(audit) {
         <td><span style="padding:1px 5px;border-radius:3px;font-weight:700;font-size:9px;${badgeCol}">${esc(r.verdict)}</span></td>
         <td style="white-space:nowrap;text-align:right;">
           <div class="audit-act-group">
-            <button class="audit-act-btn" style="color:#fbbf24;" onclick="printSavedPort(${Number(r.id)})" title="Print 58mm Label">🖨</button>
-            <button class="audit-act-btn" style="color:${r.notes ? '#fbbf24' : '#cbd5e1'};" onclick="editPortNotesByIdx(${idx})" title="Add/Edit Drop Notes">📝</button>
-            <button class="audit-act-btn danger" onclick="deleteSavedPortByIdx(${idx})" title="Delete Drop">Del</button>
+            <button class="audit-act-btn" style="color:${isGoldenSrc ? '#f59e0b' : '#94a3b8'};" data-action="captureGoldenFromPort" data-arg="${Number(r.id)}" data-arg-type="num" title="Set as Golden Port Baseline">★</button>
+            <button class="audit-act-btn" style="color:#fbbf24;" data-action="printSavedPort" data-arg="${Number(r.id)}" data-arg-type="num" title="Print 58mm Label">🖨</button>
+            <button class="audit-act-btn" style="color:${r.notes ? '#fbbf24' : '#cbd5e1'};" data-action="editPortNotesByIdx" data-arg="${idx}" data-arg-type="num" title="Add/Edit Drop Notes">📝</button>
+            <button class="audit-act-btn danger" data-action="deleteSavedPortByIdx" data-arg="${idx}" data-arg-type="num" title="Delete Drop">Del</button>
           </div>
         </td>
       </tr>`;
@@ -178,9 +214,20 @@ export function renderAuditView(audit) {
 
   if (audit.qr_svg_data_uri) setQrSrc(document.getElementById('audit-qr'), audit.qr_svg_data_uri);
 
+  let relMobile = '/mobile';
+  if (audit.companion_url) {
+    try {
+      const u = new URL(audit.companion_url);
+      relMobile = u.pathname + u.search;
+    } catch (_) {
+      relMobile = '/mobile';
+    }
+  }
   const pdfLink = document.getElementById('audit-pdf-link');
-  pdfLink.href = '/api/audit/report.pdf';
-  pdfLink.textContent = audit.pdf_url;
+  pdfLink.href = relMobile;
+  pdfLink.textContent = audit.companion_url || audit.pdf_url;
+  const mobBtn = document.getElementById('btn-open-mobile');
+  if (mobBtn) mobBtn.href = relMobile;
 
   const wifiMode = audit.wifi_ap_active ? `AP: ${audit.wifi_ssid}` : `${audit.wifi_ssid} (${audit.wifi_ip})`;
   document.getElementById('audit-wifi-lbl').textContent = wifiMode;
@@ -1440,4 +1487,31 @@ export function enterKiosk() {
 export function enterAppMode() {
   document.body.classList.remove('kiosk-mode');
   document.body.classList.toggle('app-mode');
+}
+
+export async function captureGoldenBaselineNow() {
+  const data = await apiPost('/api/audit/baseline/capture', {});
+  if (data) showToast('★ Saved current port as Golden Port Baseline', 'ok', 2200);
+}
+
+export async function captureGoldenFromPort(rowId) {
+  const data = await apiPost('/api/audit/baseline/capture', { port_id: Number(rowId) });
+  if (data) showToast('★ Promoted saved drop to Golden Port Baseline', 'ok', 2200);
+}
+
+export async function clearGoldenBaselineNow() {
+  try {
+    const res = await fetch('/api/audit/baseline', { method: 'DELETE' });
+    if (res.status === 401) {
+      H.openAuthPinModal('Session locked — enter PIN to continue');
+      return;
+    }
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.link) H.renderSnapshot(data);
+      showToast('Golden Port Baseline cleared', 'info', 2000);
+    }
+  } catch (_) {
+    showToast('Failed to clear Golden Baseline', 'err');
+  }
 }

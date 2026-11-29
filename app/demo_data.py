@@ -13,6 +13,7 @@ from .models import (
     PhyWiringState,
     PoeTelemetry,
     PrinterState,
+    SecurityReportState,
     SnmpSwitchState,
     StaticIpState,
     StressTestResult,

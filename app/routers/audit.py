@@ -4,16 +4,18 @@ import struct
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse
 
 from ..audit import toggle_wlan_hotspot
+from ..deps import get_data_dir, get_runtime
 from ..models import AutoTestJobProfile, SavedWallPort, TesterSnapshot
 from ..printer import build_live_receipt_frames, build_wall_drop_label_frames
 from ..schemas import (
     AuditJobSwitchRequest,
     AuditPortNotesRequest,
     AuditPrefixRequest,
+    GoldenBaselineCaptureRequest,
     HotspotRequest,
     JobMetaRequest,
     PcapRequest,
@@ -28,10 +30,7 @@ router = APIRouter()
 
 
 @router.post("/api/audit/save", response_model=SavedWallPort)
-async def api_save_wall_port(req: SavePortRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_save_wall_port(req: SavePortRequest, rt=Depends(get_runtime)):
     snap = await rt.collect_snapshot()
     saved = await asyncio.to_thread(
         rt.audit_store.save_snapshot, snap, req.custom_label, req.notes
@@ -46,10 +45,7 @@ async def api_save_wall_port(req: SavePortRequest):
 
 
 @router.delete("/api/audit/port/{row_id}", response_model=TesterSnapshot)
-async def api_delete_wall_port(row_id: int):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_delete_wall_port(row_id: int, rt=Depends(get_runtime)):
     await asyncio.to_thread(rt.audit_store.delete_port, row_id)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -57,21 +53,50 @@ async def api_delete_wall_port(row_id: int):
 
 
 @router.post("/api/audit/port/{row_id}/notes", response_model=TesterSnapshot)
-async def api_audit_port_notes(row_id: int, req: AuditPortNotesRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_audit_port_notes(row_id: int, req: AuditPortNotesRequest, rt=Depends(get_runtime)):
     await asyncio.to_thread(rt.audit_store.update_port_notes, row_id, req.notes)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
     return snap
 
 
-@router.post("/api/audit/job", response_model=TesterSnapshot)
-async def api_update_job(req: JobMetaRequest):
-    from .. import main as _m
+@router.post("/api/audit/baseline/capture", response_model=TesterSnapshot)
+async def api_audit_baseline_capture(
+    req: GoldenBaselineCaptureRequest = Body(default_factory=GoldenBaselineCaptureRequest),
+    rt=Depends(get_runtime),
+):
+    if req.port_id is not None:
+        try:
+            await asyncio.to_thread(rt.audit_store.capture_baseline_from_port, req.port_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Saved wall port not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    else:
+        snap_now = await rt.collect_snapshot()
+        try:
+            await asyncio.to_thread(
+                rt.audit_store.capture_baseline_from_snapshot,
+                snap_now,
+                req.label or "",
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
 
-    rt = _m.runtime
+
+@router.delete("/api/audit/baseline", response_model=TesterSnapshot)
+async def api_audit_baseline_clear(rt=Depends(get_runtime)):
+    await asyncio.to_thread(rt.audit_store.set_job_baseline, None)
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/audit/job", response_model=TesterSnapshot)
+async def api_update_job(req: JobMetaRequest, rt=Depends(get_runtime)):
     await asyncio.to_thread(
         rt.audit_store.set_job_meta, req.job_name, req.next_drop, req.clear_ports
     )
@@ -81,10 +106,7 @@ async def api_update_job(req: JobMetaRequest):
 
 
 @router.post("/api/audit/prefix", response_model=TesterSnapshot)
-async def api_audit_prefix(req: AuditPrefixRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_audit_prefix(req: AuditPrefixRequest, rt=Depends(get_runtime)):
     await asyncio.to_thread(rt.audit_store.set_prefix, req.prefix)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -92,10 +114,7 @@ async def api_audit_prefix(req: AuditPrefixRequest):
 
 
 @router.post("/api/audit/job/switch", response_model=TesterSnapshot)
-async def api_audit_job_switch(req: AuditJobSwitchRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_audit_job_switch(req: AuditJobSwitchRequest, rt=Depends(get_runtime)):
     await asyncio.to_thread(rt.audit_store.switch_or_create_job, req.job_name, req.prefix)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -103,10 +122,7 @@ async def api_audit_job_switch(req: AuditJobSwitchRequest):
 
 
 @router.delete("/api/audit/job/{job_name}", response_model=TesterSnapshot)
-async def api_audit_job_delete(job_name: str):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_audit_job_delete(job_name: str, rt=Depends(get_runtime)):
     await asyncio.to_thread(rt.audit_store.delete_job, job_name)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -114,17 +130,12 @@ async def api_audit_job_delete(job_name: str):
 
 
 @router.get("/api/audit/job/profile", response_model=AutoTestJobProfile)
-async def api_audit_job_profile_get():
-    from .. import main as _m
-
-    return await asyncio.to_thread(_m.runtime.audit_store.get_job_profile)
+async def api_audit_job_profile_get(rt=Depends(get_runtime)):
+    return await asyncio.to_thread(rt.audit_store.get_job_profile)
 
 
 @router.post("/api/audit/job/profile", response_model=TesterSnapshot)
-async def api_audit_job_profile_set(req: AutoTestJobProfile):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_audit_job_profile_set(req: AutoTestJobProfile, rt=Depends(get_runtime)):
     await asyncio.to_thread(rt.audit_store.set_job_profile, req)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -132,10 +143,7 @@ async def api_audit_job_profile_set(req: AutoTestJobProfile):
 
 
 @router.get("/api/audit/report.pdf")
-async def api_download_pdf():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_download_pdf(rt=Depends(get_runtime)):
     snap = await rt.collect_snapshot()
     pdf_bytes = await asyncio.to_thread(
         rt.audit_store.generate_pdf_bytes, snap.security, snap.scan
@@ -149,10 +157,7 @@ async def api_download_pdf():
 
 
 @router.get("/api/audit/report.csv")
-async def api_download_csv():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_download_csv(rt=Depends(get_runtime)):
     snap = await rt.collect_snapshot()
     csv_text = await asyncio.to_thread(rt.audit_store.generate_csv_text)
     safe_job = "".join(c if c.isalnum() or c in "-_" else "_" for c in snap.audit.job_name).strip("_") or "audit"
@@ -164,10 +169,7 @@ async def api_download_csv():
 
 
 @router.get("/api/audit/report.json")
-async def api_download_json():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_download_json(rt=Depends(get_runtime)):
     snap = await rt.collect_snapshot()
     payload = await asyncio.to_thread(
         rt.audit_store.generate_json_dict, snap.security, snap.scan
@@ -180,11 +182,8 @@ async def api_download_json():
 
 
 @router.post("/api/audit/pcap/start", response_model=TesterSnapshot)
-async def api_start_pcap(req: PcapRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
-    data_dir = _m.DATA_DIR
+async def api_start_pcap(req: PcapRequest, rt=Depends(get_runtime)):
+    data_dir = get_data_dir()
     continuous = req.duration_sec <= 0
     dur = 0.0 if continuous else max(3.0, min(req.duration_sec, 60.0))
     preset = req.filter_preset if req.filter_preset in PCAP_FILTER_PRESETS else "all"
@@ -224,10 +223,7 @@ async def api_start_pcap(req: PcapRequest):
 
 
 @router.post("/api/audit/pcap/stop", response_model=TesterSnapshot)
-async def api_stop_pcap():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_stop_pcap(rt=Depends(get_runtime)):
     rt.sniffer.stop_pcap_capture()
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -235,10 +231,7 @@ async def api_stop_pcap():
 
 
 @router.post("/api/sniffer/clear-exposure", response_model=TesterSnapshot)
-async def api_clear_exposure():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_clear_exposure(rt=Depends(get_runtime)):
     rt.sniffer.clear_exposure()
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -246,10 +239,8 @@ async def api_clear_exposure():
 
 
 @router.get("/api/audit/latest.pcap")
-async def api_download_pcap():
-    from .. import main as _m
-
-    st = _m.runtime.sniffer.pcap_status()
+async def api_download_pcap(rt=Depends(get_runtime)):
+    st = rt.sniffer.pcap_status()
     path = st.get("path")
     if not path or not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="No PCAP capture recorded yet.")
@@ -261,10 +252,7 @@ async def api_download_pcap():
 
 
 @router.post("/api/audit/hotspot", response_model=TesterSnapshot)
-async def api_toggle_hotspot(req: HotspotRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_toggle_hotspot(req: HotspotRequest, rt=Depends(get_runtime)):
     await asyncio.to_thread(toggle_wlan_hotspot, req.enable, rt.wifi_iface)
     snap = await rt.collect_snapshot(force_wcli=True)
     await rt.broadcast(snap)
@@ -272,10 +260,7 @@ async def api_toggle_hotspot(req: HotspotRequest):
 
 
 @router.post("/api/sync/config", response_model=TesterSnapshot)
-async def api_sync_config(req: SyncConfigRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_sync_config(req: SyncConfigRequest, rt=Depends(get_runtime)):
     try:
         await asyncio.to_thread(
             rt.sync_mgr.update_config,
@@ -295,10 +280,7 @@ async def api_sync_config(req: SyncConfigRequest):
 
 
 @router.post("/api/sync/test-netbox", response_model=TesterSnapshot)
-async def api_sync_test_netbox():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_sync_test_netbox(rt=Depends(get_runtime)):
     await asyncio.to_thread(rt.sync_mgr.test_netbox_sync, rt.demo_mode)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -306,10 +288,7 @@ async def api_sync_test_netbox():
 
 
 @router.post("/api/sync/push-job", response_model=TesterSnapshot)
-async def api_sync_push_job():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_sync_push_job(rt=Depends(get_runtime)):
     ports = list(reversed(await asyncio.to_thread(rt.audit_store.list_all_ports)))
     added = await asyncio.to_thread(rt.sync_mgr.enqueue_ports, ports)
     if added > 0:
@@ -320,10 +299,7 @@ async def api_sync_push_job():
 
 
 @router.post("/api/sync/flush", response_model=TesterSnapshot)
-async def api_sync_flush():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_sync_flush(rt=Depends(get_runtime)):
     await rt.sync_mgr.flush_queue(rt.demo_mode)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -331,10 +307,7 @@ async def api_sync_flush():
 
 
 @router.post("/api/sync/queue/clear", response_model=TesterSnapshot)
-async def api_sync_queue_clear(req: SyncQueueClearRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_sync_queue_clear(req: SyncQueueClearRequest, rt=Depends(get_runtime)):
     await asyncio.to_thread(rt.sync_mgr.clear_queue, req.only_sent)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -342,10 +315,7 @@ async def api_sync_queue_clear(req: SyncQueueClearRequest):
 
 
 @router.post("/api/printer/scan", response_model=TesterSnapshot)
-async def api_printer_scan():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_printer_scan(rt=Depends(get_runtime)):
     await rt.printer_mgr.scan(demo_mode=rt.demo_mode)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -353,10 +323,7 @@ async def api_printer_scan():
 
 
 @router.post("/api/printer/select", response_model=TesterSnapshot)
-async def api_printer_select(req: PrinterSelectRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_printer_select(req: PrinterSelectRequest, rt=Depends(get_runtime)):
     try:
         await rt.printer_mgr.select_printer(
             req.mac, req.name, req.channel, demo_mode=rt.demo_mode, protocol=req.protocol
@@ -369,10 +336,7 @@ async def api_printer_select(req: PrinterSelectRequest):
 
 
 @router.post("/api/printer/print-live", response_model=TesterSnapshot)
-async def api_printer_print_live():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_printer_print_live(rt=Depends(get_runtime)):
     snap_now = await rt.collect_snapshot()
     proto = rt.printer_mgr.effective_protocol()
     frames, preview = build_live_receipt_frames(snap_now, proto)
@@ -385,10 +349,7 @@ async def api_printer_print_live():
 
 
 @router.post("/api/printer/print-port/{row_id}", response_model=TesterSnapshot)
-async def api_printer_print_port(row_id: int):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_printer_print_port(row_id: int, rt=Depends(get_runtime)):
     try:
         port_rec = await asyncio.to_thread(rt.audit_store.get_port_by_id, row_id)
     except (TypeError, KeyError, ValueError) as exc:

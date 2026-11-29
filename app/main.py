@@ -17,12 +17,14 @@ from fastapi.staticfiles import StaticFiles
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
-from .audit import DATA_DIR, AuditStore  # noqa: E402
+from .audit import DATA_DIR, AuditStore, evaluate_baseline_diff  # noqa: E402
 from .auth import LanAuthManager  # noqa: E402
 from .autotest import evaluate_autotest  # noqa: E402
 from .blinker import PortLedBlinker  # noqa: E402
+from .burnin import BurnInMonitor  # noqa: E402
 from .config import settings  # noqa: E402
 from .demo_data import build_demo_snapshot, build_demo_tdr  # noqa: E402
+from .deps import register_runtime  # noqa: E402
 from .diagnostics import DiagnosticsManager  # noqa: E402
 from .dot1x import Dot1xTestManager  # noqa: E402
 from .models import (  # noqa: E402
@@ -58,6 +60,7 @@ from .scanner import sweep_subnet  # noqa: E402
 from .schemas import *  # noqa: F403, E402
 from .security import evaluate_security_posture, probe_dhcp_servers_sync  # noqa: E402
 from .serial_console import SerialConsoleManager  # noqa: E402
+from .service_discovery import ServiceDiscoveryManager  # noqa: E402
 from .sniffer import PassiveL2Sniffer  # noqa: E402
 from .snmp_client import SnmpSwitchManager  # noqa: E402
 from .sync_client import SyncManager  # noqa: E402
@@ -118,6 +121,8 @@ class TesterRuntime:
         self._snapshot_locks: WeakKeyDictionary = WeakKeyDictionary()
         self.auth_mgr = LanAuthManager()
         self.diag = DiagnosticsManager(on_change=self.trigger_push)
+        self.burnin = BurnInMonitor(on_change=self.trigger_push)
+        self.service_mgr = ServiceDiscoveryManager(on_change=self.trigger_push)
         self.wifi_mgr = WifiSurveyManager(iface=self.wifi_iface, on_change=self.trigger_push)
         self.wifi_client = WifiClientManager(iface=self.wifi_iface, on_change=self.trigger_push)
         self._last_wcli_poll_ts: float = 0.0
@@ -203,6 +208,16 @@ class TesterRuntime:
         self.latest_snapshot.tailcat = self.tailcat_mgr.snapshot(demo_mode=self.demo_mode)
         self._cached_serial = self.serial_mgr.snapshot(demo_mode=self.demo_mode, refresh_ports=True)
         self.latest_snapshot.serial = self._cached_serial
+        self.latest_snapshot.burnin = self.burnin.snapshot()
+        self.latest_snapshot.services = self.service_mgr.snapshot(
+            demo_mode=self.demo_mode, demo_scenario=self.demo_scenario
+        )
+        self.latest_snapshot.diagnostics.iperf.discovered_servers = self.service_mgr.iperf_servers(
+            demo_mode=self.demo_mode, demo_scenario=self.demo_scenario
+        )
+        self.latest_snapshot.baseline_diff = evaluate_baseline_diff(
+            self.latest_snapshot, audit_init.baseline
+        )
 
     def build_pentest_state(
         self,
@@ -349,6 +364,11 @@ class TesterRuntime:
         vp_state = self.vlan_prober.snapshot()
         snmp_state = self.snmp_mgr.snapshot()
         printer_state = self.printer_mgr.snapshot()
+        burnin_state = self.burnin.snapshot()
+        services_state = self.service_mgr.snapshot(
+            demo_mode=self.demo_mode, demo_scenario=self.demo_scenario
+        )
+        discovered_iperf = [s for s in services_state.services if s.category == "iperf3"]
 
         if self.demo_mode:
             snap = build_demo_snapshot(
@@ -361,7 +381,7 @@ class TesterRuntime:
                 self.port_session_id,
                 self.autotest_profile,
                 self.autotest_auto_log,
-                self.diag.snapshot(bind_ip=eth_ip_hint),
+                self.diag.snapshot(bind_ip=eth_ip_hint, discovered_iperf=discovered_iperf),
                 wifi_state,
                 vp_state,
                 snmp_state,
@@ -384,6 +404,9 @@ class TesterRuntime:
             )
             snap.tailcat = self.tailcat_mgr.snapshot(demo_mode=True)
             snap.serial = serial_state
+            snap.burnin = burnin_state
+            snap.services = services_state
+            snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
             self.latest_snapshot = snap
             return snap
 
@@ -398,7 +421,10 @@ class TesterRuntime:
                     "tdr": self.tdr_state,
                     "system": sys_state,
                     "audit": audit_state,
-                    "diagnostics": self.diag.snapshot(bind_ip=self._cached_l3.ipv4_address),
+                    "diagnostics": self.diag.snapshot(
+                        bind_ip=self._cached_l3.ipv4_address,
+                        discovered_iperf=discovered_iperf,
+                    ),
                     "wifi": wifi_state,
                     "vlan_probe": vp_state,
                     "snmp": snmp_state,
@@ -415,8 +441,11 @@ class TesterRuntime:
                     ),
                     "tailcat": self.tailcat_mgr.snapshot(demo_mode=False),
                     "serial": serial_state,
+                    "burnin": burnin_state,
+                    "services": services_state,
                 }
             )
+            frozen.baseline_diff = evaluate_baseline_diff(frozen, audit_state.baseline)
             self.latest_snapshot = frozen
             return frozen
 
@@ -524,7 +553,7 @@ class TesterRuntime:
                 security=sec_down,
                 audit=audit_state,
                 autotest=autotest_down,
-                diagnostics=self.diag.snapshot(bind_ip="—"),
+                diagnostics=self.diag.snapshot(bind_ip="—", discovered_iperf=discovered_iperf),
                 wifi=wifi_state,
                 vlan_probe=vp_state,
                 snmp=snmp_state,
@@ -537,7 +566,10 @@ class TesterRuntime:
                 pentest=self.build_pentest_state(link.mac_address, sec_down.forensics.exposure, wifi_state),
                 tailcat=self.tailcat_mgr.snapshot(demo_mode=False),
                 serial=serial_state,
+                burnin=burnin_state,
+                services=services_state,
             )
+            snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
             self.latest_snapshot = snap
             return snap
 
@@ -629,7 +661,10 @@ class TesterRuntime:
             security=sec_state,
             audit=audit_state,
             autotest=autotest,
-            diagnostics=self.diag.snapshot(bind_ip=self._cached_l3.ipv4_address),
+            diagnostics=self.diag.snapshot(
+                bind_ip=self._cached_l3.ipv4_address,
+                discovered_iperf=discovered_iperf,
+            ),
             wifi=wifi_state,
             vlan_probe=vp_state,
             snmp=snmp_state,
@@ -642,7 +677,10 @@ class TesterRuntime:
             pentest=self.build_pentest_state(link.mac_address, sec_state.forensics.exposure, wifi_state),
             tailcat=self.tailcat_mgr.snapshot(demo_mode=False),
             serial=serial_state,
+            burnin=burnin_state,
+            services=services_state,
         )
+        snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
 
         if (
             self.autotest_auto_log
@@ -788,6 +826,7 @@ class TesterRuntime:
 
 
 runtime = TesterRuntime()
+register_runtime(runtime)
 
 
 @asynccontextmanager
@@ -847,6 +886,7 @@ async def lifespan(_app: FastAPI):
         await runtime.tailcat_mgr.stop(notify=False)
         runtime.pentest_mgr.disable()
         runtime.sniffer.stop()
+        runtime.burnin.shutdown()
         runtime.diag.shutdown()
         runtime.wifi_mgr.shutdown()
         runtime.nic_tap.shutdown()
@@ -865,6 +905,8 @@ _PORTAL_PATHS = frozenset(
         "/api/audit/report.csv",
         "/api/audit/report.json",
         "/api/audit/latest.pcap",
+        "/api/diag/burnin/export.csv",
+        "/api/mobile/summary",
     }
 )
 _PUBLIC_API_PATHS = frozenset(

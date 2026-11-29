@@ -1668,13 +1668,15 @@ body.app-mode .json-drawer {
 /* ==================== VIEW: AUDIT, SYNC & BT PRINTER ==================== */
 .audit-grid {
   display: grid;
-  grid-template-columns: 1.42fr 0.88fr;
+  grid-template-columns: minmax(0, 1.48fr) minmax(0, 0.82fr);
   gap: 8px;
   flex: 1;
   min-height: 0;
+  min-width: 0;
 }
-.audit-left { justify-content: flex-start; min-height: 0; }
-.audit-table-wrap { flex: 1; min-height: 0; overflow-y: auto; }
+.audit-left { justify-content: flex-start; min-height: 0; min-width: 0; overflow: hidden; }
+.audit-right { min-height: 0; min-width: 0; overflow: hidden; }
+.audit-table-wrap { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: auto; }
 .audit-foot { margin-top: auto; font-size: 9.5px; color: #8b909a; padding-top: 4px; font-family: Consolas, monospace; }
 
 .mini-btn {
@@ -1835,7 +1837,8 @@ body.app-mode .json-drawer {
 /* ==================== DIAGNOSTICS & WI-FI SUB-TABS ==================== */
 .diag-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 5px;
   height: 31px;
   flex-shrink: 0;
@@ -1926,6 +1929,8 @@ body.app-mode .json-drawer {
 .spark-card {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   background: #181a1f;
   border: 1px solid #2b2e36;
   border-radius: 5px;
@@ -1934,11 +1939,15 @@ body.app-mode .json-drawer {
   flex-direction: column;
 }
 #ping-canvas,
+#burnin-canvas,
 #wifi-chan-canvas,
 #wifi-walk-canvas {
   width: 100%;
+  height: 100%;
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  display: block;
   background: #111214;
   border: 1px solid #252830;
   border-radius: 4px;
@@ -2891,3 +2900,200 @@ body.sunlight-mode.pentest-mode .tester-screen { border-color: #dc2626; }
 body.sunlight-mode.pentest-mode .nav-rail { background: #fee2e2; border-right-color: #fca5a5; }
 body.sunlight-mode.pentest-mode .topbar { background: #fef2f2; border-bottom-color: #ef4444; }
 body.sunlight-mode.pentest-mode .rail-btn.active { background: #fecaca; color: #991b1b; }
+
+/* ==================== PRIORITY 3 & 4: MASTER-DETAIL, GOLDEN PORT, BURN-IN, SERVICES, MOBILE ==================== */
+.mobile-companion-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  max-width: 800px;
+  padding: 8px 12px;
+  background: #171a21;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  color: #f4f4f5;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.master-detail-split {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+.master-main {
+  flex: 1;
+  min-width: 0;
+}
+.info-card.master-detail-pane {
+  display: none;
+  width: 310px;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+}
+@media (min-width: 1080px) {
+  body.app-mode .info-card.master-detail-pane {
+    display: flex;
+  }
+}
+
+.md-empty {
+  color: #71717a;
+  font-size: 10.5px;
+  line-height: 1.45;
+  padding: 18px 8px;
+  text-align: center;
+}
+
+.rd-detail-box {
+  background: #111214;
+  border: 1px solid #2b2e36;
+  border-radius: 5px;
+  padding: 8px 9px;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #e4e4e7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.data-table tr.row-selected td {
+  background: rgba(245, 158, 11, 0.14);
+}
+body.pentest-mode .data-table tr.row-selected td {
+  background: rgba(239, 68, 68, 0.16);
+}
+
+/* Golden Port Baseline Diff */
+.golden-pill {
+  background: rgba(245, 158, 11, 0.16) !important;
+  border-color: #f59e0b !important;
+  color: #fbbf24 !important;
+}
+.golden-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 8.5px;
+  font-weight: 800;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid #f59e0b;
+  color: #fbbf24;
+}
+.golden-drift-strip {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: Consolas, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 3px;
+}
+.golden-drift-strip.match {
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid #16a34a;
+  color: #4ade80;
+}
+.golden-drift-strip.drift {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid #ef4444;
+  color: #fda4af;
+}
+
+/* Burn-In Event List */
+.burnin-event-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+.bi-ev-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: #111214;
+  border: 1px solid #252830;
+}
+.bi-ev-det {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e4e4e7;
+}
+
+/* mDNS / SSDP Service Category Badges */
+.svc-name { font-weight: 800; color: var(--text); }
+.svc-host { font-size: 9px; color: var(--text-muted); }
+.svc-proto { font-size: 8.5px; color: var(--text-muted); margin-top: 2px; }
+.svc-txt { font-size: 10px; color: var(--text-muted); }
+.svc-type { color: var(--text); }
+
+.svc-cat-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 8.5px;
+  font-weight: 800;
+  font-family: Consolas, monospace;
+  border: 1px solid #3f3f46;
+  background: #1f222a;
+  color: #d4d4d8;
+}
+.svc-cat-badge.cat-iperf3 { background: rgba(245, 158, 11, 0.18); border-color: #f59e0b; color: #fbbf24; }
+.svc-cat-badge.cat-printer { background: rgba(56, 189, 248, 0.15); border-color: #0284c7; color: #7dd3fc; }
+.svc-cat-badge.cat-camera { background: rgba(244, 63, 94, 0.16); border-color: #e11d48; color: #fda4af; }
+.svc-cat-badge.cat-nas { background: rgba(34, 197, 94, 0.15); border-color: #16a34a; color: #4ade80; }
+.svc-cat-badge.cat-cast { background: rgba(168, 85, 247, 0.16); border-color: #9333ea; color: #d8b4fe; }
+.svc-cat-badge.cat-network { background: rgba(148, 163, 184, 0.16); border-color: #64748b; color: #cbd5e1; }
+
+/* Sunlight overrides for Priority 3 & 4 components */
+body.sunlight-mode .mobile-companion-bar,
+body.sunlight-mode .info-card.master-detail-pane,
+body.sunlight-mode .rd-detail-box,
+body.sunlight-mode .bi-ev-row {
+  background: var(--bg-card);
+  border-color: var(--border-card);
+  color: var(--text);
+}
+body.sunlight-mode #burnin-canvas {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+body.sunlight-mode .bi-ev-det { color: var(--text); }
+body.sunlight-mode .golden-pill {
+  background: #fef3c7 !important;
+  border-color: #d97706 !important;
+  color: #92400e !important;
+}
+body.sunlight-mode .golden-tag {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+body.sunlight-mode .golden-drift-strip.match { background: #dcfce7; border-color: #16a34a; color: #166534; }
+body.sunlight-mode .golden-drift-strip.drift { background: #fee2e2; border-color: #dc2626; color: #991b1b; }
+body.sunlight-mode .svc-cat-badge { background: #f1f5f9; border-color: #94a3b8; color: #0f172a; }
+body.sunlight-mode .svc-cat-badge.cat-iperf3 { background: #fef3c7; border-color: #d97706; color: #92400e; }
+body.sunlight-mode .svc-cat-badge.cat-printer { background: #e0f2fe; border-color: #0284c7; color: #075985; }
+body.sunlight-mode .svc-cat-badge.cat-camera { background: #ffe4e6; border-color: #e11d48; color: #9f1239; }
+body.sunlight-mode .svc-cat-badge.cat-nas { background: #dcfce7; border-color: #16a34a; color: #166534; }
+body.sunlight-mode .svc-cat-badge.cat-cast { background: #f3e8ff; border-color: #9333ea; color: #6b21a8; }
+body.sunlight-mode .svc-cat-badge.cat-network { background: #e2e8f0; border-color: #475569; color: #1e293b; }

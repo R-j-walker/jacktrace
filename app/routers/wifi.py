@@ -1,7 +1,8 @@
 import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from ..deps import get_runtime
 from ..models import TesterSnapshot, WifiClientState
 from ..schemas import WifiConnectRequest, WifiForgetRequest, WifiWalkRequest
 
@@ -9,10 +10,7 @@ router = APIRouter()
 
 
 @router.post("/api/wifi/scan", response_model=TesterSnapshot)
-async def api_wifi_scan():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_wifi_scan(rt=Depends(get_runtime)):
     await rt.wifi_mgr.scan(demo_mode=rt.demo_mode)
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -20,10 +18,7 @@ async def api_wifi_scan():
 
 
 @router.post("/api/wifi/walk/start", response_model=TesterSnapshot)
-async def api_wifi_walk_start(req: WifiWalkRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_wifi_walk_start(req: WifiWalkRequest, rt=Depends(get_runtime)):
     try:
         await rt.wifi_mgr.start_walk(req.bssid, demo_mode=rt.demo_mode)
     except ValueError as exc:
@@ -36,10 +31,7 @@ async def api_wifi_walk_start(req: WifiWalkRequest):
 
 
 @router.post("/api/wifi/walk/stop", response_model=TesterSnapshot)
-async def api_wifi_walk_stop():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_wifi_walk_stop(rt=Depends(get_runtime)):
     rt.wifi_mgr.stop_walk()
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -47,17 +39,12 @@ async def api_wifi_walk_stop():
 
 
 @router.get("/api/wifi/client/status", response_model=WifiClientState)
-async def api_wifi_client_status():
-    from .. import main as _m
-
-    return await _m.runtime._get_wifi_client(force=True)
+async def api_wifi_client_status(rt=Depends(get_runtime)):
+    return await rt._get_wifi_client(force=True)
 
 
 @router.post("/api/wifi/client/scan", response_model=TesterSnapshot)
-async def api_wifi_client_scan():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_wifi_client_scan(rt=Depends(get_runtime)):
     await rt.wifi_client.refresh_status(demo_mode=rt.demo_mode, rescan=True)
     rt._last_wcli_poll_ts = time.monotonic()
     snap = await rt.collect_snapshot()
@@ -66,10 +53,7 @@ async def api_wifi_client_scan():
 
 
 @router.post("/api/wifi/client/connect", response_model=TesterSnapshot)
-async def api_wifi_client_connect(req: WifiConnectRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_wifi_client_connect(req: WifiConnectRequest, rt=Depends(get_runtime)):
     rt.wifi_mgr.stop_walk(notify=False)
     try:
         await rt.wifi_client.connect(
@@ -88,10 +72,7 @@ async def api_wifi_client_connect(req: WifiConnectRequest):
 
 
 @router.post("/api/wifi/client/disconnect", response_model=TesterSnapshot)
-async def api_wifi_client_disconnect():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_wifi_client_disconnect(rt=Depends(get_runtime)):
     await rt.wifi_client.disconnect(demo_mode=rt.demo_mode)
     rt._last_wcli_poll_ts = time.monotonic()
     snap = await rt.collect_snapshot()
@@ -100,10 +81,7 @@ async def api_wifi_client_disconnect():
 
 
 @router.post("/api/wifi/client/forget", response_model=TesterSnapshot)
-async def api_wifi_client_forget(req: WifiForgetRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_wifi_client_forget(req: WifiForgetRequest, rt=Depends(get_runtime)):
     try:
         await rt.wifi_client.forget_profile(
             uuid=req.uuid, name=req.name, demo_mode=rt.demo_mode

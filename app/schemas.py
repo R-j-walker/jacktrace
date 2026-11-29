@@ -64,6 +64,7 @@ class IperfClientRequest(BaseModel):
 
 class IperfServerRequest(BaseModel):
     enable: bool
+    advertise_mdns: bool = True
 
 
 class IperfTargetsRequest(BaseModel):
@@ -214,3 +215,18 @@ class MacSpoofRequest(BaseModel):
 
 class WifiWatchRequest(BaseModel):
     ssid: str = ""
+
+
+class GoldenBaselineCaptureRequest(BaseModel):
+    port_id: Optional[int] = None
+    label: Optional[str] = None
+
+
+class BurnInStartRequest(BaseModel):
+    duration_min: int = 60
+    target: Optional[str] = None
+    interval_sec: float = 2.0
+
+
+class BurnInMarkerRequest(BaseModel):
+    label: str = ""

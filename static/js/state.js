@@ -8,6 +8,14 @@ export const S = {
 
   // Active sub-tabs & selectors
   diagTab: 'ping',
+  scanTab: 'hosts',
+  serviceCatFilter: 'all',
+  burninDurationMin: 60,
+  burninTarget: 'gw',
+  customBurninTarget: '',
+  selectedScanHostIp: '',
+  selectedReconFindingIdx: -1,
+  selectedReconTargetIp: '',
   selectedPingTarget: 'gw',
   customPingTarget: '',
   selectedTraceTarget: '1.1.1.1',
@@ -124,6 +132,7 @@ export const H = {
   runAutotestNow: () => {},
   runSpeedTestNow: () => {},
   setDiagTab: () => {},
+  setScanTab: () => {},
   setLinkTab: () => {},
   setSecTab: () => {},
   setSwTab: () => {},
@@ -134,6 +143,10 @@ if (params.get('kiosk') === '1') {
   document.body.classList.add('kiosk-mode');
 } else if (params.get('mode') === 'app' || params.get('mode') === 'fluid') {
   document.body.classList.add('app-mode');
+}
+
+export function isWideAppMode() {
+  return document.body.classList.contains('app-mode') && window.innerWidth >= 1080;
 }
 
 export function applyThemeMode(mode = S.themeMode) {

@@ -16,6 +16,7 @@ from typing import Callable, List, Optional, Tuple
 
 from .models import (
     DiagnosticsState,
+    DiscoveredService,
     IperfState,
     MtuTestState,
     PingMonitorState,
@@ -24,6 +25,7 @@ from .models import (
     TracerouteHop,
     TracerouteState,
 )
+from .service_discovery import IperfMdnsAdvertiser
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DIAG_SETTINGS_PATH = BASE_DIR / "data" / "diag_settings.json"
@@ -245,6 +247,7 @@ class DiagnosticsManager:
         self._ping_task: Optional[asyncio.Task] = None
         self._iperf_proc: Optional[subprocess.Popen] = None
         self._iperf_proc_lock = threading.Lock()
+        self._iperf_mdns = IperfMdnsAdvertiser()
 
     def _load_targets(self) -> List[str]:
         try:
@@ -288,12 +291,25 @@ class DiagnosticsManager:
     def set_iperf_targets(self, targets: List[str]) -> List[str]:
         return self._save_targets(targets)
 
-    def snapshot(self, bind_ip: str = "—") -> DiagnosticsState:
+    def snapshot(
+        self,
+        bind_ip: str = "—",
+        discovered_iperf: Optional[List[DiscoveredService]] = None,
+    ) -> DiagnosticsState:
         with self._iperf_proc_lock:
             if self._iperf_proc is not None and self._iperf_proc.poll() is not None:
                 self._iperf_proc = None
                 self.iperf.server_running = False
+                self._iperf_mdns.stop()
+                self.iperf.mdns_advertising = False
+                self.iperf.mdns_service_name = ""
         self.iperf.server_bind_ip = bind_ip or "—"
+        if self._iperf_mdns.active and self.iperf.server_running and bind_ip and bind_ip != "—":
+            self._iperf_mdns.update_bind_ip(bind_ip)
+        self.iperf.mdns_advertising = bool(self._iperf_mdns.active and self.iperf.server_running)
+        self.iperf.mdns_service_name = self._iperf_mdns.service_name if self.iperf.mdns_advertising else ""
+        if discovered_iperf is not None:
+            self.iperf.discovered_servers = [s.model_copy(deep=True) for s in discovered_iperf]
         return DiagnosticsState(
             ping=self.ping.model_copy(deep=True),
             traceroute=self.traceroute.model_copy(deep=True),
@@ -731,16 +747,44 @@ class DiagnosticsManager:
         self._on_change()
         return self.iperf
 
-    def toggle_iperf_server(self, enable: bool, bind_ip: str, demo_mode: bool) -> IperfState:
+    def toggle_iperf_server(
+        self,
+        enable: bool,
+        bind_ip: str,
+        demo_mode: bool,
+        hostname: str = "jacktrace",
+        iface: str = "eth0",
+        speed_mbps: Optional[int] = None,
+        advertise_mdns: bool = True,
+    ) -> IperfState:
         self.iperf.server_bind_ip = bind_ip or "—"
         if demo_mode:
             self.iperf.server_running = enable
             self.iperf.error = ""
-            self.iperf.status = "Demo iperf3 Server Listening (:5201)" if enable else "Ready"
+            if enable and advertise_mdns:
+                _ok, svc_name = self._iperf_mdns.start(
+                    hostname=hostname,
+                    bind_ip=bind_ip,
+                    port=self.iperf.server_port,
+                    iface=iface,
+                    speed_mbps=speed_mbps,
+                    demo_mode=True,
+                )
+                self.iperf.mdns_advertising = True
+                self.iperf.mdns_service_name = svc_name
+                self.iperf.status = f"Demo iperf3 Server (:5201 • mDNS {svc_name})"
+            else:
+                self._iperf_mdns.stop()
+                self.iperf.mdns_advertising = False
+                self.iperf.mdns_service_name = ""
+                self.iperf.status = "Demo iperf3 Server Listening (:5201)" if enable else "Ready"
             self._on_change()
             return self.iperf
 
         with self._iperf_proc_lock:
+            self._iperf_mdns.stop()
+            self.iperf.mdns_advertising = False
+            self.iperf.mdns_service_name = ""
             if self._iperf_proc is not None:
                 try:
                     self._iperf_proc.terminate()
@@ -761,7 +805,20 @@ class DiagnosticsManager:
                     )
                     self.iperf.server_running = True
                     self.iperf.error = ""
-                    self.iperf.status = f"Server listening on :5201"
+                    if advertise_mdns:
+                        _ok, svc_name = self._iperf_mdns.start(
+                            hostname=hostname,
+                            bind_ip=bind_ip,
+                            port=self.iperf.server_port,
+                            iface=iface,
+                            speed_mbps=speed_mbps,
+                            demo_mode=False,
+                        )
+                        self.iperf.mdns_advertising = True
+                        self.iperf.mdns_service_name = svc_name
+                        self.iperf.status = f"Server listening :5201 (mDNS {svc_name})"
+                    else:
+                        self.iperf.status = "Server listening on :5201"
                 except FileNotFoundError:
                     self.iperf.server_running = False
                     self.iperf.error = "iperf3 not installed — run sudo bash scripts/setup_pi.sh"
@@ -848,6 +905,7 @@ class DiagnosticsManager:
 
     def shutdown(self) -> None:
         self.stop_ping(notify=False)
+        self._iperf_mdns.stop()
         with self._iperf_proc_lock:
             if self._iperf_proc is not None:
                 try:

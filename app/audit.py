@@ -23,6 +23,9 @@ from .models import (
     AuditJobSummary,
     AuditPortalState,
     AutoTestJobProfile,
+    BaselineDiffState,
+    BaselineDriftItem,
+    GoldenBaseline,
     PcapCaptureState,
     SavedWallPort,
     SecurityReportState,
@@ -224,6 +227,188 @@ def toggle_wlan_hotspot(enable_ap: bool, wifi_iface: str = "wlan0") -> Tuple[boo
         return True, f"Reconnected {w_if} to client Wi-Fi"
 
 
+def _poe_tier(standard: str, watts: Optional[float]) -> int:
+    s = (standard or "").lower()
+    if "bt" in s or "poe++" in s or (watts is not None and watts >= 45.0):
+        return 3
+    if "at" in s or "poe+" in s or (watts is not None and watts >= 20.0):
+        return 2
+    if "af" in s or "poe" in s or (watts is not None and watts > 0.0):
+        return 1
+    return 0
+
+
+def evaluate_baseline_diff(
+    snap: TesterSnapshot,
+    baseline: Optional[GoldenBaseline],
+) -> BaselineDiffState:
+    """Compare live port telemetry against a job's saved Golden Port baseline."""
+    if baseline is None:
+        return BaselineDiffState(active=False, baseline=None, status="NONE", drift_count=0, drifts=[])
+
+    if not snap.link.carrier_up:
+        return BaselineDiffState(
+            active=True,
+            baseline=baseline,
+            status="NO_LINK",
+            drift_count=0,
+            drifts=[],
+        )
+
+    drifts: List[BaselineDriftItem] = []
+
+    # 1. Native VLAN
+    if baseline.native_vlan is not None and snap.vlan.native_vlan != baseline.native_vlan:
+        act_v = f"VLAN {snap.vlan.native_vlan}" if snap.vlan.native_vlan is not None else "Untagged/None"
+        drifts.append(
+            BaselineDriftItem(
+                field="native_vlan",
+                severity="FAIL",
+                expected=f"VLAN {baseline.native_vlan}",
+                actual=act_v,
+                message=f"Native VLAN {act_v} (expected VLAN {baseline.native_vlan})",
+            )
+        )
+
+    # 2. Tagged VLANs (also flags unexpected trunk VLANs when baseline is an access port)
+    exp_set = sorted(set(baseline.tagged_vlans or []))
+    act_set = sorted(set(snap.vlan.tagged_vlans or []))
+    if exp_set != act_set:
+        missing = [v for v in exp_set if v not in act_set]
+        extra = [v for v in act_set if v not in exp_set]
+        detail_parts = []
+        if missing:
+            detail_parts.append("missing " + ",".join(str(v) for v in missing))
+        if extra:
+            detail_parts.append("extra " + ",".join(str(v) for v in extra))
+        drifts.append(
+            BaselineDriftItem(
+                field="tagged_vlans",
+                severity="FAIL" if missing else "WARN",
+                expected=",".join(str(v) for v in exp_set) if exp_set else "None",
+                actual=",".join(str(v) for v in act_set) if act_set else "None",
+                message=f"Tagged VLAN drift ({'; '.join(detail_parts)})",
+            )
+        )
+
+    # 3. Voice VLAN
+    if baseline.voice_vlan is not None and snap.vlan.voice_vlan != baseline.voice_vlan:
+        act_voip = f"VLAN {snap.vlan.voice_vlan}" if snap.vlan.voice_vlan is not None else "None"
+        drifts.append(
+            BaselineDriftItem(
+                field="voice_vlan",
+                severity="WARN",
+                expected=f"VLAN {baseline.voice_vlan}",
+                actual=act_voip,
+                message=f"Voice VLAN {act_voip} (expected {baseline.voice_vlan})",
+            )
+        )
+
+    # 4. PoE / PoE+
+    if baseline.poe_enabled:
+        exp_tier = _poe_tier(baseline.poe_standard, baseline.poe_min_watts)
+        act_tier = _poe_tier(snap.poe.standard, snap.poe.allocated_watts) if snap.poe.enabled else 0
+        exp_lbl = baseline.poe_standard or (f"PoE ({baseline.poe_min_watts}W)" if baseline.poe_min_watts else "PoE")
+        if not snap.poe.enabled:
+            drifts.append(
+                BaselineDriftItem(
+                    field="poe",
+                    severity="FAIL",
+                    expected=exp_lbl,
+                    actual="No PoE",
+                    message=f"Missing {exp_lbl}",
+                )
+            )
+        elif exp_tier > 0 and act_tier < exp_tier:
+            act_lbl = snap.poe.standard or f"{snap.poe.allocated_watts or '?'}W"
+            drifts.append(
+                BaselineDriftItem(
+                    field="poe",
+                    severity="FAIL",
+                    expected=exp_lbl,
+                    actual=act_lbl,
+                    message=f"PoE downgraded: {act_lbl} (expected {exp_lbl})",
+                )
+            )
+
+    # 5. Speed
+    if baseline.speed_mbps is not None and snap.link.speed_mbps != baseline.speed_mbps:
+        act_sp = snap.link.speed_mbps or 0
+        sev = "FAIL" if act_sp < baseline.speed_mbps else "WARN"
+        drifts.append(
+            BaselineDriftItem(
+                field="speed",
+                severity=sev,
+                expected=f"{baseline.speed_mbps} Mbps",
+                actual=f"{act_sp} Mbps" if act_sp else "Unknown",
+                message=f"Link speed {act_sp or '?'}M (expected {baseline.speed_mbps}M)",
+            )
+        )
+
+    # 6. Switch identity
+    if baseline.switch_name and baseline.switch_name not in ("—", "No Switch Detected", "UNPATCHED / UNKNOWN"):
+        act_sw = snap.switch.switch_name if snap.switch.detected else "No Switch"
+        if act_sw.strip().lower() != baseline.switch_name.strip().lower():
+            drifts.append(
+                BaselineDriftItem(
+                    field="switch",
+                    severity="WARN",
+                    expected=baseline.switch_name,
+                    actual=act_sw,
+                    message=f"Different switch: {act_sw} (expected {baseline.switch_name})",
+                )
+            )
+
+    # 7. Default Gateway
+    if baseline.gateway_ip and baseline.gateway_ip != "—":
+        act_gw = snap.l3.gateway_ip or "—"
+        if act_gw != baseline.gateway_ip:
+            drifts.append(
+                BaselineDriftItem(
+                    field="gateway",
+                    severity="FAIL",
+                    expected=baseline.gateway_ip,
+                    actual=act_gw,
+                    message=f"Gateway {act_gw} (expected {baseline.gateway_ip})",
+                )
+            )
+
+    # 8. DNS Server
+    if baseline.dns_server and baseline.dns_server != "—":
+        act_dns = snap.l3.dns_server or "—"
+        if act_dns != baseline.dns_server:
+            drifts.append(
+                BaselineDriftItem(
+                    field="dns",
+                    severity="WARN",
+                    expected=baseline.dns_server,
+                    actual=act_dns,
+                    message=f"DNS {act_dns} (expected {baseline.dns_server})",
+                )
+            )
+
+    return BaselineDiffState(
+        active=True,
+        baseline=baseline,
+        status="DRIFT" if drifts else "MATCH",
+        drift_count=len(drifts),
+        drifts=drifts,
+    )
+
+
+def format_baseline_drift_summary(diff: BaselineDiffState) -> str:
+    if not diff.active:
+        return ""
+    if diff.status == "MATCH":
+        return "MATCH"
+    if diff.status == "NO_LINK":
+        return "NO_LINK"
+    parts = [d.message for d in diff.drifts[:3]]
+    if len(diff.drifts) > 3:
+        parts.append(f"+{len(diff.drifts) - 3} more")
+    return " | ".join(parts)
+
+
 class AuditStore:
     def __init__(self, db_path: Path = DEFAULT_DB_PATH):
         self.db_path = Path(db_path)
@@ -261,12 +446,17 @@ class AuditStore:
                     prefix TEXT NOT NULL DEFAULT 'W',
                     next_drop INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL,
-                    profile_json TEXT NOT NULL DEFAULT '{}'
+                    profile_json TEXT NOT NULL DEFAULT '{}',
+                    baseline_json TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
             try:
                 conn.execute("ALTER TABLE audit_jobs ADD COLUMN profile_json TEXT NOT NULL DEFAULT '{}'")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE audit_jobs ADD COLUMN baseline_json TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
             conn.execute(
@@ -289,13 +479,23 @@ class AuditStore:
                     gateway_summary TEXT NOT NULL,
                     security_grade TEXT NOT NULL,
                     tdr_summary TEXT NOT NULL DEFAULT '—',
-                    notes TEXT NOT NULL DEFAULT ''
+                    notes TEXT NOT NULL DEFAULT '',
+                    baseline_drift TEXT NOT NULL DEFAULT '',
+                    dns_server TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
             # Seamless schema upgrade from Phase 2 DBs
             try:
                 conn.execute("ALTER TABLE wall_ports ADD COLUMN tdr_summary TEXT NOT NULL DEFAULT '—'")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE wall_ports ADD COLUMN baseline_drift TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE wall_ports ADD COLUMN dns_server TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
 
@@ -458,11 +658,132 @@ class AuditStore:
             conn.commit()
         return profile
 
+    @staticmethod
+    def _parse_golden_baseline(raw: Optional[str]) -> Optional[GoldenBaseline]:
+        try:
+            if raw:
+                data = json.loads(raw)
+                if isinstance(data, dict) and data:
+                    return GoldenBaseline(**data)
+        except Exception:
+            pass
+        return None
+
+    def get_job_baseline(self, job_name: Optional[str] = None) -> Optional[GoldenBaseline]:
+        target = job_name if job_name is not None else self.get_job_full_meta()[0]
+        with contextlib.closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT baseline_json FROM audit_jobs WHERE name=?",
+                (target,),
+            ).fetchone()
+            return self._parse_golden_baseline(row["baseline_json"] if row else None)
+
+    def set_job_baseline(
+        self,
+        baseline: Optional[GoldenBaseline],
+        job_name: Optional[str] = None,
+    ) -> Optional[GoldenBaseline]:
+        target = job_name if job_name is not None else self.get_job_full_meta()[0]
+        payload = json.dumps(baseline.model_dump()) if baseline is not None else ""
+        with contextlib.closing(self._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE audit_jobs SET baseline_json=? WHERE name=?",
+                (payload, target),
+            )
+            conn.commit()
+        return baseline
+
+    def capture_baseline_from_snapshot(
+        self,
+        snap: TesterSnapshot,
+        source_label: str = "",
+        job_name: Optional[str] = None,
+    ) -> GoldenBaseline:
+        if not snap.link.carrier_up:
+            raise ValueError("Cannot save Golden Port baseline while link is down")
+        lbl = (source_label or "").strip() or (
+            f"{snap.switch.switch_name} {snap.switch.port_id}".strip()
+            if snap.switch.detected
+            else "Live Port"
+        )
+        base = GoldenBaseline(
+            saved_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+            source_label=lbl[:48],
+            switch_name=snap.switch.switch_name if snap.switch.detected else "",
+            switch_ip=snap.switch.mgmt_ip if snap.switch.detected and snap.switch.mgmt_ip != "—" else "",
+            speed_mbps=snap.link.speed_mbps,
+            duplex=snap.link.duplex,
+            poe_enabled=bool(snap.poe.enabled),
+            poe_standard=snap.poe.standard if snap.poe.enabled else "",
+            poe_min_watts=snap.poe.allocated_watts if snap.poe.enabled else None,
+            native_vlan=snap.vlan.native_vlan,
+            voice_vlan=snap.vlan.voice_vlan,
+            tagged_vlans=sorted(set(snap.vlan.tagged_vlans or [])),
+            gateway_ip=snap.l3.gateway_ip if snap.l3.gateway_ip != "—" else "",
+            dns_server=snap.l3.dns_server if snap.l3.dns_server != "—" else "",
+        )
+        self.set_job_baseline(base, job_name=job_name)
+        return base
+
+    def capture_baseline_from_port(
+        self,
+        row_id: int,
+        job_name: Optional[str] = None,
+    ) -> GoldenBaseline:
+        rec = self.get_port_by_id(row_id)
+        if (rec.speed_summary or "").strip().upper() == "NO LINK":
+            raise ValueError("Cannot save Golden Port baseline from a NO LINK drop")
+        spd_m = re.search(r"(\d+)\s*M", rec.speed_summary or "", re.IGNORECASE)
+        speed_mbps = int(spd_m.group(1)) if spd_m else None
+        duplex = "Full" if "full" in (rec.speed_summary or "").lower() else ("Half" if "half" in (rec.speed_summary or "").lower() else "")
+
+        poe_str = (rec.poe_summary or "").strip()
+        poe_enabled = bool(poe_str and poe_str.lower() not in ("none", "—", "none detected"))
+        w_m = re.search(r"\((\d+(?:\.\d+)?)W\)", poe_str)
+        poe_watts = float(w_m.group(1)) if w_m else None
+        poe_std = re.sub(r"\s*\([^)]*\)", "", poe_str).strip() if poe_enabled else ""
+
+        v_str = rec.vlan_summary or ""
+        nv_m = re.search(r"\bV(\d+)\b", v_str)
+        vv_m = re.search(r"VoIP:(\d+)", v_str)
+        tv_m = re.search(r"Tag:([0-9,]+)", v_str)
+        native_vlan = int(nv_m.group(1)) if nv_m else None
+        voice_vlan = int(vv_m.group(1)) if vv_m else None
+        tagged_vlans = sorted({int(x) for x in tv_m.group(1).split(",") if x.isdigit()}) if tv_m else []
+
+        gw_ip = (rec.gateway_summary or "").split()[0] if rec.gateway_summary else ""
+        if gw_ip == "—":
+            gw_ip = ""
+
+        dns_ip = (rec.dns_server or "").strip()
+        if dns_ip == "—":
+            dns_ip = ""
+
+        sw_name = rec.switch_name if rec.switch_name not in ("—", "UNPATCHED / UNKNOWN", "No Switch Detected") else ""
+        base = GoldenBaseline(
+            saved_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+            source_label=rec.drop_label,
+            switch_name=sw_name,
+            switch_ip=rec.switch_ip if rec.switch_ip != "—" else "",
+            speed_mbps=speed_mbps,
+            duplex=duplex,
+            poe_enabled=poe_enabled,
+            poe_standard=poe_std,
+            poe_min_watts=poe_watts,
+            native_vlan=native_vlan,
+            voice_vlan=voice_vlan,
+            tagged_vlans=tagged_vlans,
+            gateway_ip=gw_ip,
+            dns_server=dns_ip,
+        )
+        self.set_job_baseline(base, job_name=job_name or rec.job_name)
+        return base
+
     def list_jobs(self) -> List[AuditJobSummary]:
         with contextlib.closing(self._connect()) as conn:
             rows = conn.execute(
                 """
-                SELECT j.name, j.prefix, j.next_drop, j.profile_json, COUNT(w.id) AS cnt
+                SELECT j.name, j.prefix, j.next_drop, j.profile_json, j.baseline_json, COUNT(w.id) AS cnt
                 FROM audit_jobs j
                 LEFT JOIN wall_ports w ON w.job_name = j.name
                 GROUP BY j.name
@@ -476,6 +797,7 @@ class AuditStore:
                     next_drop=max(1, int(r["next_drop"])),
                     count=int(r["cnt"]),
                     profile=self._parse_job_profile(r["profile_json"]),
+                    has_baseline=bool(self._parse_golden_baseline(r["baseline_json"])),
                 )
                 for r in rows
             ]
@@ -549,6 +871,10 @@ class AuditStore:
         port_id = snap.switch.port_id if snap.switch.detected else "—"
         panel_sum = snap.switch.panel.summary if snap.switch.detected else snap.link.pair_diagnostic_note[:38]
 
+        job_baseline = self.get_job_baseline(job_name=job_name)
+        diff = evaluate_baseline_diff(snap, job_baseline)
+        drift_summary = format_baseline_drift_summary(diff)
+
         with contextlib.closing(self._connect()) as conn, conn:
             cur = conn.execute(
                 """
@@ -556,8 +882,8 @@ class AuditStore:
                     job_name, drop_label, saved_at, verdict,
                     switch_name, switch_model, switch_ip, port_id, panel_summary,
                     speed_summary, poe_summary, vlan_summary, ip_cidr, gateway_summary,
-                    security_grade, tdr_summary, notes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    security_grade, tdr_summary, notes, baseline_drift, dns_server
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job_name,
@@ -577,6 +903,8 @@ class AuditStore:
                     sec_grade,
                     tdr_sum,
                     notes.strip(),
+                    drift_summary,
+                    snap.l3.dns_server if snap.l3.dns_server != "—" else "",
                 ),
             )
             row_id = int(cur.lastrowid)
@@ -636,6 +964,7 @@ class AuditStore:
                 "Client IP",
                 "Gateway",
                 "Security",
+                "Baseline Drift",
                 "Notes",
             ]
         )
@@ -658,6 +987,7 @@ class AuditStore:
                     _csv_safe(r.ip_cidr),
                     _csv_safe(r.gateway_summary),
                     _csv_safe(r.security_grade),
+                    _csv_safe(r.baseline_drift),
                     _csv_safe(r.notes),
                 ]
             )
@@ -672,11 +1002,13 @@ class AuditStore:
         active_job, prefix, _nxt = self.get_job_full_meta()
         target = job_name or active_job
         ports = list(reversed(self.list_all_ports(job_name=target)))
+        baseline = self.get_job_baseline(job_name=target)
         return {
             "job_name": target,
             "drop_prefix": prefix,
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
             "total_saved": len(ports),
+            "baseline": baseline.model_dump() if baseline else None,
             "security": security.model_dump(),
             "scan": scan.model_dump(),
             "ports": [p.model_dump() for p in ports],
@@ -717,9 +1049,10 @@ class AuditStore:
             wifi_iface=wifi_iface,
         )
         tok_q = f"?token={portal_token}" if portal_token else ""
+        companion_url = f"{portal_url}/mobile{tok_q}"
         pdf_url = f"{portal_url}/api/audit/report.pdf{tok_q}"
         csv_url = f"{portal_url}/api/audit/report.csv{tok_q}"
-        qr_uri = make_qr_data_uri(pdf_url)
+        qr_uri = make_qr_data_uri(companion_url)
 
         pcap_state = PcapCaptureState(
             capturing=bool(pcap_dict.get("capturing", False)),
@@ -741,6 +1074,7 @@ class AuditStore:
             pass_count=pass_cnt,
             warn_fail_count=fail_cnt,
             portal_url=portal_url,
+            companion_url=companion_url,
             pdf_url=pdf_url,
             csv_url=csv_url,
             qr_svg_data_uri=qr_uri,
@@ -751,6 +1085,7 @@ class AuditStore:
             recent_ports=recent_ports,
             jobs=self.list_jobs(),
             profile=self.get_job_profile(job_name=job_name),
+            baseline=self.get_job_baseline(job_name=job_name),
         )
 
     def generate_pdf_bytes(
@@ -827,6 +1162,34 @@ class AuditStore:
 
         pdf.set_xy(10, kpi_y + kpi_h + 4.5)
 
+        job_baseline = self.get_job_baseline(job_name=job_name)
+        if job_baseline is not None:
+            b_parts = [f"Source: {job_baseline.source_label or 'Golden'}"]
+            if job_baseline.speed_mbps:
+                b_parts.append(f"{job_baseline.speed_mbps}M")
+            if job_baseline.native_vlan is not None:
+                b_parts.append(f"VLAN {job_baseline.native_vlan}")
+            if job_baseline.poe_enabled:
+                b_parts.append(job_baseline.poe_standard or "PoE")
+            if job_baseline.gateway_ip:
+                b_parts.append(f"GW {job_baseline.gateway_ip}")
+            if job_baseline.dns_server:
+                b_parts.append(f"DNS {job_baseline.dns_server}")
+            pdf.set_fill_color(254, 243, 199)
+            pdf.set_draw_color(217, 119, 6)
+            pdf.set_text_color(146, 64, 14)
+            pdf.set_font("Helvetica", "B", 7.8)
+            pdf.cell(
+                277,
+                6.2,
+                _pdf_safe("GOLDEN PORT BASELINE:  " + "  |  ".join(b_parts)),
+                border=1,
+                fill=True,
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+            pdf.ln(1.8)
+
         cols = [
             ("DROP", 16),
             ("STATUS", 16),
@@ -892,6 +1255,21 @@ class AuditStore:
                 pdf.cell(24, 7, _pdf_safe(r.switch_ip)[:15], border=1, fill=True, align="C")
                 pdf.cell(29, 7, _pdf_safe(r.ip_cidr)[:17], border=1, fill=True, align="C")
                 pdf.ln()
+
+                if r.baseline_drift and r.baseline_drift not in ("MATCH", "NO_LINK"):
+                    pdf.set_fill_color(254, 242, 242)
+                    pdf.set_text_color(185, 28, 28)
+                    pdf.set_font("Helvetica", "B", 7.2)
+                    pdf.cell(
+                        277,
+                        5.2,
+                        _pdf_safe(f"  BASELINE DRIFT ({r.drop_label}): {r.baseline_drift}")[:150],
+                        border=1,
+                        fill=True,
+                        new_x="LMARGIN",
+                        new_y="NEXT",
+                    )
+                    pdf.set_font("Courier", "", 7.5)
 
         pdf.ln(5.5)
         sec_y = pdf.get_y()

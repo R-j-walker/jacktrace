@@ -47,7 +47,7 @@ export function renderAutoTestView(s) {
 
   const steps = at.steps || [];
   const cardsHtml = steps.map(st => `
-    <div class="at-step clickable st-${esc(st.status)}" onclick="drillAutoTestStep('${esc(st.key)}')" title="Tap to open diagnostic view">
+    <div class="at-step clickable st-${esc(st.status)}" data-action="drillAutoTestStep" data-arg="${esc(st.key)}" title="Tap to open diagnostic view">
       <div class="at-step-top">
         <span class="at-step-lbl">${esc(st.label)}<span class="at-step-arr">▸</span></span>
         <span class="st-badge ${esc(st.status)}">${esc(st.status)}</span>
@@ -73,7 +73,7 @@ export function renderAutoTestView(s) {
   if (s.l3 && s.l3.dhcp_dora_ms !== null && s.l3.dhcp_dora_ms !== undefined) l3Meta.push(`DORA ${s.l3.dhcp_dora_ms}ms`);
   const extraMeta = l3Meta.length ? ` • ${l3Meta.join(' · ')}` : '';
   const eighthCard = `
-    <div class="at-step clickable st-WAIT" onclick="drillAutoTestStep('poe_vlan')" title="Tap to open VLAN Trunk Probe">
+    <div class="at-step clickable st-WAIT" data-action="drillAutoTestStep" data-arg="poe_vlan" title="Tap to open VLAN Trunk Probe">
       <div class="at-step-top">
         <span class="at-step-lbl">PoE / VLAN / Audit Drop<span class="at-step-arr">▸</span></span>
         <span class="st-badge WAIT">${esc(nextDrop)}</span>
@@ -609,6 +609,11 @@ export function renderHomeView(s) {
       fMsg = `⚠ CABLE FAULT — ${s.tdr.summary || 'Short / Split / Open Pair'}`;
       fCta = 'OPEN TDR ▸';
       fAct = 'link';
+    } else if (s.baseline_diff && s.baseline_diff.active && s.baseline_diff.status === 'DRIFT') {
+      const firstDrift = (s.baseline_diff.drifts && s.baseline_diff.drifts[0]) ? s.baseline_diff.drifts[0].message : 'Port differs from Golden Baseline';
+      fMsg = `★ GOLDEN DRIFT (${s.baseline_diff.drift_count}) — ${firstDrift}`;
+      fCta = 'AUDIT DIFF ▸';
+      fAct = 'audit';
     } else if (atVerdict === 'FAIL' && s.link && s.link.carrier_up) {
       fMsg = `⚠ AUTOTEST FAIL — ${at.summary || 'Checklist Failed'}`;
       fCta = 'VIEW CHECKLIST ▸';
@@ -656,7 +661,7 @@ export function renderHomeView(s) {
       const code = shortKeys[st.key] || String(st.label || `S${idx + 1}`).slice(0, 3).toUpperCase();
       const cls = st.status === 'PASS' ? 'pass' : (st.status === 'WARN' ? 'warn' : (st.status === 'FAIL' ? 'fail' : ''));
       const sym = st.status === 'PASS' ? '✓' : (st.status === 'FAIL' ? '✕' : (st.status === 'WARN' ? '!' : '·'));
-      return `<button type="button" class="stage-pill ${cls}" onclick="event.stopPropagation(); drillAutoTestStep('${esc(st.key)}')" title="${esc(st.label)}: ${esc(st.value)}">${sym} ${esc(code)}</button>`;
+      return `<button type="button" class="stage-pill ${cls}" data-action="drillAutoTestStep" data-arg="${esc(st.key)}" data-stop="1" title="${esc(st.label)}: ${esc(st.value)}">${sym} ${esc(code)}</button>`;
     }).join('') + `<span class="stage-dur">${at.duration_s ? at.duration_s + 's' : ''}</span>`;
     if (hasChanged('live-stage-strip', pillsHtml)) stageStrip.innerHTML = pillsHtml;
   }
@@ -822,8 +827,18 @@ export function renderHomeView(s) {
   // App-Mode Docked Inspector
   const inspStepsEl = document.getElementById('live-insp-steps');
   if (inspStepsEl && document.body.classList.contains('app-mode') && window.innerWidth >= 1080) {
-    const stepsHtml = (at.steps || []).map(st => `
-      <div class="insp-step-row" onclick="drillAutoTestStep('${esc(st.key)}')">
+    const bdiff = s.baseline_diff || {};
+    const goldenRow = (bdiff.active && bdiff.baseline)
+      ? `<div class="insp-step-row" data-action="nav" data-arg="audit">
+          <div style="min-width:0;">
+            <div class="insp-step-title">★ Golden Baseline</div>
+            <div class="insp-step-det">${esc(bdiff.status === 'DRIFT' && bdiff.drifts && bdiff.drifts[0] ? bdiff.drifts[0].message : (bdiff.baseline.source_label || 'Active'))}</div>
+          </div>
+          <span class="st-badge ${bdiff.status === 'MATCH' ? 'PASS' : (bdiff.status === 'DRIFT' ? 'FAIL' : 'WAIT')}">${esc(bdiff.status === 'DRIFT' ? `DRIFT ${bdiff.drift_count}` : bdiff.status)}</span>
+        </div>`
+      : '';
+    const stepsHtml = goldenRow + (at.steps || []).map(st => `
+      <div class="insp-step-row" data-action="drillAutoTestStep" data-arg="${esc(st.key)}">
         <div style="min-width:0;">
           <div class="insp-step-title">${esc(st.label)}</div>
           <div class="insp-step-det">${esc(st.value)}</div>

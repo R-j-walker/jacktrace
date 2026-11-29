@@ -10,6 +10,8 @@ import {
   apiPost,
   recordSpeedRunHistory,
   getScanPageSize,
+  isWideAppMode,
+  showToast,
   WIFI_PALETTE,
   signalColor,
   signalQualityLabel,
@@ -268,19 +270,38 @@ export function renderDiagnosticsView(s) {
   }
 
   const savedTargets = ipf.saved_targets || ['192.168.0.1'];
-  if (!S.selectedIperfTarget || !savedTargets.includes(S.selectedIperfTarget)) {
-    S.selectedIperfTarget = (ipf.target && ipf.target !== '—' && savedTargets.includes(ipf.target))
+  const discPeers = ipf.discovered_servers || [];
+  const peerIps = discPeers.map(p => p.ip).filter(ip => ip && ip !== '—');
+  const allTargets = [...savedTargets, ...peerIps];
+  if (!S.selectedIperfTarget || !allTargets.includes(S.selectedIperfTarget)) {
+    S.selectedIperfTarget = (ipf.target && ipf.target !== '—' && allTargets.includes(ipf.target))
       ? ipf.target
-      : (savedTargets[0] || '192.168.0.1');
+      : (peerIps[0] || savedTargets[0] || '192.168.0.1');
   }
+  const mdnsCntEl = document.getElementById('iperf-mdns-count');
+  if (mdnsCntEl) mdnsCntEl.textContent = String(discPeers.length);
+  const mdnsChipsEl = document.getElementById('iperf-mdns-chips');
+  if (mdnsChipsEl) {
+    const mdnsHtml = discPeers.length
+      ? discPeers.map(p => {
+          const active = p.ip === S.selectedIperfTarget ? 'active' : '';
+          const jtTag = p.is_jacktrace ? '⚡ ' : '📡 ';
+          return `<button class="target-chip vlan-chip-auto ${active}" data-action="selectIperfTarget" data-arg="${esc(p.ip)}" title="${esc(p.host)}:${p.port} (${esc((p.txt || []).join(', '))})">${jtTag}${esc(p.name)} (${esc(p.ip)})</button>`;
+        }).join('')
+      : '<span class="stat-micro">No mDNS _iperf3._tcp peers found yet — tap 📡 Discover or enable server on peer JackTrace</span>';
+    if (hasChanged('iperf-mdns-chips', mdnsHtml)) mdnsChipsEl.innerHTML = mdnsHtml;
+  }
+
   const chipsHtml = savedTargets.map(t => {
     const active = t === S.selectedIperfTarget ? 'active' : '';
     const delBtn = savedTargets.length > 1
-      ? `<span class="target-del" onclick="event.stopPropagation(); removeIperfTarget('${esc(t)}')" title="Remove">×</span>`
+      ? `<span class="target-del" data-action="removeIperfTarget" data-arg="${esc(t)}" data-stop="1" title="Remove">×</span>`
       : '';
-    return `<button class="target-chip ${active}" onclick="selectIperfTarget('${esc(t)}')">${esc(t)}${delBtn}</button>`;
+    return `<button class="target-chip ${active}" data-action="selectIperfTarget" data-arg="${esc(t)}">${esc(t)}${delBtn}</button>`;
   }).join('');
-  document.getElementById('iperf-target-chips').innerHTML = chipsHtml;
+  if (hasChanged('iperf-target-chips', chipsHtml)) {
+    document.getElementById('iperf-target-chips').innerHTML = chipsHtml;
+  }
 
   document.getElementById('ipf-target').textContent = S.selectedIperfTarget;
   document.getElementById('ipf-tx').textContent = ipf.tx_mbps !== null && ipf.tx_mbps !== undefined ? `${ipf.tx_mbps} Mbps` : '—';
@@ -295,16 +316,185 @@ export function renderDiagnosticsView(s) {
   const srvEl = document.getElementById('ipf-srv-status');
   srvEl.textContent = ipf.server_running ? 'LISTENING (:5201)' : 'Stopped';
   srvEl.className = 'v ' + (ipf.server_running ? 'v-good' : '');
+  const mdnsEl = document.getElementById('ipf-srv-mdns');
+  if (mdnsEl) {
+    mdnsEl.textContent = ipf.mdns_advertising
+      ? `● ${ipf.mdns_service_name || 'JackTrace'} (_iperf3._tcp)`
+      : 'Inactive';
+    mdnsEl.className = 'v ' + (ipf.mdns_advertising ? 'v-good' : 'v-cyan');
+  }
   document.getElementById('ipf-srv-ip').textContent = bindIp || '—';
   document.getElementById('ipf-srv-cli').textContent = `iperf3 -c ${bindIp && bindIp !== '—' ? bindIp : '<pi-ip>'}`;
   const btnIpfSrv = document.getElementById('btn-ipf-srv');
   btnIpfSrv.textContent = ipf.server_running ? '⏹ STOP LOCAL SERVER' : '🖥 START LOCAL SERVER';
   btnIpfSrv.classList.toggle('running', Boolean(ipf.server_running));
+
+  renderBurnInPane(s.burnin || {}, s);
+}
+
+function _fmtBurnInDur(sec) {
+  const s = Math.max(0, Number(sec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m ${r}s`;
+}
+
+export function renderBurnInCanvas(bi) {
+  const canvas = document.getElementById('burnin-canvas');
+  if (!canvas) return;
+  const { ctx, w, h } = sizeCanvasForDpr(canvas);
+  ctx.clearRect(0, 0, w, h);
+
+  const samples = (bi && bi.recent_samples) || [];
+  const padL = 38, padR = 12, padT = 12, padB = 20;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const isSun = document.body.classList.contains('sunlight-mode');
+  const rtts = samples.filter(p => p.ping_ok && p.ping_ms !== null).map(p => p.ping_ms);
+  const maxRtt = rtts.length ? Math.max(10, Math.ceil(Math.max(...rtts) * 1.25)) : 25;
+
+  ctx.strokeStyle = isSun ? '#cbd5e1' : '#252830';
+  ctx.lineWidth = 1;
+  ctx.font = '9.5px Consolas, monospace';
+  ctx.fillStyle = isSun ? '#475569' : '#71717a';
+  [0, 0.5, 1].forEach(frac => {
+    const y = padT + plotH * (1 - frac);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillText(`${Math.round(maxRtt * frac)}ms`, 3, y + 3);
+  });
+
+  if (!samples.length) {
+    ctx.fillStyle = isSun ? '#475569' : '#71717a';
+    ctx.font = '11px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Select duration (15m–24h) and tap ▶ START for continuous fault logging', w / 2, h / 2);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  const slots = Math.max(samples.length, 30);
+  const stepX = plotW / Math.max(1, slots - 1);
+  const offset = slots - samples.length;
+
+  // Draw RTT trace
+  ctx.strokeStyle = isSun ? '#0284c7' : '#38bdf8';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  let drawing = false;
+  samples.forEach((pt, i) => {
+    const x = padL + (offset + i) * stepX;
+    if (!pt.carrier_up || !pt.ping_ok || pt.ping_ms === null) {
+      drawing = false;
+      // Red vertical fault tick for link down or ping loss
+      ctx.save();
+      ctx.strokeStyle = !pt.carrier_up ? '#ef4444' : 'rgba(248, 113, 113, 0.65)';
+      ctx.lineWidth = !pt.carrier_up ? 2.2 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    const y = padT + plotH - (Math.min(pt.ping_ms, maxRtt) / maxRtt) * plotH;
+    if (!drawing) {
+      ctx.moveTo(x, y);
+      drawing = true;
+    } else {
+      ctx.lineTo(x, y);
+    }
+  });
+  ctx.stroke();
+
+  // Amber dot overlay for CRC delta ticks
+  samples.forEach((pt, i) => {
+    if (pt.crc_delta > 0) {
+      const x = padL + (offset + i) * stepX;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(x, padT + 6, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+export function renderBurnInPane(bi, snap) {
+  const elEl = document.getElementById('bi-stat-elapsed');
+  if (!elEl) return;
+
+  document.querySelectorAll('#burnin-dur-chips .target-chip[data-dur]').forEach(btn => {
+    btn.classList.toggle('active', Number(btn.dataset.dur) === Number(S.burninDurationMin));
+  });
+  const tgtBtn = document.getElementById('btn-bi-target');
+  if (tgtBtn) {
+    const tLbl = S.burninTarget === 'custom' && S.customBurninTarget
+      ? S.customBurninTarget
+      : (bi.running && bi.target && bi.target !== '—' ? bi.target : resolvedGateway(snap));
+    tgtBtn.textContent = `Target: ${tLbl}`;
+  }
+
+  const toggleBtn = document.getElementById('btn-bi-toggle');
+  if (toggleBtn) {
+    toggleBtn.textContent = bi.running ? '⏹ STOP' : '▶ START';
+    toggleBtn.classList.toggle('running', Boolean(bi.running));
+  }
+
+  elEl.textContent = `${_fmtBurnInDur(bi.elapsed_s)} • ${bi.verdict || 'IDLE'}`;
+  elEl.className = 'pdf-stat-val ' + (bi.verdict === 'FAIL' ? 'v-bad' : (bi.verdict === 'WARN' ? 'v-warn' : (bi.verdict === 'PASS' ? 'v-good' : 'v-cyan')));
+
+  const flEl = document.getElementById('bi-stat-flaps');
+  flEl.textContent = String(bi.link_flaps || 0);
+  flEl.className = 'pdf-stat-val ' + ((bi.link_flaps || 0) > 0 ? 'v-bad' : 'v-good');
+
+  const crcEl = document.getElementById('bi-stat-crc');
+  crcEl.textContent = `+${bi.crc_delta_total || 0}`;
+  crcEl.className = 'pdf-stat-val ' + ((bi.crc_delta_total || 0) > 0 ? 'v-warn' : 'v-good');
+
+  const lossEl = document.getElementById('bi-stat-loss');
+  const jitTxt = bi.jitter_ms !== null && bi.jitter_ms !== undefined ? `${bi.jitter_ms}ms` : '—';
+  lossEl.textContent = `${bi.loss_percent ?? 0}% • ${jitTxt}`;
+  lossEl.className = 'pdf-stat-val ' + ((bi.loss_percent || 0) >= 2 ? 'v-bad' : ((bi.loss_percent || 0) > 0 ? 'v-warn' : 'v-good'));
+
+  document.getElementById('bi-hdr-left').textContent = bi.running
+    ? `BURN-IN (${bi.duration_min}m • REM ${_fmtBurnInDur(bi.remaining_s)})`
+    : 'BURN-IN RTT & FAULT TIMELINE';
+  document.getElementById('bi-hdr-right').textContent = `${bi.samples_total || 0} samples`;
+
+  const evs = (bi.events || []).slice().reverse();
+  document.getElementById('bi-ev-count').textContent = `${evs.length} events`;
+  const evListEl = document.getElementById('bi-event-list');
+  if (evListEl) {
+    const evHtml = !evs.length
+      ? '<div class="md-empty" style="padding:14px 6px;">No events logged yet. Start Burn-In or tap + Marker during a run.</div>'
+      : evs.slice(0, 40).map(ev => {
+          const sevCls = ev.severity === 'FAIL' ? 'sev-CRITICAL' : (ev.severity === 'WARN' ? 'sev-WARN' : 'sev-INFO');
+          const shortTs = String(ev.ts || '').split(' ').pop();
+          return `<div class="bi-ev-row">
+            <span class="mono" style="color:#8b909a;flex-shrink:0;">${esc(shortTs)}</span>
+            <span class="sev-badge ${sevCls}" style="flex-shrink:0;">${esc(ev.kind)}</span>
+            <span class="bi-ev-det">${esc(ev.detail)}</span>
+          </div>`;
+        }).join('');
+    if (hasChanged('bi-event-list', evHtml)) evListEl.innerHTML = evHtml;
+  }
+
+  if (S.currentView === 'diag' && S.diagTab === 'burnin') {
+    renderBurnInCanvas(bi);
+  }
 }
 
 export function renderScanView(scan) {
   const pageSize = getScanPageSize();
   const hosts = scan.hosts || [];
+  if (S.selectedScanHostIp && !hosts.some(h => h.ip === S.selectedScanHostIp)) {
+    S.selectedScanHostIp = '';
+    _populateHostDetailPane(null, '');
+  }
   const total = hosts.length;
   const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1);
   if (S.scanPage > maxPage) S.scanPage = 0;
@@ -334,15 +524,98 @@ export function renderScanView(scan) {
     return;
   }
 
-  if (hasChanged('scan-tbody', { startIdx, slice })) {
+  if (hasChanged('scan-tbody', { startIdx, slice, sel: S.selectedScanHostIp })) {
     tbody.innerHTML = slice.map(h => {
       const pStr = h.open_ports && h.open_ports.length ? h.open_ports.slice(0, 4).join(',') + ' • ' : '';
       const isRogue = h.role.toLowerCase().includes('rogue');
-      return `<tr onclick="openHostModal('${esc(h.ip)}')" title="Tap for deep host inspection &amp; WoL">
+      const selCls = (S.selectedScanHostIp && S.selectedScanHostIp === h.ip) ? 'row-selected' : '';
+      return `<tr class="${selCls}" data-action="inspectScanHost" data-arg="${esc(h.ip)}" title="Tap for deep host inspection &amp; WoL">
         <td style="font-weight:700;color:${isRogue ? '#fda4af' : '#fbbf24'}">${esc(h.ip)}</td>
         <td>${esc(h.hostname)}</td>
         <td style="color:#a1a1aa">${esc(h.vendor)}</td>
         <td style="color:${isRogue ? '#fda4af' : '#4ade80'}">${esc(pStr + h.role)}</td>
+      </tr>`;
+    }).join('');
+  }
+}
+
+export function renderServicesPane(svcState) {
+  const tbody = document.getElementById('svc-tbody');
+  if (!tbody) return;
+  const st = svcState || {};
+  const allSvcs = st.services || [];
+  const cntAll = document.getElementById('svccnt-all');
+  const cntIpf = document.getElementById('svccnt-iperf3');
+  if (cntAll) cntAll.textContent = String(allSvcs.length);
+  if (cntIpf) cntIpf.textContent = String(allSvcs.filter(x => x.category === 'iperf3').length);
+
+  document.querySelectorAll('#svc-cat-chips .target-chip').forEach(ch => {
+    ch.classList.toggle('active', ch.dataset.cat === S.serviceCatFilter);
+  });
+
+  const scanBtn = document.getElementById('btn-svc-scan');
+  if (scanBtn) {
+    scanBtn.textContent = st.scanning ? '⏳ SCANNING...' : '↻ SCAN SERVICES';
+    scanBtn.classList.toggle('running', Boolean(st.scanning));
+  }
+  const metaEl = document.getElementById('svc-scan-meta');
+  if (metaEl) {
+    metaEl.textContent = st.scanning
+      ? 'Browsing mDNS (5353) + SSDP (1900)...'
+      : (st.last_scan_at ? `${allSvcs.length} found • ${st.duration_s || 0}s (${st.last_scan_at})` : 'Tap Scan Services');
+  }
+
+  const filtered = S.serviceCatFilter === 'all'
+    ? allSvcs
+    : allSvcs.filter(x => x.category === S.serviceCatFilter);
+
+  if (!filtered.length) {
+    const emptyMsg = st.scanning
+      ? 'Querying mDNS (224.0.0.251:5353) and SSDP (239.255.255.250:1900)...'
+      : (st.error ? `Error: ${st.error}` : 'No services in this category. Tap ↻ SCAN SERVICES above.');
+    if (hasChanged('svc-tbody', ['empty', emptyMsg])) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${esc(emptyMsg)}</td></tr>`;
+    }
+    return;
+  }
+
+  const catLabels = {
+    iperf3: 'iPERF3',
+    printer: 'PRINTER',
+    camera: 'CAMERA',
+    nas: 'NAS',
+    cast: 'CAST/AV',
+    network: 'NET',
+    other: 'OTHER',
+  };
+
+  if (hasChanged('svc-tbody', filtered)) {
+    tbody.innerHTML = filtered.map(sv => {
+      const catTag = catLabels[sv.category] || 'SVC';
+      const jtStar = sv.is_jacktrace ? '<span class="v-amber">★ </span>' : '';
+      const ep = sv.port ? `${sv.ip}:${sv.port}` : sv.ip;
+      const txtShort = (sv.txt && sv.txt.length) ? sv.txt.slice(0, 2).join(' · ') : sv.host;
+      let actBtn = '';
+      if (sv.category === 'iperf3' && sv.ip && sv.ip !== '—') {
+        actBtn = `<button class="mini-btn active" data-action="launchIperfFromService" data-arg="${esc(sv.ip)}" title="Test throughput with this iPerf3 server">⚡ iPerf</button>`;
+      } else if (sv.ip && sv.ip !== '—') {
+        actBtn = `<button class="mini-btn" data-action="inspectScanHost" data-arg="${esc(sv.ip)}" title="Inspect host ports &amp; WoL">Inspect</button>`;
+      }
+      return `<tr>
+        <td>
+          <div class="svc-name">${jtStar}${esc(sv.name)}</div>
+          <div class="svc-host mono">${esc(sv.host)}</div>
+        </td>
+        <td>
+          <span class="svc-cat-badge cat-${esc(sv.category)}">${esc(catTag)}</span>
+          <div class="svc-proto">${esc(sv.protocol)}</div>
+        </td>
+        <td class="mono v-cyan" style="font-weight:700;">${esc(ep)}</td>
+        <td class="svc-txt">
+          <div class="mono svc-type">${esc(sv.service_type)}</div>
+          <div>${esc(txtShort)}</div>
+        </td>
+        <td style="text-align:right;">${actBtn}</td>
       </tr>`;
     }).join('');
   }
@@ -543,12 +816,113 @@ export function renderSnmpPane(s) {
 
 // Diagnostics Actions
 export function setDiagTab(tab) {
-  S.diagTab = tab;
-  ['ping', 'trace', 'speed', 'iperf'].forEach(t => {
-    document.getElementById('dtab-' + t).classList.toggle('active', t === tab);
-    document.getElementById('diag-pane-' + t).classList.toggle('hidden', t !== tab);
+  S.diagTab = ['ping', 'trace', 'speed', 'iperf', 'burnin'].includes(tab) ? tab : 'ping';
+  ['ping', 'trace', 'speed', 'iperf', 'burnin'].forEach(t => {
+    const b = document.getElementById('dtab-' + t);
+    const p = document.getElementById('diag-pane-' + t);
+    if (b) b.classList.toggle('active', t === S.diagTab);
+    if (p) p.classList.toggle('hidden', t !== S.diagTab);
   });
   if (S.latestSnap) H.renderActiveView(S.latestSnap);
+  if (S.diagTab === 'burnin' && S.latestSnap && S.latestSnap.burnin) {
+    requestAnimationFrame(() => renderBurnInCanvas(S.latestSnap.burnin));
+  }
+}
+
+export function selectBurnInDuration(mins) {
+  const n = parseInt(mins, 10);
+  if (!Number.isNaN(n) && n >= 15 && n <= 1440) {
+    S.burninDurationMin = n;
+    if (S.latestSnap) renderBurnInPane(S.latestSnap.burnin || {}, S.latestSnap);
+  }
+}
+
+export function openCustomBurnInTarget() {
+  openTouchKeyboard({
+    title: 'Burn-In Ping Target (blank = Gateway)',
+    initialValue: S.customBurninTarget || '',
+    mode: 'ip',
+    onDone: (val) => {
+      const cleaned = val.trim();
+      if (!cleaned) {
+        S.burninTarget = 'gw';
+        S.customBurninTarget = '';
+      } else {
+        S.burninTarget = 'custom';
+        S.customBurninTarget = cleaned;
+      }
+      if (S.latestSnap) renderBurnInPane(S.latestSnap.burnin || {}, S.latestSnap);
+    }
+  });
+}
+
+export function toggleBurnInNow() {
+  const running = S.latestSnap && S.latestSnap.burnin && S.latestSnap.burnin.running;
+  if (running) {
+    apiPost('/api/diag/burnin/stop', {});
+  } else {
+    const tgt = S.burninTarget === 'custom' && S.customBurninTarget ? S.customBurninTarget : 'gw';
+    apiPost('/api/diag/burnin/start', {
+      duration_min: S.burninDurationMin || 60,
+      target: tgt,
+      interval_sec: 2.0,
+    });
+  }
+}
+
+export function addBurnInMarkerPrompt() {
+  openTouchKeyboard({
+    title: 'Add Timestamped Burn-In Event Marker',
+    initialValue: '',
+    mode: 'text',
+    onDone: (val) => {
+      const cleaned = val.trim();
+      if (!cleaned) return;
+      apiPost('/api/diag/burnin/marker', { label: cleaned }).then(r => {
+        if (r) showToast(`Marker logged: ${cleaned}`, 'ok', 2000);
+      });
+    }
+  });
+}
+
+export function discoverIperfPeersNow() {
+  const btn = document.getElementById('btn-iperf-discover');
+  if (btn) btn.textContent = '⏳ Scanning...';
+  return apiPost('/api/diag/iperf/discover', {}).finally(() => {
+    if (btn) btn.textContent = '📡 Discover';
+  });
+}
+
+export function setScanTab(tab) {
+  S.scanTab = tab === 'services' ? 'services' : 'hosts';
+  ['hosts', 'services'].forEach(t => {
+    const b = document.getElementById('scantab-' + t);
+    const p = document.getElementById('scan-pane-' + t);
+    if (b) b.classList.toggle('active', t === S.scanTab);
+    if (p) p.classList.toggle('hidden', t !== S.scanTab);
+  });
+  const ha = document.getElementById('scan-hosts-acts');
+  const sa = document.getElementById('scan-services-acts');
+  if (ha) ha.classList.toggle('hidden', S.scanTab !== 'hosts');
+  if (sa) sa.classList.toggle('hidden', S.scanTab !== 'services');
+  if (S.latestSnap) H.renderActiveView(S.latestSnap);
+}
+
+export function setServiceCatFilter(cat) {
+  S.serviceCatFilter = cat || 'all';
+  if (S.latestSnap) renderServicesPane(S.latestSnap.services || {});
+}
+
+export function scanServicesNow() {
+  return apiPost('/api/services/scan', {});
+}
+
+export function launchIperfFromService(ip) {
+  if (!ip || ip === '—') return;
+  S.selectedIperfTarget = ip;
+  H.nav('diag');
+  setDiagTab('iperf');
+  showToast(`iPerf3 target set to ${ip}`, 'ok', 2000);
 }
 
 export function selectPingTarget(key) {
@@ -755,6 +1129,67 @@ export function querySnmpNow() {
   apiPost('/api/snmp/query', { target_ip: tgt || null, community: comm });
 }
 
+function _populateHostDetailPane(res, loadingIp = '') {
+  const emptyEl = document.getElementById('sd-empty');
+  const contEl = document.getElementById('sd-content');
+  if (!emptyEl || !contEl) return;
+  if (!res && !loadingIp) {
+    emptyEl.classList.remove('hidden');
+    contEl.classList.add('hidden');
+    return;
+  }
+  emptyEl.classList.add('hidden');
+  contEl.classList.remove('hidden');
+  if (!res) {
+    document.getElementById('sd-title').textContent = `HOST • ${loadingIp}`;
+    document.getElementById('sd-ip').textContent = loadingIp;
+    document.getElementById('sd-host').textContent = 'Probing 17 TCP ports...';
+    document.getElementById('sd-mac').textContent = '—';
+    document.getElementById('sd-vendor').textContent = '—';
+    document.getElementById('sd-role').textContent = 'Scanning...';
+    document.getElementById('sd-ports').innerHTML = '';
+    document.getElementById('sd-http').textContent = '—';
+    document.getElementById('sd-mdns').textContent = '—';
+    return;
+  }
+  const rttTxt = res.rtt_ms !== null && res.rtt_ms !== undefined ? ` (${res.rtt_ms}ms)` : '';
+  document.getElementById('sd-title').textContent = `HOST • ${res.ip}`;
+  document.getElementById('sd-ip').textContent = `${res.ip}${rttTxt}`;
+  document.getElementById('sd-host').textContent = res.hostname || '—';
+  document.getElementById('sd-mac').textContent = res.mac || '—';
+  document.getElementById('sd-vendor').textContent = res.vendor || 'Unknown';
+  document.getElementById('sd-role').textContent = res.role || 'Host';
+  const svcs = res.port_services || [];
+  document.getElementById('sd-ports').innerHTML = svcs.length
+    ? svcs.map(p => `<span class="target-chip active">${esc(p)}</span>`).join('')
+    : '<span class="k" style="font-size:10px;">No common TCP services open</span>';
+  document.getElementById('sd-http').textContent = res.http_title || 'No HTTP title';
+  document.getElementById('sd-mdns').textContent = (res.mdns_services && res.mdns_services.length)
+    ? res.mdns_services.join(' • ')
+    : 'None';
+  const btnWol = document.getElementById('sd-btn-wol');
+  if (btnWol) {
+    btnWol.disabled = !(res.mac && res.mac !== '—');
+    btnWol.textContent = '⚡ WoL';
+  }
+}
+
+export async function inspectScanHost(ip) {
+  S.selectedScanHostIp = ip;
+  if (S.latestSnap && S.latestSnap.scan) renderScanView(S.latestSnap.scan);
+
+  // On wide App Mode (1080px+) in SCAN → Hosts, use the docked master-detail pane instead of a blocking modal
+  if (isWideAppMode() && S.currentView === 'scan' && S.scanTab === 'hosts') {
+    _populateHostDetailPane(null, ip);
+    const res = await apiPost('/api/host/inspect', { ip });
+    if (!res) return;
+    S.activeHostInspect = res;
+    _populateHostDetailPane(res);
+    return;
+  }
+  return openHostModal(ip);
+}
+
 export async function openHostModal(ip) {
   document.getElementById('host-modal').classList.remove('hidden');
   document.getElementById('hm-title').textContent = `🔍 HOST DEEP DIVE • ${ip}`;
@@ -769,6 +1204,7 @@ export async function openHostModal(ip) {
   const res = await apiPost('/api/host/inspect', { ip });
   if (!res) return;
   S.activeHostInspect = res;
+  _populateHostDetailPane(res);
   document.getElementById('hm-title').textContent = `🔍 HOST DEEP DIVE • ${res.ip}`;
   document.getElementById('hm-host').textContent = res.hostname || '—';
   document.getElementById('hm-mac').textContent = res.mac || '—';
@@ -796,14 +1232,16 @@ export function closeHostModal() {
 }
 
 export function rescanHostModal() {
-  if (S.activeHostInspect && S.activeHostInspect.ip) openHostModal(S.activeHostInspect.ip);
+  if (S.activeHostInspect && S.activeHostInspect.ip) inspectScanHost(S.activeHostInspect.ip);
 }
 
 export async function sendHostWol() {
   if (!S.activeHostInspect || !S.activeHostInspect.mac || S.activeHostInspect.mac === '—') return;
   const res = await apiPost('/api/host/wol', { ip: S.activeHostInspect.ip, mac: S.activeHostInspect.mac });
   const btn = document.getElementById('hm-btn-wol');
-  btn.textContent = (res && res.ok) ? '✓ Magic Pkt Sent!' : 'WoL Failed';
+  if (btn) btn.textContent = (res && res.ok) ? '✓ Magic Pkt Sent!' : 'WoL Failed';
+  const sdBtn = document.getElementById('sd-btn-wol');
+  if (sdBtn) sdBtn.textContent = (res && res.ok) ? '✓ Sent!' : 'Failed';
 }
 
 export function pingHostFromModal() {

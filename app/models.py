@@ -344,6 +344,41 @@ class SavedWallPort(BaseModel):
     security_grade: str
     tdr_summary: str = "—"
     notes: str = ""
+    baseline_drift: str = ""
+    dns_server: str = ""
+
+
+class GoldenBaseline(BaseModel):
+    saved_at: str = ""
+    source_label: str = ""
+    switch_name: str = ""
+    switch_ip: str = ""
+    speed_mbps: Optional[int] = None
+    duplex: str = ""
+    poe_enabled: bool = False
+    poe_standard: str = ""
+    poe_min_watts: Optional[float] = None
+    native_vlan: Optional[int] = None
+    voice_vlan: Optional[int] = None
+    tagged_vlans: List[int] = Field(default_factory=list)
+    gateway_ip: str = ""
+    dns_server: str = ""
+
+
+class BaselineDriftItem(BaseModel):
+    field: str
+    severity: str = "WARN"  # "FAIL" | "WARN"
+    expected: str = "—"
+    actual: str = "—"
+    message: str = ""
+
+
+class BaselineDiffState(BaseModel):
+    active: bool = False
+    baseline: Optional[GoldenBaseline] = None
+    status: str = "NONE"  # "NONE" | "MATCH" | "DRIFT" | "NO_LINK"
+    drift_count: int = 0
+    drifts: List[BaselineDriftItem] = Field(default_factory=list)
 
 
 class PcapCaptureState(BaseModel):
@@ -373,6 +408,7 @@ class AuditJobSummary(BaseModel):
     prefix: str = "W"
     next_drop: int = 1
     profile: AutoTestJobProfile = Field(default_factory=AutoTestJobProfile)
+    has_baseline: bool = False
 
 
 class AuditPortalState(BaseModel):
@@ -384,6 +420,7 @@ class AuditPortalState(BaseModel):
     pass_count: int = 0
     warn_fail_count: int = 0
     portal_url: str = "http://localhost:8080"
+    companion_url: str = "http://localhost:8080/mobile"
     pdf_url: str = "http://localhost:8080/api/audit/report.pdf"
     csv_url: str = "http://localhost:8080/api/audit/report.csv"
     qr_svg_data_uri: str = ""
@@ -394,6 +431,7 @@ class AuditPortalState(BaseModel):
     recent_ports: List[SavedWallPort] = Field(default_factory=list)
     jobs: List[AuditJobSummary] = Field(default_factory=list)
     profile: AutoTestJobProfile = Field(default_factory=AutoTestJobProfile)
+    baseline: Optional[GoldenBaseline] = None
 
 
 # ==========================================
@@ -495,6 +533,74 @@ class Dot1xTestState(BaseModel):
     detail: str = "Test 802.1X EAP-PEAP on locked switch ports"
 
 
+class DiscoveredService(BaseModel):
+    name: str
+    service_type: str
+    protocol: str = "mDNS"  # "mDNS" | "SSDP"
+    category: str = "other"  # "iperf3" | "printer" | "camera" | "nas" | "cast" | "network" | "other"
+    host: str = "—"
+    ip: str = "—"
+    port: int = 0
+    txt: List[str] = Field(default_factory=list)
+    is_jacktrace: bool = False
+    last_seen: str = ""
+
+
+class ServiceBrowserState(BaseModel):
+    scanning: bool = False
+    last_scan_at: Optional[str] = None
+    duration_s: float = 0.0
+    total_count: int = 0
+    iperf_count: int = 0
+    error: str = ""
+    services: List[DiscoveredService] = Field(default_factory=list)
+
+
+class BurnInEvent(BaseModel):
+    ts: str
+    elapsed_s: int = 0
+    kind: str = "INFO"  # "START" | "LINK_DOWN" | "LINK_UP" | "SPEED_CHANGE" | "CRC_SPIKE" | "PING_LOSS" | "JITTER_SPIKE" | "MARKER" | "STOP" | "COMPLETE"
+    severity: str = "INFO"  # "INFO" | "WARN" | "FAIL"
+    detail: str = ""
+
+
+class BurnInSample(BaseModel):
+    seq: int
+    ts: str
+    elapsed_s: int = 0
+    carrier_up: bool = True
+    speed_mbps: Optional[int] = None
+    rx_crc_total: int = 0
+    crc_delta: int = 0
+    ping_ms: Optional[float] = None
+    jitter_ms: Optional[float] = None
+    ping_ok: bool = False
+
+
+class BurnInState(BaseModel):
+    running: bool = False
+    iface: str = "eth0"
+    target: str = "—"
+    duration_min: int = 60
+    interval_sec: float = 2.0
+    started_at: Optional[str] = None
+    ended_at: Optional[str] = None
+    elapsed_s: int = 0
+    remaining_s: int = 0
+    samples_total: int = 0
+    link_flaps: int = 0
+    crc_delta_total: int = 0
+    ping_sent: int = 0
+    ping_lost: int = 0
+    loss_percent: float = 0.0
+    avg_rtt_ms: Optional[float] = None
+    max_rtt_ms: Optional[float] = None
+    jitter_ms: Optional[float] = None
+    verdict: str = "IDLE"  # "IDLE" | "RUNNING" | "PASS" | "WARN" | "FAIL"
+    recent_samples: List[BurnInSample] = Field(default_factory=list)
+    events: List[BurnInEvent] = Field(default_factory=list)
+
+
 class IperfState(BaseModel):
     client_running: bool = False
     server_running: bool = False
@@ -508,6 +614,9 @@ class IperfState(BaseModel):
     retransmits: Optional[int] = None
     status: str = "Ready"
     error: str = ""
+    mdns_advertising: bool = False
+    mdns_service_name: str = ""
+    discovered_servers: List[DiscoveredService] = Field(default_factory=list)
 
 
 class MtuTestState(BaseModel):
@@ -905,3 +1014,6 @@ class TesterSnapshot(BaseModel):
     pentest: PentestState = Field(default_factory=PentestState)
     tailcat: TailcatState = Field(default_factory=TailcatState)
     serial: SerialConsoleState = Field(default_factory=SerialConsoleState)
+    baseline_diff: BaselineDiffState = Field(default_factory=BaselineDiffState)
+    burnin: BurnInState = Field(default_factory=BurnInState)
+    services: ServiceBrowserState = Field(default_factory=ServiceBrowserState)

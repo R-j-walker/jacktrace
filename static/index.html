@@ -8,80 +8,85 @@
 </head>
 <body>
   <div class="bench-shell">
+    <!-- Responsive Mobile Portrait Companion Hint (Auto-shown on narrow phone screens) -->
+    <div class="mobile-companion-bar hidden" id="mobile-companion-bar">
+      <span>📱 Viewing on a phone?</span>
+      <a class="mini-btn active" href="/mobile">Open Mobile Companion ▸</a>
+    </div>
     <!-- 800x480 Bench Instrument Viewport -->
     <main class="tester-screen" id="tester-screen">
       <!-- Persistent Left Instrument Rail (6 primary + overflow Tools drawer on kiosk) -->
       <aside class="nav-rail" id="nav-rail" aria-label="Primary Instrument Navigation">
         <div class="rail-group" id="rail-group-std">
-          <button class="rail-btn active" id="rail-home" onclick="nav('home')" title="Live Workbench &amp; AutoTest">
+          <button class="rail-btn active" id="rail-home" data-action="nav" data-arg="home" title="Live Workbench &amp; AutoTest">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
             <span>LIVE</span>
           </button>
-          <button class="rail-btn" id="rail-sw" onclick="nav('sw')" title="Switch, Faceplate, VLAN &amp; SNMP">
+          <button class="rail-btn" id="rail-sw" data-action="nav" data-arg="sw" title="Switch, Faceplate, VLAN &amp; SNMP">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></svg>
             <span>PORT</span>
           </button>
-          <button class="rail-btn" id="rail-link" onclick="nav('link')" title="Hardware Cable TDR &amp; Line Stress">
+          <button class="rail-btn" id="rail-link" data-action="nav" data-arg="link" title="Hardware Cable TDR &amp; Line Stress">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 12 6 12 9 5 13 19 16 12 22 12"/></svg>
             <span>TDR</span>
           </button>
-          <button class="rail-btn" id="rail-diag" onclick="nav('diag')" title="Ping, Trace/MTU, WAN Speed &amp; iperf3">
+          <button class="rail-btn" id="rail-diag" data-action="nav" data-arg="diag" title="Ping, Trace/MTU, WAN Speed &amp; iperf3">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
             <span>PATH</span>
           </button>
-          <button class="rail-btn" id="rail-wifi" onclick="nav('wifi')" title="Wi-Fi Site Survey, Channels &amp; Walk Meter">
+          <button class="rail-btn" id="rail-wifi" data-action="nav" data-arg="wifi" title="Wi-Fi Site Survey, Channels &amp; Walk Meter">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
             <span>WIFI</span>
           </button>
-          <button class="rail-btn" id="rail-audit" onclick="nav('audit')" title="Audit Log, PDF Portal, NetBox Sync &amp; BT Printer">
+          <button class="rail-btn" id="rail-audit" data-action="nav" data-arg="audit" title="Audit Log, PDF Portal, NetBox Sync &amp; BT Printer">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
             <span>LOG</span>
           </button>
-          <button class="rail-btn rail-overflow-item" id="rail-scan" onclick="nav('scan')" title="Subnet Host Scanner &amp; WoL">
+          <button class="rail-btn rail-overflow-item" id="rail-scan" data-action="nav" data-arg="scan" title="Subnet Host Scanner &amp; WoL">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V13m0 0L6.8 17.2M12 13l5.2 4.2"/></svg>
             <span>SCAN</span>
           </button>
-          <button class="rail-btn rail-overflow-item" id="rail-sec" onclick="nav('sec')" title="Security Grade, L2 Forensics &amp; PCAP/Tap">
+          <button class="rail-btn rail-overflow-item" id="rail-sec" data-action="nav" data-arg="sec" title="Security Grade, L2 Forensics &amp; PCAP/Tap">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             <span>SEC</span>
           </button>
-          <button class="rail-btn rail-overflow-item" id="rail-serial" onclick="nav('serial')" title="RS-232 / USB Serial Switch Console">
+          <button class="rail-btn rail-overflow-item" id="rail-serial" data-action="nav" data-arg="serial" title="RS-232 / USB Serial Switch Console">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span>CON</span>
           </button>
         </div>
         <div class="rail-group hidden" id="rail-group-pt">
-          <button class="rail-btn active" id="rail-pt-hub" onclick="nav('pt-hub')" title="Pentest Mode Command Hub">
+          <button class="rail-btn active" id="rail-pt-hub" data-action="nav" data-arg="pt-hub" title="Pentest Mode Command Hub">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
             <span>HUB</span>
           </button>
-          <button class="rail-btn" id="rail-pt-recon" onclick="nav('pt-recon')" title="Active Host &amp; Service Recon">
+          <button class="rail-btn" id="rail-pt-recon" data-action="nav" data-arg="pt-recon" title="Active Host &amp; Service Recon">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <span>RECON</span>
           </button>
-          <button class="rail-btn" id="rail-pt-sniff" onclick="nav('pt-sniff')" title="Passive Exposure Sniffer &amp; Live PCAP Stream">
+          <button class="rail-btn" id="rail-pt-sniff" data-action="nav" data-arg="pt-sniff" title="Passive Exposure Sniffer &amp; Live PCAP Stream">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
             <span>SNIFF</span>
           </button>
-          <button class="rail-btn" id="rail-pt-nac" onclick="nav('pt-nac')" title="Inline Tap, 802.1X &amp; MAC Spoof">
+          <button class="rail-btn" id="rail-pt-nac" data-action="nav" data-arg="pt-nac" title="Inline Tap, 802.1X &amp; MAC Spoof">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             <span>NAC</span>
           </button>
-          <button class="rail-btn" id="rail-pt-wifi" onclick="nav('pt-wifi')" title="USB Wi-Fi &amp; Rogue AP Watch">
+          <button class="rail-btn" id="rail-pt-wifi" data-action="nav" data-arg="pt-wifi" title="USB Wi-Fi &amp; Rogue AP Watch">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
             <span>WIFI+</span>
           </button>
-          <button class="rail-btn" id="rail-pt-log" onclick="nav('audit')" title="Audit Log &amp; Reports">
+          <button class="rail-btn" id="rail-pt-log" data-action="nav" data-arg="audit" title="Audit Log &amp; Reports">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
             <span>LOG</span>
           </button>
         </div>
         <div class="rail-bottom">
-          <button class="rail-btn rail-tools-btn" id="rail-tools" onclick="toggleToolsDrawer()" title="Scan, Security, Serial Console &amp; AutoTest">
+          <button class="rail-btn rail-tools-btn" id="rail-tools" data-action="toggleToolsDrawer" title="Scan, Security, Serial Console &amp; AutoTest">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
             <span>TOOLS</span>
           </button>
-          <button class="rail-btn rail-sys" id="rail-sys" onclick="toggleSysModal()" title="System, Wi-Fi, Brightness, NICs &amp; Remote">
+          <button class="rail-btn rail-sys" id="rail-sys" data-action="toggleSysModal" title="System, Wi-Fi, Brightness, NICs &amp; Remote">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span>SYS</span>
           </button>
@@ -92,22 +97,22 @@
       <div class="tools-drawer hidden" id="tools-drawer">
         <div class="tools-drawer-hdr">
           <span>SECONDARY TOOLS</span>
-          <button class="mini-btn" onclick="closeToolsDrawer()">✕</button>
+          <button class="mini-btn" data-action="closeToolsDrawer">✕</button>
         </div>
         <div class="tools-drawer-grid">
-          <button class="tools-drawer-btn" onclick="nav('scan'); closeToolsDrawer();">
+          <button class="tools-drawer-btn" data-action="nav" data-arg="scan">
             <span class="tools-drawer-k">SCAN</span>
             <span class="tools-drawer-s">Subnet Hosts</span>
           </button>
-          <button class="tools-drawer-btn" onclick="nav('sec'); closeToolsDrawer();">
+          <button class="tools-drawer-btn" data-action="nav" data-arg="sec">
             <span class="tools-drawer-k">SEC</span>
             <span class="tools-drawer-s">L2 / PCAP / Tap</span>
           </button>
-          <button class="tools-drawer-btn" onclick="nav('serial'); closeToolsDrawer();">
+          <button class="tools-drawer-btn" data-action="nav" data-arg="serial">
             <span class="tools-drawer-k">CON</span>
             <span class="tools-drawer-s">Serial Console</span>
           </button>
-          <button class="tools-drawer-btn" onclick="nav('autotest'); closeToolsDrawer();">
+          <button class="tools-drawer-btn" data-action="nav" data-arg="autotest">
             <span class="tools-drawer-k">AUTO</span>
             <span class="tools-drawer-s">7-Step Check</span>
           </button>
@@ -119,26 +124,26 @@
         <!-- Compact Instrument Header Bar -->
         <header class="topbar">
           <div class="topbar-left">
-            <button class="brand-badge" id="brand-badge" onclick="nav(pentestUiActive ? 'pt-hub' : 'home')" title="Return to Workbench">JT</button>
+            <button class="brand-badge" id="brand-badge" data-action="navBrandHome" title="Return to Workbench">JT</button>
             <span class="brand-tag" id="top-title">LIVE WORKBENCH</span>
             <span class="pill pill-ws" id="pill-ws" title="WebSocket Live Telemetry Status">● WS</span>
           </div>
           <div class="topbar-pills">
-            <button class="pill pill-btn pill-cmdk" id="btn-cmd-palette" onclick="openCmdPalette()" title="Quick Jump &amp; Actions (Ctrl+K)">⌘K</button>
-            <button class="pill pill-btn pill-mode-btn" id="pill-mode" onclick="onModePillClick()" title="Toggle Authorized Pentest Mode">LIVE</button>
-            <button class="pill pill-btn pill-tailcat hidden" id="pill-tailcat" onclick="openSysRemoteTab()" title="Tailcat Tunnel Active — Tap to Inspect">TC</button>
+            <button class="pill pill-btn pill-cmdk" id="btn-cmd-palette" data-action="openCmdPalette" title="Quick Jump &amp; Actions (Ctrl+K)">⌘K</button>
+            <button class="pill pill-btn pill-mode-btn" id="pill-mode" data-action="onModePillClick" title="Toggle Authorized Pentest Mode">LIVE</button>
+            <button class="pill pill-btn pill-tailcat hidden" id="pill-tailcat" data-action="openSysRemoteTab" title="Tailcat Tunnel Active — Tap to Inspect">TC</button>
             <span class="pill pill-poe hidden" id="pill-poe">PoE</span>
-            <button class="pill pill-btn" id="pill-link" onclick="nav('sw')" title="Inspect Switch &amp; Port">
+            <button class="pill pill-btn" id="pill-link" data-action="nav" data-arg="sw" title="Inspect Switch &amp; Port">
               <span class="dot" id="link-dot"></span>
               <span id="pill-link-txt">eth0 • Waiting</span>
             </button>
-            <button class="pill pill-btn pill-wifi" id="pill-wifi" onclick="openSysWifiTab()" title="Wi-Fi Status — Tap to Switch Wi-Fi">
+            <button class="pill pill-btn pill-wifi" id="pill-wifi" data-action="openSysWifiTab" title="Wi-Fi Status — Tap to Switch Wi-Fi">
               <span class="dot" id="wifi-dot"></span>
               <span id="pill-wifi-txt">Wi-Fi • —</span>
             </button>
             <span class="pill pill-bat hidden" id="pill-bat" title="Battery Status"></span>
-            <button class="pill pill-btn pill-theme" id="pill-theme" onclick="toggleThemeMode()" title="Switch to Sunlight High-Contrast Theme">☀</button>
-            <button class="pill pill-btn pill-temp" onclick="toggleSysModal()" title="System, Wi-Fi, IP &amp; Calibration">
+            <button class="pill pill-btn pill-theme" id="pill-theme" data-action="toggleThemeMode" title="Switch to Sunlight High-Contrast Theme">☀</button>
+            <button class="pill pill-btn pill-temp" data-action="toggleSysModal" title="System, Wi-Fi, IP &amp; Calibration">
               <span id="pill-temp">SYS</span>
             </button>
           </div>
@@ -146,7 +151,7 @@
 
         <div id="ws-offline-banner" class="ws-offline-banner hidden">
           <span>⚠ Live telemetry connection lost — reconnecting...</span>
-          <button class="mini-btn" onclick="connectWs(true)">Retry Now</button>
+          <button class="mini-btn" data-action="connectWs" data-arg="true" data-arg-type="bool">Retry Now</button>
         </div>
 
         <div class="stage-body">
@@ -155,7 +160,7 @@
             <div class="home-split">
               <div class="home-main">
                 <!-- Adaptive Fault Callout Banner (Shown Only on Active Faults) -->
-                <div class="live-fault-banner hidden" id="live-fault-banner" onclick="openLiveFaultAction()" role="button" tabindex="0">
+                <div class="live-fault-banner hidden" id="live-fault-banner" data-action="openLiveFaultAction" role="button" tabindex="0">
                   <div class="live-fault-txt" id="live-fault-txt">⚠ Fault detected</div>
                   <span class="live-fault-cta" id="live-fault-cta">INSPECT ▸</span>
                 </div>
@@ -163,11 +168,11 @@
                 <!-- Top Live Port Hero Strip with Full-Width Tappable 7-Stage AutoTest Pipeline -->
                 <div class="live-hero-card">
                   <div class="live-hero-top-row">
-                    <button class="live-port-box" onclick="nav('sw')" title="Open Switch &amp; Faceplate">
+                    <button class="live-port-box" data-action="nav" data-arg="sw" title="Open Switch &amp; Faceplate">
                       <span class="live-port-lbl">PORT</span>
                       <span class="live-port-num" id="live-port-num">—</span>
                     </button>
-                    <div class="live-hero-mid" onclick="nav('autotest')" title="Tap to open full AutoTest checklist">
+                    <div class="live-hero-mid" data-action="nav" data-arg="autotest" title="Tap to open full AutoTest checklist">
                       <div class="live-hero-top">
                         <span class="live-sw-model" id="live-sw-model">Waiting for Switch / Link</span>
                         <span class="tile-stat live-sw-badge" id="live-sw-badge">PASSIVE</span>
@@ -176,8 +181,8 @@
                       <div class="live-sw-sub" id="live-sw-sub">Plug into wall socket to start diagnostics</div>
                     </div>
                     <div class="live-hero-acts">
-                      <button class="cmd-btn cmd-primary" id="live-btn-blink" onclick="toggleBlink()">⚡ BLINK LED</button>
-                      <button class="cmd-btn cmd-good" id="live-btn-save" onclick="quickSavePort()">💾 LOG W-01</button>
+                      <button class="cmd-btn cmd-primary" id="live-btn-blink" data-action="toggleBlink">⚡ BLINK LED</button>
+                      <button class="cmd-btn cmd-good" id="live-btn-save" data-action="quickSavePort">💾 LOG W-01</button>
                     </div>
                   </div>
                   <div class="live-stage-strip" id="live-stage-strip"></div>
@@ -185,7 +190,7 @@
 
                 <!-- 3x2 Non-Redundant Instrument Module Grid with One-Tap Action Pills -->
                 <div class="bench-grid">
-                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('link')">
+                  <div class="bench-tile" role="button" tabindex="0" data-action="nav" data-arg="link">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-mint">
@@ -210,7 +215,7 @@
                     </div>
                   </div>
 
-                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('diag')">
+                  <div class="bench-tile" role="button" tabindex="0" data-action="nav" data-arg="diag">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-silver">
@@ -231,7 +236,7 @@
                     </div>
                   </div>
 
-                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('wifi')">
+                  <div class="bench-tile" role="button" tabindex="0" data-action="nav" data-arg="wifi">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-silver">
@@ -252,7 +257,7 @@
                     </div>
                   </div>
 
-                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('scan')">
+                  <div class="bench-tile" role="button" tabindex="0" data-action="nav" data-arg="scan">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-silver">
@@ -273,7 +278,7 @@
                     </div>
                   </div>
 
-                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('sec')">
+                  <div class="bench-tile" role="button" tabindex="0" data-action="nav" data-arg="sec">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-mint">
@@ -293,7 +298,7 @@
                     </div>
                   </div>
 
-                  <div class="bench-tile" role="button" tabindex="0" onclick="nav('audit')">
+                  <div class="bench-tile" role="button" tabindex="0" data-action="nav" data-arg="audit">
                     <div class="bench-tile-top">
                       <span class="bench-tile-kicker">
                         <span class="tile-icon ic-amber">
@@ -325,9 +330,9 @@
                 <div class="insp-copy-section">
                   <div class="sub-cell-lbl">QUICK COPY</div>
                   <div class="insp-copy-grid">
-                    <button class="mini-btn insp-copy-btn" id="btn-copy-ip" onclick="copyQuickField('ip')">📋 IP —</button>
-                    <button class="mini-btn insp-copy-btn" id="btn-copy-sw" onclick="copyQuickField('sw')">📋 Switch —</button>
-                    <button class="mini-btn insp-copy-btn" id="btn-copy-mac" onclick="copyQuickField('mac')">📋 MAC —</button>
+                    <button class="mini-btn insp-copy-btn" id="btn-copy-ip" data-action="copyQuickField" data-arg="ip">📋 IP —</button>
+                    <button class="mini-btn insp-copy-btn" id="btn-copy-sw" data-action="copyQuickField" data-arg="sw">📋 Switch —</button>
+                    <button class="mini-btn insp-copy-btn" id="btn-copy-mac" data-action="copyQuickField" data-arg="mac">📋 MAC —</button>
                   </div>
                 </div>
               </aside>
@@ -342,11 +347,11 @@
                 <div class="banner-sub" id="at-banner-sub">Runs automatically on carrier up • Toggle LAN-Only for offline switches</div>
               </div>
               <div class="cmd-strip-acts">
-                <button class="mini-btn" id="btn-at-profile" onclick="toggleAutotestProfile()">Profile: WAN</button>
-                <button class="mini-btn" id="btn-at-autolog" onclick="toggleAutotestAutoLog()">Auto-Log: OFF</button>
+                <button class="mini-btn" id="btn-at-profile" data-action="toggleAutotestProfile">Profile: WAN</button>
+                <button class="mini-btn" id="btn-at-autolog" data-action="toggleAutotestAutoLog">Auto-Log: OFF</button>
                 <span class="verdict-chip" id="at-verdict-chip">WAIT</span>
-                <button class="cmd-btn cmd-primary" onclick="runAutotestNow()" id="btn-at-run-title">RE-RUN</button>
-                <button class="cmd-btn cmd-good" onclick="quickSavePort()" id="at-save-title">SAVE W-01</button>
+                <button class="cmd-btn cmd-primary" data-action="runAutotestNow" id="btn-at-run-title">RE-RUN</button>
+                <button class="cmd-btn cmd-good" data-action="quickSavePort" id="at-save-title">SAVE W-01</button>
               </div>
             </div>
 
@@ -357,18 +362,18 @@
           <section class="view" id="view-sw">
             <div class="cmd-bar">
               <div class="seg-tabs">
-                <button class="seg-tab active" id="swtab-panel" onclick="setSwTab('panel')">FACEPLATE &amp; ID</button>
-                <button class="seg-tab" id="swtab-vlan" onclick="setSwTab('vlan')">VLAN PROBE</button>
-                <button class="seg-tab" id="swtab-snmp" onclick="setSwTab('snmp')">SNMPv2c</button>
+                <button class="seg-tab active" id="swtab-panel" data-action="setSwTab" data-arg="panel">FACEPLATE &amp; ID</button>
+                <button class="seg-tab" id="swtab-vlan" data-action="setSwTab" data-arg="vlan">VLAN PROBE</button>
+                <button class="seg-tab" id="swtab-snmp" data-action="setSwTab" data-arg="snmp">SNMPv2c</button>
               </div>
               <div class="cmd-strip-acts" id="sw-panel-cmds">
-                <button class="cmd-btn cmd-primary" id="btn-blink" onclick="toggleBlink()">
+                <button class="cmd-btn cmd-primary" id="btn-blink" data-action="toggleBlink">
                   <span id="btn-blink-title">⚡ BLINK LED</span>
                 </button>
-                <button class="cmd-btn cmd-neutral" onclick="rescanPort()">
+                <button class="cmd-btn cmd-neutral" data-action="rescanPort">
                   <span id="btn-rescan-title">RE-SCAN</span>
                 </button>
-                <button class="cmd-btn cmd-good" onclick="quickSavePort()">
+                <button class="cmd-btn cmd-good" data-action="quickSavePort">
                   <span id="sw-save-title">SAVE W-01</span>
                 </button>
               </div>
@@ -426,7 +431,7 @@
                   <div class="info-card compact-card">
                     <div class="card-hdr-flex" style="margin-bottom:2px;padding-bottom:4px;">
                       <span>SWITCH IDENTITY</span>
-                      <button class="mini-btn" onclick="copySwitchIdentity()" title="Copy Switch IP &amp; Port">📋 Copy</button>
+                      <button class="mini-btn" data-action="copySwitchIdentity" title="Copy Switch IP &amp; Port">📋 Copy</button>
                     </div>
                     <div class="kv"><span class="k">Mgmt IP</span><span class="v v-cyan" id="sw-kv-mgmt">—</span></div>
                     <div class="kv"><span class="k">Chassis MAC</span><span class="v" id="sw-kv-mac">—</span></div>
@@ -441,8 +446,8 @@
               <div class="diag-ctrl-bar">
                 <div class="chip-row" id="vlan-preset-chips" style="flex-wrap:wrap;flex:1;"></div>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
-                  <button class="mini-btn" onclick="openAddVlanPreset()">+ VLAN</button>
-                  <button class="diag-go-btn" id="btn-vlan-probe" onclick="runVlanProbeNow()">PROBE TRUNK</button>
+                  <button class="mini-btn" data-action="openAddVlanPreset">+ VLAN</button>
+                  <button class="diag-go-btn" id="btn-vlan-probe" data-action="runVlanProbeNow">PROBE TRUNK</button>
                 </div>
               </div>
 
@@ -472,11 +477,11 @@
                 <div class="chip-row" style="flex:1;">
                   <span class="k" style="font-size:10.5px;">Switch IP:</span>
                   <b class="v-cyan mono" style="font-size:11px;" id="snmp-target-lbl">—</b>
-                  <button class="mini-btn" onclick="editSnmpTarget()" title="Override Target IP">⌨ IP</button>
+                  <button class="mini-btn" data-action="editSnmpTarget" title="Override Target IP">⌨ IP</button>
                   <span class="k" style="font-size:10.5px;margin-left:6px;">Community:</span>
-                  <button class="target-chip active" id="btn-snmp-comm" onclick="editSnmpCommunity()">public ⌨</button>
+                  <button class="target-chip active" id="btn-snmp-comm" data-action="editSnmpCommunity">public ⌨</button>
                 </div>
-                <button class="diag-go-btn" id="btn-snmp-query" onclick="querySnmpNow()">QUERY SNMP</button>
+                <button class="diag-go-btn" id="btn-snmp-query" data-action="querySnmpNow">QUERY SNMP</button>
               </div>
 
               <div class="two-col">
@@ -503,23 +508,23 @@
           <section class="view" id="view-link">
             <div class="cmd-bar">
               <div class="seg-tabs">
-                <button class="seg-tab active" id="ltab-tdr" onclick="setLinkTab('tdr')">📏 TDR</button>
-                <button class="seg-tab" id="ltab-wiremap" onclick="setLinkTab('wiremap')">🔌 WIREMAP</button>
+                <button class="seg-tab active" id="ltab-tdr" data-action="setLinkTab" data-arg="tdr">📏 TDR</button>
+                <button class="seg-tab" id="ltab-wiremap" data-action="setLinkTab" data-arg="wiremap">🔌 WIREMAP</button>
               </div>
               <div class="tdr-nvp-bar" id="tdr-nvp-bar">
                 <span class="k" style="font-size:9.5px;">NVP:</span>
-                <button class="target-chip active" id="tdr-nvp-cat5e" onclick="setTdrPreset('cat5e')">Cat5e 69%</button>
-                <button class="target-chip" id="tdr-nvp-cat6" onclick="setTdrPreset('cat6')">Cat6 72%</button>
-                <button class="target-chip" id="tdr-nvp-cat6a" onclick="setTdrPreset('cat6a')">Cat6A 76%</button>
+                <button class="target-chip active" id="tdr-nvp-cat5e" data-action="setTdrPreset" data-arg="cat5e">Cat5e 69%</button>
+                <button class="target-chip" id="tdr-nvp-cat6" data-action="setTdrPreset" data-arg="cat6">Cat6 72%</button>
+                <button class="target-chip" id="tdr-nvp-cat6a" data-action="setTdrPreset" data-arg="cat6a">Cat6A 76%</button>
               </div>
               <div class="cmd-strip-acts" id="tdr-top-acts">
-                <button class="cmd-btn cmd-primary" id="btn-tdr" onclick="runTdrPulse()">
+                <button class="cmd-btn cmd-primary" id="btn-tdr" data-action="runTdrPulse">
                   <span id="btn-tdr-title">⚡ PULSE</span>
                 </button>
-                <button class="cmd-btn cmd-neutral" id="btn-stress" onclick="runStress()">
+                <button class="cmd-btn cmd-neutral" id="btn-stress" data-action="runStress">
                   <span id="btn-stress-title">20-PKT</span>
                 </button>
-                <button class="cmd-btn cmd-good" onclick="quickSavePort()">
+                <button class="cmd-btn cmd-good" data-action="quickSavePort">
                   <span id="tdr-save-title">SAVE W-01</span>
                 </button>
               </div>
@@ -583,10 +588,10 @@
                   <div class="banner-sub" id="wm-sub">IEEE 802.3 &amp; Broadcom BCM54213PE DSP Integrity</div>
                 </div>
                 <div class="cmd-strip-acts">
-                  <button class="cmd-btn cmd-primary" id="btn-wm-tdr" onclick="runTdrPulse()">
+                  <button class="cmd-btn cmd-primary" id="btn-wm-tdr" data-action="runTdrPulse">
                     <span>PULSE TDR</span>
                   </button>
-                  <button class="cmd-btn cmd-neutral" onclick="resetPhyErrors()">
+                  <button class="cmd-btn cmd-neutral" data-action="resetPhyErrors">
                     <span>RESET ERR</span>
                   </button>
                 </div>
@@ -628,22 +633,23 @@
           <!-- VIEW: SPEED & PATH DIAGNOSTICS -->
           <section class="view" id="view-diag">
             <div class="diag-tabs">
-              <button class="diag-tab active" id="dtab-ping" onclick="setDiagTab('ping')">LIVE PING</button>
-              <button class="diag-tab" id="dtab-trace" onclick="setDiagTab('trace')">TRACE &amp; MTU</button>
-              <button class="diag-tab" id="dtab-speed" onclick="setDiagTab('speed')">WAN SPEED</button>
-              <button class="diag-tab" id="dtab-iperf" onclick="setDiagTab('iperf')">iPERF3 LAN</button>
+              <button class="diag-tab active" id="dtab-ping" data-action="setDiagTab" data-arg="ping">LIVE PING</button>
+              <button class="diag-tab" id="dtab-trace" data-action="setDiagTab" data-arg="trace">TRACE &amp; MTU</button>
+              <button class="diag-tab" id="dtab-speed" data-action="setDiagTab" data-arg="speed">WAN SPEED</button>
+              <button class="diag-tab" id="dtab-iperf" data-action="setDiagTab" data-arg="iperf">iPERF3 LAN</button>
+              <button class="diag-tab" id="dtab-burnin" data-action="setDiagTab" data-arg="burnin">BURN-IN</button>
             </div>
 
             <!-- SUB-TAB 1: LIVE PING SPARKLINE -->
             <div class="diag-pane" id="diag-pane-ping">
               <div class="diag-ctrl-bar">
                 <div class="chip-row" id="ping-target-chips">
-                  <button class="target-chip active" data-t="gw" onclick="selectPingTarget('gw')">Gateway</button>
-                  <button class="target-chip" data-t="1.1.1.1" onclick="selectPingTarget('1.1.1.1')">1.1.1.1</button>
-                  <button class="target-chip" data-t="8.8.8.8" onclick="selectPingTarget('8.8.8.8')">8.8.8.8</button>
-                  <button class="target-chip" data-t="custom" onclick="openCustomPingTarget()">⌨ Custom</button>
+                  <button class="target-chip active" data-t="gw" data-action="selectPingTarget" data-arg="gw">Gateway</button>
+                  <button class="target-chip" data-t="1.1.1.1" data-action="selectPingTarget" data-arg="1.1.1.1">1.1.1.1</button>
+                  <button class="target-chip" data-t="8.8.8.8" data-action="selectPingTarget" data-arg="8.8.8.8">8.8.8.8</button>
+                  <button class="target-chip" data-t="custom" data-action="openCustomPingTarget">⌨ Custom</button>
                 </div>
-                <button class="diag-go-btn" id="btn-ping-toggle" onclick="togglePingMonitor()">▶ START PING</button>
+                <button class="diag-go-btn" id="btn-ping-toggle" data-action="togglePingMonitor">▶ START PING</button>
               </div>
 
               <div class="spark-card">
@@ -678,14 +684,14 @@
             <div class="diag-pane hidden" id="diag-pane-trace">
               <div class="diag-ctrl-bar">
                 <div class="chip-row" id="trace-target-chips">
-                  <button class="target-chip active" data-t="1.1.1.1" onclick="selectTraceTarget('1.1.1.1')">1.1.1.1</button>
-                  <button class="target-chip" data-t="8.8.8.8" onclick="selectTraceTarget('8.8.8.8')">8.8.8.8</button>
-                  <button class="target-chip" data-t="gw" onclick="selectTraceTarget('gw')">Gateway</button>
-                  <button class="target-chip" data-t="custom" onclick="openCustomTraceTarget()">⌨ Custom</button>
+                  <button class="target-chip active" data-t="1.1.1.1" data-action="selectTraceTarget" data-arg="1.1.1.1">1.1.1.1</button>
+                  <button class="target-chip" data-t="8.8.8.8" data-action="selectTraceTarget" data-arg="8.8.8.8">8.8.8.8</button>
+                  <button class="target-chip" data-t="gw" data-action="selectTraceTarget" data-arg="gw">Gateway</button>
+                  <button class="target-chip" data-t="custom" data-action="openCustomTraceTarget">⌨ Custom</button>
                 </div>
                 <div style="display:flex;gap:6px;">
-                  <button class="diag-go-btn" id="btn-trace-run" onclick="runTracerouteNow()">TRACEROUTE</button>
-                  <button class="diag-go-btn btn-secondary" id="btn-mtu-run" onclick="runMtuNow()">CHECK MTU</button>
+                  <button class="diag-go-btn" id="btn-trace-run" data-action="runTracerouteNow">TRACEROUTE</button>
+                  <button class="diag-go-btn btn-secondary" id="btn-mtu-run" data-action="runMtuNow">CHECK MTU</button>
                 </div>
               </div>
 
@@ -715,11 +721,11 @@
               <div class="diag-ctrl-bar">
                 <div class="chip-row" id="speed-iface-chips">
                   <span class="k" style="font-size:10px;margin-right:2px;">Egress:</span>
-                  <button class="target-chip active" data-s="auto" onclick="selectSpeedIface('auto')">Auto</button>
-                  <button class="target-chip" id="btn-spd-eth" data-s="eth" onclick="selectSpeedIface('eth')">ETH (eth0)</button>
-                  <button class="target-chip" data-s="wifi" onclick="selectSpeedIface('wifi')">Wi-Fi (wlan0)</button>
+                  <button class="target-chip active" data-s="auto" data-action="selectSpeedIface" data-arg="auto">Auto</button>
+                  <button class="target-chip" id="btn-spd-eth" data-s="eth" data-action="selectSpeedIface" data-arg="eth">ETH (eth0)</button>
+                  <button class="target-chip" data-s="wifi" data-action="selectSpeedIface" data-arg="wifi">Wi-Fi (wlan0)</button>
                 </div>
-                <button class="diag-go-btn" id="btn-speed-run" onclick="runSpeedTestNow()">▶ RUN SPEED TEST</button>
+                <button class="diag-go-btn" id="btn-speed-run" data-action="runSpeedTestNow">▶ RUN SPEED TEST</button>
               </div>
 
               <div class="speed-deck" id="speed-deck">
@@ -777,13 +783,17 @@
               </div>
             </div>
 
-            <!-- SUB-TAB 4: iPERF3 LAN CLIENT & SERVER -->
+            <!-- SUB-TAB 4: iPERF3 LAN CLIENT & SERVER + mDNS AUTO-DISCOVERY -->
             <div class="diag-pane hidden" id="diag-pane-iperf">
               <div class="info-card compact-card">
                 <div class="card-hdr-flex" style="margin-bottom:4px;">
-                  <span>SAVED LAN iPERF3 SERVER TARGETS</span>
-                  <button class="mini-btn" onclick="openAddIperfTarget()">+ Add Target</button>
+                  <span>iPERF3 TARGETS &amp; mDNS PEERS (<span id="iperf-mdns-count">0</span> FOUND)</span>
+                  <div style="display:flex;gap:5px;">
+                    <button class="mini-btn" id="btn-iperf-discover" data-action="discoverIperfPeersNow" title="Discover JackTrace &amp; LAN _iperf3._tcp servers over mDNS">📡 Discover</button>
+                    <button class="mini-btn" data-action="openAddIperfTarget">+ Add IP</button>
+                  </div>
                 </div>
+                <div class="chip-row" id="iperf-mdns-chips" style="flex-wrap:wrap;margin-bottom:4px;"></div>
                 <div class="chip-row" id="iperf-target-chips" style="flex-wrap:wrap;"></div>
               </div>
 
@@ -794,53 +804,175 @@
                   <div class="kv"><span class="k">TX Throughput</span><span class="v v-good" id="ipf-tx">—</span></div>
                   <div class="kv"><span class="k">RX Throughput</span><span class="v v-cyan" id="ipf-rx">—</span></div>
                   <div class="kv"><span class="k">Retransmits / State</span><span class="v" id="ipf-status">Ready</span></div>
-                  <button class="diag-go-btn" style="margin-top:6px;width:100%;" id="btn-ipf-client" onclick="runIperfClientNow()">RUN 5s iPERF3 CLIENT</button>
+                  <button class="diag-go-btn" style="margin-top:6px;width:100%;" id="btn-ipf-client" data-action="runIperfClientNow">RUN 5s iPERF3 CLIENT</button>
                 </div>
 
                 <div class="info-card">
                   <div class="card-hdr">LOCAL iPERF3 SERVER DAEMON (:5201)</div>
                   <div class="kv"><span class="k">Listen Status</span><span class="v" id="ipf-srv-status">Stopped</span></div>
+                  <div class="kv"><span class="k">mDNS Broadcast</span><span class="v v-cyan" id="ipf-srv-mdns">Inactive</span></div>
                   <div class="kv"><span class="k">Test NIC IP</span><span class="v v-cyan" id="ipf-srv-ip">—</span></div>
                   <div class="kv"><span class="k">Remote CLI</span><span class="v" id="ipf-srv-cli">iperf3 -c —</span></div>
-                  <div class="kv"><span class="k">Protocol / Port</span><span class="v">TCP/UDP 5201</span></div>
-                  <button class="diag-go-btn btn-secondary" style="margin-top:6px;width:100%;" id="btn-ipf-srv" onclick="toggleIperfServerNow()">START LOCAL SERVER</button>
+                  <button class="diag-go-btn btn-secondary" style="margin-top:6px;width:100%;" id="btn-ipf-srv" data-action="toggleIperfServerNow">START LOCAL SERVER</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 5: BURN-IN / INTERMITTENT FAULT MONITOR -->
+            <div class="diag-pane hidden" id="diag-pane-burnin">
+              <div class="diag-ctrl-bar">
+                <div class="chip-row" id="burnin-dur-chips">
+                  <span class="k" style="font-size:10px;">Run:</span>
+                  <button class="target-chip" data-dur="15" data-action="selectBurnInDuration" data-arg="15" data-arg-type="num">15m</button>
+                  <button class="target-chip active" data-dur="60" data-action="selectBurnInDuration" data-arg="60" data-arg-type="num">1h</button>
+                  <button class="target-chip" data-dur="240" data-action="selectBurnInDuration" data-arg="240" data-arg-type="num">4h</button>
+                  <button class="target-chip" data-dur="480" data-action="selectBurnInDuration" data-arg="480" data-arg-type="num">8h</button>
+                  <button class="target-chip" data-dur="1440" data-action="selectBurnInDuration" data-arg="1440" data-arg-type="num">24h</button>
+                  <button class="target-chip" id="btn-bi-target" data-action="openCustomBurnInTarget" title="Set Ping Target">Target: GW</button>
+                </div>
+                <div style="display:flex;gap:5px;flex-shrink:0;">
+                  <button class="mini-btn" id="btn-bi-marker" data-action="addBurnInMarkerPrompt" title="Drop Timestamped Event Marker">+ Marker</button>
+                  <a class="mini-btn kiosk-hide" id="btn-bi-csv" href="/api/diag/burnin/export.csv" style="text-decoration:none;">⬇ CSV</a>
+                  <button class="diag-go-btn" id="btn-bi-toggle" data-action="toggleBurnInNow">▶ START</button>
+                </div>
+              </div>
+
+              <div class="diag-stat-row">
+                <div class="pdf-stat-box">
+                  <div class="pdf-stat-lbl">ELAPSED / VERDICT</div>
+                  <div class="pdf-stat-val v-cyan" id="bi-stat-elapsed">0m 0s • IDLE</div>
+                </div>
+                <div class="pdf-stat-box">
+                  <div class="pdf-stat-lbl">LINK FLAPS</div>
+                  <div class="pdf-stat-val v-good" id="bi-stat-flaps">0</div>
+                </div>
+                <div class="pdf-stat-box">
+                  <div class="pdf-stat-lbl">RX CRC DELTA</div>
+                  <div class="pdf-stat-val v-good" id="bi-stat-crc">0</div>
+                </div>
+                <div class="pdf-stat-box">
+                  <div class="pdf-stat-lbl">LOSS / JITTER</div>
+                  <div class="pdf-stat-val v-good" id="bi-stat-loss">0% • —</div>
+                </div>
+              </div>
+
+              <div class="two-col" style="flex:1;min-height:0;">
+                <div class="spark-card">
+                  <div class="card-hdr-flex">
+                    <span id="bi-hdr-left">BURN-IN RTT &amp; FAULT TIMELINE</span>
+                    <span class="v-cyan" id="bi-hdr-right">0 samples</span>
+                  </div>
+                  <canvas id="burnin-canvas" width="380" height="150"></canvas>
+                </div>
+                <div class="info-card compact-card" style="overflow-y:auto;">
+                  <div class="card-hdr-flex" style="margin-bottom:3px;">
+                    <span>EVENT MARKERS &amp; FAULTS</span>
+                    <span class="stat-micro" id="bi-ev-count">0 events</span>
+                  </div>
+                  <div class="burnin-event-list" id="bi-event-list"></div>
                 </div>
               </div>
             </div>
           </section>
 
-          <!-- VIEW: SUBNET IP & HOSTNAME SCANNER -->
+          <!-- VIEW: SUBNET IP & HOSTNAME SCANNER + mDNS/SSDP SERVICE BROWSER -->
           <section class="view" id="view-scan">
             <div class="cmd-bar">
-              <div class="cmd-strip-info">
-                <span class="banner-title" id="scan-hdr-left">0 DEVICES • SUBNET —</span>
-                <span class="banner-sub" id="scan-hdr-right">Tap any host for 17-port TCP inspect &amp; Wake-on-LAN</span>
+              <div class="seg-tabs">
+                <button class="seg-tab active" id="scantab-hosts" data-action="setScanTab" data-arg="hosts">SUBNET HOSTS</button>
+                <button class="seg-tab" id="scantab-services" data-action="setScanTab" data-arg="services">SERVICES (mDNS/SSDP)</button>
               </div>
-              <div class="cmd-strip-acts">
-                <button class="cmd-btn cmd-neutral" onclick="nextScanPage()" title="Next Page">
+              <div class="cmd-strip-acts" id="scan-hosts-acts">
+                <button class="cmd-btn cmd-neutral" data-action="nextScanPage" title="Next Page">
                   <span id="btn-scan-page-sub">PG 1/1</span> ▾
                 </button>
-                <button class="cmd-btn cmd-primary" onclick="startSubnetScan()">
+                <button class="cmd-btn cmd-primary" data-action="startSubnetScan">
                   <span id="btn-scan-title">SWEEP /24</span>
                 </button>
               </div>
+              <div class="cmd-strip-acts hidden" id="scan-services-acts">
+                <button class="cmd-btn cmd-primary" id="btn-svc-scan" data-action="scanServicesNow">↻ SCAN SERVICES</button>
+              </div>
             </div>
 
-            <div class="table-card">
-              <table class="data-table scan-table">
-                <thead>
-                  <tr>
-                    <th style="width:19%">IP ADDRESS</th>
-                    <th style="width:27%">DEVICE HOSTNAME</th>
-                    <th style="width:22%">MANUFACTURER</th>
-                    <th style="width:32%">PORTS / INFERRED ROLE</th>
-                  </tr>
-                </thead>
-                <tbody id="scan-tbody"></tbody>
-              </table>
-              <div class="audit-foot" style="display:flex;justify-content:space-between;">
-                <span>Tap any host row to probe 17 TCP ports, HTTP title, mDNS &amp; send Wake-on-LAN</span>
-                <span>ARP + rDNS + NetBIOS</span>
+            <!-- SUB-TAB 1: SUBNET HOSTS (WITH WIDE APP-MODE MASTER-DETAIL) -->
+            <div class="diag-pane" id="scan-pane-hosts">
+              <div class="master-detail-split">
+                <div class="table-card master-main">
+                  <div class="card-hdr-flex" style="margin-bottom:3px;">
+                    <span id="scan-hdr-left">0 DEVICES • SUBNET —</span>
+                    <span class="stat-micro" id="scan-hdr-right">Tap any host for 17-port TCP inspect &amp; WoL</span>
+                  </div>
+                  <table class="data-table scan-table">
+                    <thead>
+                      <tr>
+                        <th style="width:19%">IP ADDRESS</th>
+                        <th style="width:27%">DEVICE HOSTNAME</th>
+                        <th style="width:22%">MANUFACTURER</th>
+                        <th style="width:32%">PORTS / INFERRED ROLE</th>
+                      </tr>
+                    </thead>
+                    <tbody id="scan-tbody"></tbody>
+                  </table>
+                  <div class="audit-foot" style="display:flex;justify-content:space-between;">
+                    <span>Tap any host row to probe 17 TCP ports, HTTP title, mDNS &amp; send Wake-on-LAN</span>
+                    <span>ARP + rDNS + NetBIOS</span>
+                  </div>
+                </div>
+
+                <!-- Docked App-Mode Host Inspector (1080px+) -->
+                <aside class="info-card master-detail-pane" id="scan-detail-pane">
+                  <div class="card-hdr-flex">
+                    <span style="color:#fbbf24;" id="sd-title">HOST INSPECTOR</span>
+                    <button class="mini-btn" data-action="rescanHostModal" id="sd-btn-rescan">↻ Probe</button>
+                  </div>
+                  <div id="sd-empty" class="md-empty">Select any host on the left to inspect open TCP ports, HTTP title, mDNS hints, or send Wake-on-LAN.</div>
+                  <div id="sd-content" class="hidden" style="display:flex;flex-direction:column;gap:6px;flex:1;min-height:0;">
+                    <div class="kv"><span class="k">IP / RTT</span><span class="v v-cyan" id="sd-ip">—</span></div>
+                    <div class="kv"><span class="k">Hostname</span><span class="v" id="sd-host">—</span></div>
+                    <div class="kv"><span class="k">MAC</span><span class="v mono" id="sd-mac">—</span></div>
+                    <div class="kv"><span class="k">Vendor</span><span class="v" id="sd-vendor">—</span></div>
+                    <div class="kv"><span class="k">Role</span><span class="v v-good" id="sd-role">—</span></div>
+                    <div class="sub-cell-lbl" style="margin-top:2px;">OPEN PORTS &amp; BANNERS</div>
+                    <div class="chip-row" id="sd-ports" style="flex-wrap:wrap;"></div>
+                    <div class="kv"><span class="k">HTTP Title</span><span class="v" id="sd-http">—</span></div>
+                    <div class="kv"><span class="k">mDNS / Hints</span><span class="v v-cyan" id="sd-mdns">—</span></div>
+                    <div class="sys-btn-row" style="margin-top:auto;">
+                      <button class="sys-btn active" id="sd-btn-wol" data-action="sendHostWol">⚡ WoL</button>
+                      <button class="sys-btn" data-action="pingHostFromModal">Ping</button>
+                      <button class="sys-btn" data-action="traceHostFromModal">Trace</button>
+                    </div>
+                  </div>
+                </aside>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 2: mDNS / BONJOUR & SSDP SERVICE BROWSER -->
+            <div class="diag-pane hidden" id="scan-pane-services">
+              <div class="diag-ctrl-bar">
+                <div class="chip-row" id="svc-cat-chips" style="flex-wrap:wrap;">
+                  <button class="target-chip active" data-cat="all" data-action="setServiceCatFilter" data-arg="all">ALL (<span id="svccnt-all">0</span>)</button>
+                  <button class="target-chip" data-cat="iperf3" data-action="setServiceCatFilter" data-arg="iperf3">⚡ iPerf3 (<span id="svccnt-iperf3">0</span>)</button>
+                  <button class="target-chip" data-cat="printer" data-action="setServiceCatFilter" data-arg="printer">🖨 Printers</button>
+                  <button class="target-chip" data-cat="camera" data-action="setServiceCatFilter" data-arg="camera">📷 Cameras</button>
+                  <button class="target-chip" data-cat="nas" data-action="setServiceCatFilter" data-arg="nas">💾 NAS</button>
+                  <button class="target-chip" data-cat="cast" data-action="setServiceCatFilter" data-arg="cast">📺 AirPlay/Cast</button>
+                </div>
+                <span class="stat-micro mono" id="svc-scan-meta">Ready</span>
+              </div>
+              <div class="table-card" style="overflow-y:auto;">
+                <table class="data-table compact-table">
+                  <thead>
+                    <tr>
+                      <th style="width:28%">SERVICE NAME</th>
+                      <th style="width:14%">TYPE / PROTO</th>
+                      <th style="width:20%">IP : PORT</th>
+                      <th style="width:26%">DISCOVERY RECORD / TXT</th>
+                      <th style="width:12%">ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody id="svc-tbody"></tbody>
+                </table>
               </div>
             </div>
           </section>
@@ -848,9 +980,9 @@
           <!-- VIEW: WI-FI SITE SURVEY & CHANNEL ANALYZER -->
           <section class="view" id="view-wifi">
             <div class="wifi-tabs">
-              <button class="diag-tab active" id="wtab-list" onclick="setWifiTab('list')">NETWORKS</button>
-              <button class="diag-tab" id="wtab-graph" onclick="setWifiTab('graph')">CHANNEL GRAPH</button>
-              <button class="diag-tab" id="wtab-walk" onclick="setWifiTab('walk')">WALK METER</button>
+              <button class="diag-tab active" id="wtab-list" data-action="setWifiTab" data-arg="list">NETWORKS</button>
+              <button class="diag-tab" id="wtab-graph" data-action="setWifiTab" data-arg="graph">CHANNEL GRAPH</button>
+              <button class="diag-tab" id="wtab-walk" data-action="setWifiTab" data-arg="walk">WALK METER</button>
             </div>
 
             <div class="banner-card warn hidden" id="wifi-ap-warn">
@@ -858,22 +990,22 @@
                 <div class="banner-title">Field AP Active on wlan0 (Survey Paused)</div>
                 <div class="banner-sub" id="wifi-ap-warn-sub">Stop JackTrace-AP in SYS → Wi-Fi before scanning nearby Wi-Fi networks</div>
               </div>
-              <button class="diag-go-btn btn-secondary" onclick="openSysWifiTab()">Wi-Fi Settings ▸</button>
+              <button class="diag-go-btn btn-secondary" data-action="openSysWifiTab">Wi-Fi Settings ▸</button>
             </div>
 
             <!-- SUB-TAB 1: AP TABLE -->
             <div class="diag-pane" id="wifi-pane-list">
               <div class="diag-ctrl-bar">
                 <div class="chip-row" id="wifi-band-chips">
-                  <button class="target-chip active" data-b="ALL" onclick="setWifiBandFilter('ALL')">ALL (<span id="wcnt-all">0</span>)</button>
-                  <button class="target-chip" data-b="2.4 GHz" onclick="setWifiBandFilter('2.4 GHz')">2.4G (<span id="wcnt-24">0</span>)</button>
-                  <button class="target-chip" data-b="5 GHz" onclick="setWifiBandFilter('5 GHz')">5G (<span id="wcnt-5">0</span>)</button>
-                  <button class="target-chip hidden" id="btn-wband-6g" data-b="6 GHz" onclick="setWifiBandFilter('6 GHz')">6G (<span id="wcnt-6">0</span>)</button>
+                  <button class="target-chip active" data-b="ALL" data-action="setWifiBandFilter" data-arg="ALL">ALL (<span id="wcnt-all">0</span>)</button>
+                  <button class="target-chip" data-b="2.4 GHz" data-action="setWifiBandFilter" data-arg="2.4 GHz">2.4G (<span id="wcnt-24">0</span>)</button>
+                  <button class="target-chip" data-b="5 GHz" data-action="setWifiBandFilter" data-arg="5 GHz">5G (<span id="wcnt-5">0</span>)</button>
+                  <button class="target-chip hidden" id="btn-wband-6g" data-b="6 GHz" data-action="setWifiBandFilter" data-arg="6 GHz">6G (<span id="wcnt-6">0</span>)</button>
                   <span class="pill tile-chip" id="wifi-best-ch">Best 2.4G: Ch —</span>
                 </div>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
-                  <button class="mini-btn" onclick="openSysWifiTab()">Switch Wi-Fi</button>
-                  <button class="diag-go-btn" id="btn-wifi-scan" onclick="scanWifiNow()">SCAN WI-FI</button>
+                  <button class="mini-btn" data-action="openSysWifiTab">Switch Wi-Fi</button>
+                  <button class="diag-go-btn" id="btn-wifi-scan" data-action="scanWifiNow">SCAN WI-FI</button>
                 </div>
               </div>
 
@@ -897,12 +1029,12 @@
             <div class="diag-pane hidden" id="wifi-pane-graph">
               <div class="diag-ctrl-bar">
                 <div class="chip-row" id="wifi-graph-band-chips">
-                  <button class="target-chip active" data-gb="2.4 GHz" onclick="setWifiGraphBand('2.4 GHz')">2.4 GHz (Ch 1–13)</button>
-                  <button class="target-chip" data-gb="5 GHz" onclick="setWifiGraphBand('5 GHz')">5 GHz (Ch 36–165)</button>
-                  <button class="target-chip hidden" id="btn-wgraph-6g" data-gb="6 GHz" onclick="setWifiGraphBand('6 GHz')">6 GHz (Ch 1–233)</button>
+                  <button class="target-chip active" data-gb="2.4 GHz" data-action="setWifiGraphBand" data-arg="2.4 GHz">2.4 GHz (Ch 1–13)</button>
+                  <button class="target-chip" data-gb="5 GHz" data-action="setWifiGraphBand" data-arg="5 GHz">5 GHz (Ch 36–165)</button>
+                  <button class="target-chip hidden" id="btn-wgraph-6g" data-gb="6 GHz" data-action="setWifiGraphBand" data-arg="6 GHz">6 GHz (Ch 1–233)</button>
                   <span class="pill tile-chip" id="wifi-graph-best-ch">Best 2.4G: Ch —</span>
                 </div>
-                <button class="diag-go-btn" id="btn-wifi-rescan" onclick="scanWifiNow()">RE-SCAN</button>
+                <button class="diag-go-btn" id="btn-wifi-rescan" data-action="scanWifiNow">RE-SCAN</button>
               </div>
 
               <div class="wifi-graph-split">
@@ -928,8 +1060,8 @@
                   <div class="banner-sub" id="walk-ap-sub">Tap row in Networks or click Track Connected</div>
                 </div>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
-                  <button class="diag-go-btn btn-secondary" onclick="walkConnectedWifi()">Track Connected</button>
-                  <button class="diag-go-btn" id="btn-walk-toggle" onclick="toggleWifiWalk()">▶ START WALK</button>
+                  <button class="diag-go-btn btn-secondary" data-action="walkConnectedWifi">Track Connected</button>
+                  <button class="diag-go-btn" id="btn-walk-toggle" data-action="toggleWifiWalk">▶ START WALK</button>
                 </div>
               </div>
 
@@ -966,15 +1098,15 @@
           <section class="view" id="view-sec">
             <div class="cmd-bar">
               <div class="seg-tabs">
-                <button class="seg-tab active" id="sectab-grade" onclick="setSecTab('grade')">SECURITY GRADE</button>
-                <button class="seg-tab" id="sectab-forensics" onclick="setSecTab('forensics')">L2 / DHCP</button>
-                <button class="seg-tab" id="sectab-pcap" onclick="setSecTab('pcap')">PCAP &amp; TAP</button>
+                <button class="seg-tab active" id="sectab-grade" data-action="setSecTab" data-arg="grade">SECURITY GRADE</button>
+                <button class="seg-tab" id="sectab-forensics" data-action="setSecTab" data-arg="forensics">L2 / DHCP</button>
+                <button class="seg-tab" id="sectab-pcap" data-action="setSecTab" data-arg="pcap">PCAP &amp; TAP</button>
               </div>
               <div class="cmd-strip-acts">
-                <button class="cmd-btn cmd-primary" onclick="probeSecurity()">
+                <button class="cmd-btn cmd-primary" data-action="probeSecurity">
                   <span id="btn-sec-probe-title">PROBE DHCP</span>
                 </button>
-                <button class="cmd-btn cmd-good" onclick="quickSavePort()">
+                <button class="cmd-btn cmd-good" data-action="quickSavePort">
                   <span id="sec-save-title">SAVE W-01</span>
                 </button>
               </div>
@@ -1019,7 +1151,7 @@
               <div class="table-card" style="overflow-y:auto;">
                 <div class="card-hdr-flex">
                   <span>DHCP OFFER OPTION FORENSICS (OPT 1, 15, 42, 43, 51, 66/150, 67, 252)</span>
-                  <button class="mini-btn" onclick="probeSecurity()">Refresh Probe</button>
+                  <button class="mini-btn" data-action="probeSecurity">Refresh Probe</button>
                 </div>
                 <table class="data-table compact-table">
                   <thead>
@@ -1046,17 +1178,17 @@
                   <div class="kv"><span class="k">Latest File</span><span class="v" id="pcap-pane-file">None recorded</span></div>
                   <div class="prefix-bar" id="pcap-filter-bar" style="margin:2px 0;">
                     <span class="k" style="font-size:10px;">BPF:</span>
-                    <button class="target-chip active" data-bpf="all" onclick="selectPcapFilter('all')">All</button>
-                    <button class="target-chip" data-bpf="l2_control" onclick="selectPcapFilter('l2_control')">L2 Ctrl</button>
-                    <button class="target-chip" data-bpf="dhcp_arp_dns" onclick="selectPcapFilter('dhcp_arp_dns')">DHCP/DNS</button>
-                    <button class="target-chip" data-bpf="icmp_tcp_syn" onclick="selectPcapFilter('icmp_tcp_syn')">ICMP/SYN</button>
+                    <button class="target-chip active" data-bpf="all" data-action="selectPcapFilter" data-arg="all">All</button>
+                    <button class="target-chip" data-bpf="l2_control" data-action="selectPcapFilter" data-arg="l2_control">L2 Ctrl</button>
+                    <button class="target-chip" data-bpf="dhcp_arp_dns" data-action="selectPcapFilter" data-arg="dhcp_arp_dns">DHCP/DNS</button>
+                    <button class="target-chip" data-bpf="icmp_tcp_syn" data-action="selectPcapFilter" data-arg="icmp_tcp_syn">ICMP/SYN</button>
                   </div>
                   <div class="sys-btn-row" style="margin-top:auto;">
-                    <button class="sys-btn" id="btn-pcap-15" onclick="startPcap(15)">15s</button>
-                    <button class="sys-btn" id="btn-pcap-60" onclick="startPcap(60)">60s</button>
-                    <button class="sys-btn" id="btn-pcap-cont" onclick="startPcap(0)">Cont.</button>
-                    <button class="sys-btn sys-danger hidden" id="btn-pcap-stop" onclick="stopPcap()">⏹ Stop</button>
-                    <button class="sys-btn" id="btn-pcap-tailcat" onclick="launchTailcatPcapStream()" title="Stream live packets over encrypted Tailcat tunnel">🦈 Tailcat</button>
+                    <button class="sys-btn" id="btn-pcap-15" data-action="startPcap" data-arg="15" data-arg-type="num">15s</button>
+                    <button class="sys-btn" id="btn-pcap-60" data-action="startPcap" data-arg="60" data-arg-type="num">60s</button>
+                    <button class="sys-btn" id="btn-pcap-cont" data-action="startPcap" data-arg="0" data-arg-type="num">Cont.</button>
+                    <button class="sys-btn sys-danger hidden" id="btn-pcap-stop" data-action="stopPcap">⏹ Stop</button>
+                    <button class="sys-btn" id="btn-pcap-tailcat" data-action="launchTailcatPcapStream" title="Stream live packets over encrypted Tailcat tunnel">🦈 Tailcat</button>
                     <a id="btn-pcap-pane-dl" href="/api/audit/latest.pcap" class="sys-btn kiosk-hide hidden" style="text-align:center;text-decoration:none;">⬇ .PCAP</a>
                   </div>
                 </div>
@@ -1074,8 +1206,8 @@
                   </div>
                   <div class="banner-sub" id="sec-tap-note" style="white-space:normal;margin-top:2px;">Transparent L2 bridge (LLDP/802.1X passthrough, ip_forward=0)</div>
                   <div class="sys-btn-row" style="margin-top:auto;">
-                    <button class="sys-btn" id="btn-sec-tap-toggle" onclick="toggleInlineTap('sec')">ENABLE TAP</button>
-                    <button class="sys-btn" onclick="openSysNicsTab()">NICs</button>
+                    <button class="sys-btn" id="btn-sec-tap-toggle" data-action="toggleInlineTap" data-arg="sec">ENABLE TAP</button>
+                    <button class="sys-btn" data-action="openSysNicsTab">NICs</button>
                   </div>
                 </div>
               </div>
@@ -1086,15 +1218,15 @@
           <section class="view" id="view-audit">
             <div class="cmd-bar">
               <div class="seg-tabs">
-                <button class="seg-tab active" id="atab-log" onclick="setAuditTab('log')">AUDIT LOG</button>
-                <button class="seg-tab" id="atab-sync" onclick="setAuditTab('sync')">SYNC &amp; NETBOX</button>
-                <button class="seg-tab" id="atab-printer" onclick="setAuditTab('printer')">BT PRINTER</button>
+                <button class="seg-tab active" id="atab-log" data-action="setAuditTab" data-arg="log">AUDIT LOG</button>
+                <button class="seg-tab" id="atab-sync" data-action="setAuditTab" data-arg="sync">SYNC &amp; NETBOX</button>
+                <button class="seg-tab" id="atab-printer" data-action="setAuditTab" data-arg="printer">BT PRINTER</button>
               </div>
               <div class="cmd-strip-acts">
-                <button class="cmd-btn cmd-primary" onclick="quickSavePort()">
+                <button class="cmd-btn cmd-primary" data-action="quickSavePort">
                   <span id="audit-save-title">SAVE W-01</span>
                 </button>
-                <button class="cmd-btn cmd-neutral" onclick="openPdfReport()">PDF REPORT</button>
+                <button class="cmd-btn cmd-neutral" data-action="openPdfReport">PDF REPORT</button>
               </div>
             </div>
 
@@ -1106,26 +1238,31 @@
                     <div style="display:flex;align-items:center;gap:4px;min-width:0;">
                       <span>JOB:</span>
                       <select id="sel-audit-job" class="job-select" onchange="switchAuditJob()"></select>
-                      <button class="mini-btn" onclick="openRenameJobKeyboard()" title="Rename Active Job">✎</button>
-                      <button class="mini-btn" onclick="openNewJobKeyboard()" title="Create New Audit Job">+ New</button>
-                      <button class="mini-btn" id="btn-job-profile" onclick="openJobProfileModal()" title="Job AutoTest Spec">⚙ Spec</button>
-                      <button class="mini-btn" onclick="deleteActiveAuditJob()" title="Delete Active Job">🗑</button>
+                      <button class="mini-btn" data-action="openRenameJobKeyboard" title="Rename Active Job">✎</button>
+                      <button class="mini-btn" data-action="openNewJobKeyboard" title="Create New Audit Job">+ New</button>
+                      <button class="mini-btn" id="btn-job-profile" data-action="openJobProfileModal" title="Job AutoTest Spec">⚙ Spec</button>
+                      <button class="mini-btn" data-action="deleteActiveAuditJob" title="Delete Active Job">🗑</button>
                     </div>
                     <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
                       <span class="v-cyan" id="audit-next-lbl">NEXT: W-01</span>
-                      <button class="mini-btn" onclick="clearAuditJob()" title="Clear saved drops in current job">Reset</button>
+                      <button class="mini-btn" data-action="clearAuditJob" title="Clear saved drops in current job">Reset</button>
                     </div>
                   </div>
 
-                  <div class="prefix-bar" id="audit-prefix-bar">
+                  <div class="prefix-bar" id="audit-prefix-bar" style="flex-wrap:wrap;gap:3px;">
                     <span class="k" style="font-size:10px;">Prefix:</span>
-                    <button class="target-chip active" data-p="W" onclick="setDropPrefix('W')">W-</button>
-                    <button class="target-chip" data-p="AP" onclick="setDropPrefix('AP')">AP-</button>
-                    <button class="target-chip" data-p="CAM" onclick="setDropPrefix('CAM')">CAM-</button>
-                    <button class="target-chip" data-p="SW" onclick="setDropPrefix('SW')">SW-</button>
-                    <button class="target-chip" data-p="DESK" onclick="setDropPrefix('DESK')">DESK-</button>
-                    <span class="tile-stat hidden" id="audit-baseline-pill" style="margin-left:auto;max-width:190px;"></span>
+                    <button class="target-chip active" data-p="W" data-action="setDropPrefix" data-arg="W">W-</button>
+                    <button class="target-chip" data-p="AP" data-action="setDropPrefix" data-arg="AP">AP-</button>
+                    <button class="target-chip" data-p="CAM" data-action="setDropPrefix" data-arg="CAM">CAM-</button>
+                    <button class="target-chip" data-p="SW" data-action="setDropPrefix" data-arg="SW">SW-</button>
+                    <button class="target-chip" data-p="DESK" data-action="setDropPrefix" data-arg="DESK">DESK-</button>
+                    <div style="margin-left:auto;display:flex;align-items:center;gap:3px;min-width:0;">
+                      <span class="tile-stat hidden" id="audit-baseline-pill" style="max-width:118px;"></span>
+                      <button class="mini-btn" id="btn-set-golden" data-action="captureGoldenBaselineNow" title="Save current live wall jack as Golden Port Baseline">★ Gold</button>
+                      <button class="mini-btn hidden" id="btn-clear-golden" data-action="clearGoldenBaselineNow" title="Clear Golden Port Baseline">✕</button>
+                    </div>
                   </div>
+                  <div class="golden-drift-strip hidden" id="audit-golden-drift"></div>
 
                   <div class="audit-table-wrap">
                     <table class="data-table compact-table">
@@ -1150,15 +1287,16 @@
                   <div class="qr-row">
                     <img id="audit-qr" class="qr-img" alt="QR Code" src="">
                     <div class="qr-meta">
-                      <div class="qr-title">Scan for PDF / CSV Portal</div>
-                      <a id="audit-pdf-link" href="/api/audit/report.pdf" onclick="openPdfReport(); return false;" class="portal-link">/api/audit/report.pdf</a>
+                      <div class="qr-title">Scan for Phone Companion</div>
+                      <a id="audit-pdf-link" href="/mobile" target="_blank" class="portal-link">/mobile</a>
                       <div class="qr-kv">Wi-Fi: <b id="audit-wifi-lbl">—</b></div>
                       <div class="qr-kv">PCAP: <b id="audit-pcap-lbl">None</b></div>
                       <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-top:4px;">
+                        <a id="btn-open-mobile" href="/mobile" target="_blank" class="mini-btn kiosk-hide">📱 Phone</a>
                         <a href="/api/audit/report.csv" class="mini-btn kiosk-hide">⬇ .CSV</a>
                         <a href="/api/audit/report.json" target="_blank" class="mini-btn kiosk-hide">⬇ .JSON</a>
                         <a id="btn-dl-pcap" href="/api/audit/latest.pcap" class="mini-btn kiosk-hide hidden">⬇ .PCAP</a>
-                        <button class="mini-btn" onclick="toggleHotspot()" id="btn-hotspot">Field AP</button>
+                        <button class="mini-btn" data-action="toggleHotspot" id="btn-hotspot">Field AP</button>
                       </div>
                     </div>
                   </div>
@@ -1172,7 +1310,7 @@
                 <div class="info-card compact-card">
                   <div class="card-hdr-flex" style="margin-bottom:3px;">
                     <span>WEBHOOK (JSON)</span>
-                    <button class="mini-btn" id="btn-wh-toggle" onclick="toggleWebhookEnabled()">OFF</button>
+                    <button class="mini-btn" id="btn-wh-toggle" data-action="toggleWebhookEnabled">OFF</button>
                   </div>
                   <div class="kv">
                     <span class="k">Endpoint URL</span>
@@ -1183,9 +1321,9 @@
                     <span class="v" id="sync-wh-tok">None</span>
                   </div>
                   <div class="sync-btn-row">
-                    <button class="mini-btn" aria-label="Edit Webhook URL" onclick="editWebhookUrl()">✎ URL</button>
-                    <button class="mini-btn" aria-label="Set Webhook Token" onclick="editWebhookToken()">🔑 Token</button>
-                    <button class="mini-btn" aria-label="Clear Webhook Token" onclick="clearWebhookToken()">Clear</button>
+                    <button class="mini-btn" aria-label="Edit Webhook URL" data-action="editWebhookUrl">✎ URL</button>
+                    <button class="mini-btn" aria-label="Set Webhook Token" data-action="editWebhookToken">🔑 Token</button>
+                    <button class="mini-btn" aria-label="Clear Webhook Token" data-action="clearWebhookToken">Clear</button>
                   </div>
                 </div>
 
@@ -1193,8 +1331,8 @@
                   <div class="card-hdr-flex" style="margin-bottom:3px;">
                     <span>NETBOX DCIM API</span>
                     <div style="display:flex;gap:4px;">
-                      <button class="mini-btn" onclick="testNetboxNow()">Test</button>
-                      <button class="mini-btn" id="btn-nb-toggle" onclick="toggleNetboxEnabled()">OFF</button>
+                      <button class="mini-btn" data-action="testNetboxNow">Test</button>
+                      <button class="mini-btn" id="btn-nb-toggle" data-action="toggleNetboxEnabled">OFF</button>
                     </div>
                   </div>
                   <div class="kv">
@@ -1206,9 +1344,9 @@
                     <span class="v" id="sync-nb-tok">None</span>
                   </div>
                   <div class="sync-btn-row">
-                    <button class="mini-btn" aria-label="Edit NetBox URL" onclick="editNetboxUrl()">✎ URL</button>
-                    <button class="mini-btn" aria-label="Set NetBox Token" onclick="editNetboxToken()">🔑 Token</button>
-                    <button class="mini-btn" aria-label="Clear NetBox Token" onclick="clearNetboxToken()">Clear</button>
+                    <button class="mini-btn" aria-label="Edit NetBox URL" data-action="editNetboxUrl">✎ URL</button>
+                    <button class="mini-btn" aria-label="Set NetBox Token" data-action="editNetboxToken">🔑 Token</button>
+                    <button class="mini-btn" aria-label="Clear NetBox Token" data-action="clearNetboxToken">Clear</button>
                   </div>
                 </div>
               </div>
@@ -1217,10 +1355,10 @@
                 <div class="card-hdr-flex" style="margin-bottom:3px;">
                   <span id="sync-queue-summary">OFFLINE RETRY QUEUE • 0 Pending • 0 Sent • 0 Failed</span>
                   <div style="display:flex;gap:4px;flex-shrink:0;">
-                    <button class="mini-btn" id="btn-sync-auto" onclick="toggleAutoSync()">Auto-Sync: OFF</button>
-                    <button class="mini-btn" onclick="pushJobToSync()">Push Job</button>
-                    <button class="mini-btn" id="btn-sync-flush" onclick="flushSyncNow()">Flush</button>
-                    <button class="mini-btn" onclick="clearSyncQueueNow()">Clear</button>
+                    <button class="mini-btn" id="btn-sync-auto" data-action="toggleAutoSync">Auto-Sync: OFF</button>
+                    <button class="mini-btn" data-action="pushJobToSync">Push Job</button>
+                    <button class="mini-btn" id="btn-sync-flush" data-action="flushSyncNow">Flush</button>
+                    <button class="mini-btn" data-action="clearSyncQueueNow">Clear</button>
                   </div>
                 </div>
                 <table class="data-table compact-table">
@@ -1245,8 +1383,8 @@
                   <div class="card-hdr-flex" style="margin-bottom:4px;">
                     <span>BLUETOOTH THERMAL PRINTER</span>
                     <div style="display:flex;gap:4px;">
-                      <button class="mini-btn" onclick="openManualPrinterMac()">✎ MAC</button>
-                      <button class="mini-btn" id="btn-prt-scan" onclick="scanPrintersNow()">Scan BT</button>
+                      <button class="mini-btn" data-action="openManualPrinterMac">✎ MAC</button>
+                      <button class="mini-btn" id="btn-prt-scan" data-action="scanPrintersNow">Scan BT</button>
                     </div>
                   </div>
                   <div class="kv" style="margin-bottom:4px;">
@@ -1255,8 +1393,8 @@
                   </div>
                   <div class="prt-list" id="prt-dev-list"></div>
                   <div class="sys-btn-row" style="margin-top:auto;">
-                    <button class="sys-btn" id="btn-prt-last" onclick="printLastSavedDrop()">Print Last Drop</button>
-                    <button class="sys-btn active" id="btn-prt-live" onclick="printLiveReceiptNow()">Print Live Port</button>
+                    <button class="sys-btn" id="btn-prt-last" data-action="printLastSavedDrop">Print Last Drop</button>
+                    <button class="sys-btn active" id="btn-prt-live" data-action="printLiveReceiptNow">Print Live Port</button>
                   </div>
                 </div>
 
@@ -1274,7 +1412,7 @@
             <div class="serial-ctrl-bar">
               <div style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;">
                 <select id="sel-serial-port" class="job-select" style="max-width:230px;"></select>
-                <button class="mini-btn" onclick="refreshSerialPorts()" title="Refresh Serial Ports">↻</button>
+                <button class="mini-btn" data-action="refreshSerialPorts" title="Refresh Serial Ports">↻</button>
                 <select id="sel-serial-baud" class="job-select">
                   <option value="9600" selected>9600</option>
                   <option value="19200">19200</option>
@@ -1285,11 +1423,11 @@
                 <span class="tile-stat" id="serial-status-lbl">Disconnected</span>
               </div>
               <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-                <button class="diag-go-btn" id="btn-serial-conn" onclick="toggleSerialConnect()">CONNECT</button>
-                <button class="mini-btn" onclick="serialSendBreak()" title="Send 250ms Break">BREAK</button>
-                <button class="mini-btn" onclick="serialSendCtrlC()" title="Send Ctrl+C">^C</button>
-                <button class="mini-btn" onclick="serialClearTerm()">Clear</button>
-                <button class="mini-btn" onclick="serialDownloadLog()">⬇ .TXT</button>
+                <button class="diag-go-btn" id="btn-serial-conn" data-action="toggleSerialConnect">CONNECT</button>
+                <button class="mini-btn" data-action="serialSendBreak" title="Send 250ms Break">BREAK</button>
+                <button class="mini-btn" data-action="serialSendCtrlC" title="Send Ctrl+C">^C</button>
+                <button class="mini-btn" data-action="serialClearTerm">Clear</button>
+                <button class="mini-btn" data-action="serialDownloadLog">⬇ .TXT</button>
               </div>
             </div>
 
@@ -1297,12 +1435,12 @@
 
             <div class="serial-quick-bar">
               <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                <button class="target-chip" onclick="serialQuickCmd('')">↵ Enter</button>
-                <button class="target-chip" onclick="serialQuickCmd('show version')">show ver</button>
-                <button class="target-chip" onclick="serialQuickCmd('show int status')">show int</button>
-                <button class="target-chip" onclick="serialQuickCmd('show lldp neighbors')">show lldp</button>
-                <button class="target-chip" onclick="serialQuickCmd('show vlan')">show vlan</button>
-                <button class="mini-btn" onclick="openSerialKeyboard()">⌨ Type Cmd</button>
+                <button class="target-chip" data-action="serialQuickCmd" data-arg="">↵ Enter</button>
+                <button class="target-chip" data-action="serialQuickCmd" data-arg="show version">show ver</button>
+                <button class="target-chip" data-action="serialQuickCmd" data-arg="show int status">show int</button>
+                <button class="target-chip" data-action="serialQuickCmd" data-arg="show lldp neighbors">show lldp</button>
+                <button class="target-chip" data-action="serialQuickCmd" data-arg="show vlan">show vlan</button>
+                <button class="mini-btn" data-action="openSerialKeyboard">⌨ Type Cmd</button>
               </div>
               <span class="stat-micro mono" id="serial-counters">RX 0 B · TX 0 B</span>
             </div>
@@ -1311,11 +1449,11 @@
           <!-- PENTEST VIEW 1: CRIMSON COMMAND HUB -->
           <section class="view" id="view-pt-hub">
             <div class="live-hero-card pt-hero-card">
-              <button class="live-port-box pt-port-box" onclick="openSysNicsTab()" title="Inspect Active Interface">
+              <button class="live-port-box pt-port-box" data-action="openSysNicsTab" title="Inspect Active Interface">
                 <span class="live-port-lbl">IFACE</span>
                 <span class="live-port-num" id="pt-hub-iface" style="font-size:18px;">eth0</span>
               </button>
-              <div class="live-hero-mid" onclick="nav('pt-sniff')">
+              <div class="live-hero-mid" data-action="nav" data-arg="pt-sniff">
                 <div class="live-hero-top">
                   <span class="verdict-chip pt-chip-red" id="pt-hub-badge">PENTEST ACTIVE</span>
                   <span class="live-proto-meta" id="pt-hub-meta">Authorized mode • Resets on reboot</span>
@@ -1324,13 +1462,13 @@
                 <div class="live-sw-sub" id="pt-hub-sub">Switch — · Gateway —</div>
               </div>
               <div class="live-hero-acts">
-                <button class="cmd-btn cmd-primary" onclick="openSysRemoteTab()">📡 TAILCAT</button>
-                <button class="cmd-btn cmd-neutral" onclick="setPentestMode(false)">✕ EXIT PENTEST</button>
+                <button class="cmd-btn cmd-primary" data-action="openSysRemoteTab">📡 TAILCAT</button>
+                <button class="cmd-btn cmd-neutral" data-action="setPentestMode" data-arg="false" data-arg-type="bool">✕ EXIT PENTEST</button>
               </div>
             </div>
 
             <div class="pt-hub-grid">
-              <button class="bench-tile pt-tile" onclick="nav('pt-recon')">
+              <button class="bench-tile pt-tile" data-action="nav" data-arg="pt-recon">
                 <div class="bench-tile-top">
                   <span class="bench-tile-kicker"><span class="tile-icon ic-red">⚡</span><span>ACTIVE RECON</span></span>
                   <span class="tile-stat" id="pt-tile-recon-badge">SCAN</span>
@@ -1342,7 +1480,7 @@
                 </div>
               </button>
 
-              <button class="bench-tile pt-tile" onclick="nav('pt-sniff')">
+              <button class="bench-tile pt-tile" data-action="nav" data-arg="pt-sniff">
                 <div class="bench-tile-top">
                   <span class="bench-tile-kicker"><span class="tile-icon ic-red">👁</span><span>PASSIVE SNIFF &amp; STREAM</span></span>
                   <span class="tile-stat" id="pt-tile-sniff-badge">GUARD</span>
@@ -1354,7 +1492,7 @@
                 </div>
               </button>
 
-              <button class="bench-tile pt-tile" onclick="nav('pt-nac')">
+              <button class="bench-tile pt-tile" data-action="nav" data-arg="pt-nac">
                 <div class="bench-tile-top">
                   <span class="bench-tile-kicker"><span class="tile-icon ic-red">🔒</span><span>NAC &amp; INLINE TAP</span></span>
                   <span class="tile-stat" id="pt-tile-nac-badge">L2</span>
@@ -1366,7 +1504,7 @@
                 </div>
               </button>
 
-              <button class="bench-tile pt-tile" onclick="openSysRemoteTab()">
+              <button class="bench-tile pt-tile" data-action="openSysRemoteTab">
                 <div class="bench-tile-top">
                   <span class="bench-tile-kicker"><span class="tile-icon ic-red">📡</span><span>TAILCAT TUNNEL</span></span>
                   <span class="tile-stat" id="pt-tile-tc-badge">IDLE</span>
@@ -1390,71 +1528,95 @@
           <section class="view" id="view-pt-recon">
             <div class="cmd-bar">
               <div class="seg-tabs">
-                <button class="seg-tab active" id="ptrecontab-findings" onclick="setPtReconTab('findings')">FINDINGS</button>
-                <button class="seg-tab" id="ptrecontab-targets" onclick="setPtReconTab('targets')">TARGETS</button>
+                <button class="seg-tab active" id="ptrecontab-findings" data-action="setPtReconTab" data-arg="findings">FINDINGS</button>
+                <button class="seg-tab" id="ptrecontab-targets" data-action="setPtReconTab" data-arg="targets">TARGETS</button>
               </div>
               <div class="cmd-strip-acts">
-                <button class="target-chip" onclick="editReconTarget()" title="Tap to edit IPv4 or /24 CIDR target">Target: <b id="pt-recon-target-lbl">Auto</b></button>
-                <button class="cmd-btn cmd-primary" id="btn-pt-recon-run" onclick="runPtReconNow()">▶ RUN</button>
-                <button class="cmd-btn cmd-neutral hidden" id="btn-pt-recon-stop" onclick="stopPtReconNow()">⏹ STOP</button>
-                <button class="cmd-btn cmd-neutral" onclick="clearPtReconNow()">CLR</button>
+                <button class="target-chip" data-action="editReconTarget" title="Tap to edit IPv4 or /24 CIDR target">Target: <b id="pt-recon-target-lbl">Auto</b></button>
+                <button class="cmd-btn cmd-primary" id="btn-pt-recon-run" data-action="runPtReconNow">▶ RUN</button>
+                <button class="cmd-btn cmd-neutral hidden" id="btn-pt-recon-stop" data-action="stopPtReconNow">⏹ STOP</button>
+                <button class="cmd-btn cmd-neutral" data-action="clearPtReconNow">CLR</button>
               </div>
             </div>
 
             <div class="banner-card" style="padding:5px 9px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
                 <div class="chip-row" style="gap:5px;">
-                  <button class="target-chip active" id="pt-prof-quick_banners" onclick="setReconProfile('quick_banners')">Quick Banners</button>
-                  <button class="target-chip" id="pt-prof-smb_signing" onclick="setReconProfile('smb_signing')">SMB Signing</button>
-                  <button class="target-chip" id="pt-prof-tls_audit" onclick="setReconProfile('tls_audit')">TLS / Certs</button>
-                  <button class="target-chip" id="pt-prof-snmp_defaults" onclick="setReconProfile('snmp_defaults')">SNMP Defaults</button>
+                  <button class="target-chip active" id="pt-prof-quick_banners" data-action="setReconProfile" data-arg="quick_banners">Quick Banners</button>
+                  <button class="target-chip" id="pt-prof-smb_signing" data-action="setReconProfile" data-arg="smb_signing">SMB Signing</button>
+                  <button class="target-chip" id="pt-prof-tls_audit" data-action="setReconProfile" data-arg="tls_audit">TLS / Certs</button>
+                  <button class="target-chip" id="pt-prof-snmp_defaults" data-action="setReconProfile" data-arg="snmp_defaults">SNMP Defaults</button>
                 </div>
                 <span class="stat-micro" id="pt-recon-status">Ready</span>
               </div>
             </div>
 
-            <div class="diag-pane" id="pt-recon-pane-findings">
-              <div class="table-card" style="flex:1;min-height:0;overflow-y:auto;">
-                <div class="card-hdr-flex">
-                  <span>ACTIVE AUDIT FINDINGS</span>
-                  <span id="pt-recon-find-count" class="mono">0 findings</span>
-                </div>
-                <table class="data-table compact-table">
-                  <thead>
-                    <tr>
-                      <th>SEV</th>
-                      <th>HOST:PORT</th>
-                      <th>SVC</th>
-                      <th>FINDING / DETAIL</th>
-                    </tr>
-                  </thead>
-                  <tbody id="pt-recon-find-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-
-            <div class="diag-pane hidden" id="pt-recon-pane-targets">
-              <div class="table-card" style="flex:1;min-height:0;overflow-y:auto;">
-                <div class="card-hdr-flex">
-                  <span>DISCOVERED TARGETS (TAP TO TARGET · INSPECT)</span>
-                  <div style="display:flex;align-items:center;gap:6px;">
-                    <span id="pt-recon-count" class="mono">0 hosts</span>
-                    <button class="mini-btn" onclick="startSubnetScan()">↻ Sweep</button>
+            <div class="master-detail-split" style="flex:1;min-height:0;">
+              <div class="master-main" style="display:flex;flex-direction:column;min-height:0;">
+                <div class="diag-pane" id="pt-recon-pane-findings">
+                  <div class="table-card" style="flex:1;min-height:0;overflow-y:auto;">
+                    <div class="card-hdr-flex">
+                      <span>ACTIVE AUDIT FINDINGS</span>
+                      <span id="pt-recon-find-count" class="mono">0 findings</span>
+                    </div>
+                    <table class="data-table compact-table">
+                      <thead>
+                        <tr>
+                          <th>SEV</th>
+                          <th>HOST:PORT</th>
+                          <th>SVC</th>
+                          <th>FINDING / DETAIL</th>
+                        </tr>
+                      </thead>
+                      <tbody id="pt-recon-find-tbody"></tbody>
+                    </table>
                   </div>
                 </div>
-                <table class="data-table compact-table">
-                  <thead>
-                    <tr>
-                      <th>IP ADDRESS</th>
-                      <th>HOSTNAME</th>
-                      <th>VENDOR</th>
-                      <th>ROLE</th>
-                      <th>PORTS</th>
-                    </tr>
-                  </thead>
-                  <tbody id="pt-recon-tbody"></tbody>
-                </table>
+
+                <div class="diag-pane hidden" id="pt-recon-pane-targets">
+                  <div class="table-card" style="flex:1;min-height:0;overflow-y:auto;">
+                    <div class="card-hdr-flex">
+                      <span>DISCOVERED TARGETS (TAP TO TARGET · INSPECT)</span>
+                      <div style="display:flex;align-items:center;gap:6px;">
+                        <span id="pt-recon-count" class="mono">0 hosts</span>
+                        <button class="mini-btn" data-action="startSubnetScan">↻ Sweep</button>
+                      </div>
+                    </div>
+                    <table class="data-table compact-table">
+                      <thead>
+                        <tr>
+                          <th>IP ADDRESS</th>
+                          <th>HOSTNAME</th>
+                          <th>VENDOR</th>
+                          <th>ROLE</th>
+                          <th>PORTS</th>
+                        </tr>
+                      </thead>
+                      <tbody id="pt-recon-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
+
+              <!-- Docked App-Mode Recon Finding / Target Inspector (1080px+) -->
+              <aside class="info-card master-detail-pane" id="recon-detail-pane">
+                <div class="card-hdr-flex">
+                  <span style="color:#f87171;" id="rd-title">RECON INSPECTOR</span>
+                  <span class="sev-badge hidden" id="rd-sev">INFO</span>
+                </div>
+                <div id="rd-empty" class="md-empty">Select any recon finding or target host on the left to inspect full banner details, target metadata, and quick actions.</div>
+                <div id="rd-content" class="hidden" style="display:flex;flex-direction:column;gap:6px;flex:1;min-height:0;">
+                  <div class="kv"><span class="k">Host / Endpoint</span><span class="v v-cyan mono" id="rd-host">—</span></div>
+                  <div class="kv"><span class="k">Service / Profile</span><span class="v" id="rd-svc">—</span></div>
+                  <div class="sub-cell-lbl" style="margin-top:2px;">FINDING / DETAILS</div>
+                  <div class="rd-detail-box" id="rd-detail">—</div>
+                  <div class="sys-btn-row" style="margin-top:auto;">
+                    <button class="sys-btn active" id="rd-btn-target" data-action="reconInspectorSetTarget">🎯 Target</button>
+                    <button class="sys-btn" id="rd-btn-inspect" data-action="reconInspectorHostModal">Inspect</button>
+                    <button class="sys-btn" id="rd-btn-ping" data-action="reconInspectorPing">Ping</button>
+                  </div>
+                </div>
+              </aside>
             </div>
           </section>
 
@@ -1462,13 +1624,13 @@
           <section class="view" id="view-pt-sniff">
             <div class="cmd-bar">
               <div class="seg-tabs">
-                <button class="seg-tab active" id="ptsnifftab-exp" onclick="setPtSniffTab('exp')">EXPOSURE</button>
-                <button class="seg-tab" id="ptsnifftab-clear" onclick="setPtSniffTab('clear')">CLEARTEXT</button>
-                <button class="seg-tab" id="ptsnifftab-stream" onclick="setPtSniffTab('stream')">STREAM &amp; PCAP</button>
+                <button class="seg-tab active" id="ptsnifftab-exp" data-action="setPtSniffTab" data-arg="exp">EXPOSURE</button>
+                <button class="seg-tab" id="ptsnifftab-clear" data-action="setPtSniffTab" data-arg="clear">CLEARTEXT</button>
+                <button class="seg-tab" id="ptsnifftab-stream" data-action="setPtSniffTab" data-arg="stream">STREAM &amp; PCAP</button>
               </div>
               <div class="cmd-strip-acts">
-                <button class="cmd-btn cmd-primary" id="btn-pt-stream-toggle" onclick="togglePtPcapStream()">▶ STREAM</button>
-                <button class="cmd-btn cmd-neutral" onclick="clearSnifferExposure()" title="Clear passive exposure counters">CLR</button>
+                <button class="cmd-btn cmd-primary" id="btn-pt-stream-toggle" data-action="togglePtPcapStream">▶ STREAM</button>
+                <button class="cmd-btn cmd-neutral" data-action="clearSnifferExposure" title="Clear passive exposure counters">CLR</button>
               </div>
             </div>
 
@@ -1561,7 +1723,7 @@
                       <div class="kv"><span class="k">Stream NIC</span><span class="v v-cyan" id="pt-sniff-cap-iface">eth0</span></div>
                       <div class="tc-cmd-box mono" id="pt-sniff-cmd">tailcat &lt;addr&gt; | wireshark -k -i -</div>
                       <div style="margin-top:auto;">
-                        <button class="mini-btn" onclick="openSysRemoteTab()">Open SYS → Remote</button>
+                        <button class="mini-btn" data-action="openSysRemoteTab">Open SYS → Remote</button>
                       </div>
                     </div>
                   </div>
@@ -1575,10 +1737,10 @@
                   <div class="kv"><span class="k">Capture File</span><span class="v" id="pt-sniff-pcap-file">None recorded</span></div>
                   <div class="kv"><span class="k">Safety Cap</span><span class="v">100 MB ring limit</span></div>
                   <div class="sys-btn-row" style="margin-top:auto;">
-                    <button class="sys-btn" onclick="startPcap(15)">15s</button>
-                    <button class="sys-btn" onclick="startPcap(60)">60s</button>
-                    <button class="sys-btn" onclick="startPcap(0)">Cont.</button>
-                    <button class="sys-btn sys-danger hidden" id="btn-pt-pcap-stop" onclick="stopPcap()">⏹ Stop</button>
+                    <button class="sys-btn" data-action="startPcap" data-arg="15" data-arg-type="num">15s</button>
+                    <button class="sys-btn" data-action="startPcap" data-arg="60" data-arg-type="num">60s</button>
+                    <button class="sys-btn" data-action="startPcap" data-arg="0" data-arg-type="num">Cont.</button>
+                    <button class="sys-btn sys-danger hidden" id="btn-pt-pcap-stop" data-action="stopPcap">⏹ Stop</button>
                     <a id="btn-pt-pcap-dl" href="/api/audit/latest.pcap" class="sys-btn kiosk-hide hidden" style="text-align:center;text-decoration:none;">⬇ .PCAP</a>
                   </div>
                 </div>
@@ -1594,8 +1756,8 @@
                 <span class="brand-tag" id="pt-nac-status-top">Inline Bridge &amp; 802.1X</span>
               </div>
               <div class="cmd-strip-acts">
-                <button class="cmd-btn cmd-primary" id="btn-pt-tap-toggle" onclick="togglePtInlineTap()">🔀 ENABLE br0 TAP</button>
-                <button class="cmd-btn cmd-neutral" onclick="openSysNetCalTab()">802.1X PEAP</button>
+                <button class="cmd-btn cmd-primary" id="btn-pt-tap-toggle" data-action="togglePtInlineTap">🔀 ENABLE br0 TAP</button>
+                <button class="cmd-btn cmd-neutral" data-action="openSysNetCalTab">802.1X PEAP</button>
               </div>
             </div>
 
@@ -1623,10 +1785,10 @@
                 </div>
                 <div class="banner-sub" id="pt-nac-mac-err" style="color:#fda4af;white-space:normal;"></div>
                 <div class="sys-btn-row" style="margin-top:auto;">
-                  <button class="sys-btn" onclick="cloneSelectedHostMac()">🎭 Clone</button>
-                  <button class="sys-btn" onclick="spoofRandomLocalMac()">🎲 Random</button>
-                  <button class="sys-btn" onclick="editCustomSpoofMac()">✎ Custom</button>
-                  <button class="sys-btn sys-danger" id="btn-pt-mac-restore" onclick="restoreOriginalMac()">↩ Restore</button>
+                  <button class="sys-btn" data-action="cloneSelectedHostMac">🎭 Clone</button>
+                  <button class="sys-btn" data-action="spoofRandomLocalMac">🎲 Random</button>
+                  <button class="sys-btn" data-action="editCustomSpoofMac">✎ Custom</button>
+                  <button class="sys-btn sys-danger" id="btn-pt-mac-restore" data-action="restoreOriginalMac">↩ Restore</button>
                 </div>
               </div>
             </div>
@@ -1637,12 +1799,12 @@
             <div class="cmd-bar">
               <div style="display:flex;align-items:center;gap:6px;">
                 <span class="verdict-chip pt-chip-red">WI-FI+</span>
-                <button class="target-chip" onclick="editWifiWatchSsid()" title="Set target corporate SSID to watch for Evil Twins">Watch: <b id="pt-wifi-watch-lbl">Any SSID</b></button>
+                <button class="target-chip" data-action="editWifiWatchSsid" title="Set target corporate SSID to watch for Evil Twins">Watch: <b id="pt-wifi-watch-lbl">Any SSID</b></button>
               </div>
               <div class="cmd-strip-acts">
-                <button class="cmd-btn cmd-primary" onclick="scanWifiNow()">↻ SCAN APs</button>
-                <button class="cmd-btn cmd-neutral" onclick="nav('wifi')">SURVEY</button>
-                <button class="cmd-btn cmd-neutral" onclick="openSysWifiTab()">SYS WI-FI</button>
+                <button class="cmd-btn cmd-primary" data-action="scanWifiNow">↻ SCAN APs</button>
+                <button class="cmd-btn cmd-neutral" data-action="nav" data-arg="wifi">SURVEY</button>
+                <button class="cmd-btn cmd-neutral" data-action="openSysWifiTab">SYS WI-FI</button>
               </div>
             </div>
 
@@ -1657,7 +1819,7 @@
               <div class="info-card compact-card">
                 <div class="card-hdr-flex">
                   <span>ROGUE AP / EVIL TWIN WATCH</span>
-                  <button class="mini-btn" onclick="clearWifiWatchSsid()">Clear Watch</button>
+                  <button class="mini-btn" data-action="clearWifiWatchSsid">Clear Watch</button>
                 </div>
                 <div class="kv"><span class="k">Surveyed APs / Ch</span><span class="v"><span id="pt-wifi-aps">0 APs</span> · <span id="pt-wifi-ch">—</span></span></div>
                 <div class="kv"><span class="k">Rogue / Weak Sec</span><span class="v" id="pt-wifi-rogues">0 rogue · 0 weak</span></div>
@@ -1691,7 +1853,7 @@
         <div class="sys-dialog" style="width:620px;gap:9px;">
           <div class="card-hdr-flex">
             <span id="hm-title">HOST DEEP DIVE</span>
-            <button class="mini-btn" onclick="closeHostModal()">✕ Close</button>
+            <button class="mini-btn" data-action="closeHostModal">✕ Close</button>
           </div>
           <div class="sys-kv-grid">
             <div class="kv"><span class="k">Hostname</span><span class="v v-cyan" id="hm-host">—</span></div>
@@ -1706,10 +1868,10 @@
             <div class="kv"><span class="k">mDNS / Hints</span><span class="v v-cyan" id="hm-mdns">—</span></div>
           </div>
           <div class="sys-btn-row" style="padding-top:4px;">
-            <button class="sys-btn active" id="hm-btn-wol" onclick="sendHostWol()">⚡ Wake-on-LAN</button>
-            <button class="sys-btn" onclick="pingHostFromModal()">Ping Host</button>
-            <button class="sys-btn" onclick="traceHostFromModal()">Traceroute</button>
-            <button class="sys-btn" onclick="rescanHostModal()">Re-Scan</button>
+            <button class="sys-btn active" id="hm-btn-wol" data-action="sendHostWol">⚡ Wake-on-LAN</button>
+            <button class="sys-btn" data-action="pingHostFromModal">Ping Host</button>
+            <button class="sys-btn" data-action="traceHostFromModal">Traceroute</button>
+            <button class="sys-btn" data-action="rescanHostModal">Re-Scan</button>
           </div>
         </div>
       </div>
@@ -1719,14 +1881,14 @@
         <div class="sys-dialog" style="width:654px;max-height:452px;gap:8px;">
           <div class="card-hdr-flex">
             <span>JACKTRACE SYSTEM &amp; HARDWARE</span>
-            <button class="mini-btn" onclick="toggleSysModal()">✕ Close</button>
+            <button class="mini-btn" data-action="toggleSysModal">✕ Close</button>
           </div>
           <div class="sys-tabs" style="height:28px;">
-            <button class="diag-tab active" id="systab-general" onclick="setSysTab('general')">DISPLAY &amp; POWER</button>
-            <button class="diag-tab" id="systab-wifi" onclick="setSysTab('wifi')">WI-FI</button>
-            <button class="diag-tab" id="systab-netcal" onclick="setSysTab('netcal')">IP &amp; CAL</button>
-            <button class="diag-tab" id="systab-nics" onclick="setSysTab('nics')">NICs &amp; TAP</button>
-            <button class="diag-tab" id="systab-remote" onclick="setSysTab('remote')">REMOTE</button>
+            <button class="diag-tab active" id="systab-general" data-action="setSysTab" data-arg="general">DISPLAY &amp; POWER</button>
+            <button class="diag-tab" id="systab-wifi" data-action="setSysTab" data-arg="wifi">WI-FI</button>
+            <button class="diag-tab" id="systab-netcal" data-action="setSysTab" data-arg="netcal">IP &amp; CAL</button>
+            <button class="diag-tab" id="systab-nics" data-action="setSysTab" data-arg="nics">NICs &amp; TAP</button>
+            <button class="diag-tab" id="systab-remote" data-action="setSysTab" data-arg="remote">REMOTE</button>
           </div>
 
           <div id="sys-pane-general" style="display:flex;flex-direction:column;gap:8px;">
@@ -1737,7 +1899,7 @@
                 <span class="k">Wi-Fi (<span id="sys-wlan-iface">wlan0</span>)</span>
                 <span class="v" style="display:flex;align-items:center;justify-content:flex-end;gap:4px;">
                   <span id="sys-wlan">—</span>
-                  <button class="mini-btn" style="padding:1px 6px;font-size:9.5px;" onclick="setSysTab('wifi')">Switch</button>
+                  <button class="mini-btn" style="padding:1px 6px;font-size:9.5px;" data-action="setSysTab" data-arg="wifi">Switch</button>
                 </span>
               </div>
               <div class="kv"><span class="k">Active Port</span><span class="v" id="sys-eth">—</span></div>
@@ -1745,10 +1907,10 @@
             <div class="sys-section" id="sys-sec-backlight">
               <div class="k" style="font-size:10px;margin-bottom:4px;">Screen Brightness</div>
               <div class="sys-btn-row">
-                <button class="sys-btn" onclick="setBacklight(25)">25%</button>
-                <button class="sys-btn" onclick="setBacklight(50)">50%</button>
-                <button class="sys-btn" onclick="setBacklight(75)">75%</button>
-                <button class="sys-btn" onclick="setBacklight(100)">100%</button>
+                <button class="sys-btn" data-action="setBacklight" data-arg="25" data-arg-type="num">25%</button>
+                <button class="sys-btn" data-action="setBacklight" data-arg="50" data-arg-type="num">50%</button>
+                <button class="sys-btn" data-action="setBacklight" data-arg="75" data-arg-type="num">75%</button>
+                <button class="sys-btn" data-action="setBacklight" data-arg="100" data-arg-type="num">100%</button>
               </div>
             </div>
             <div class="sys-section" id="sys-sec-pi-opts">
@@ -1757,11 +1919,11 @@
                 <span class="v-warn hidden" id="sys-reboot-note" style="font-size:9.5px;">⚠ Reboot to apply</span>
               </div>
               <div class="sys-btn-row">
-                <button class="sys-btn" id="btn-ori-normal" onclick="setOrientation(false)">0° Normal</button>
-                <button class="sys-btn" id="btn-ori-flipped" onclick="setOrientation(true)">180° Flipped</button>
-                <button class="sys-btn" id="btn-sys-ro" onclick="toggleOverlayFs()">🛡 RO Root: OFF</button>
-                <button class="sys-btn" id="btn-sys-theme" onclick="toggleThemeMode()">☀ Theme: Dark Lab</button>
-                <button class="sys-btn" id="btn-sys-pentest" onclick="onModePillClick()">🔴 Pentest: OFF</button>
+                <button class="sys-btn" id="btn-ori-normal" data-action="setOrientation" data-arg="false" data-arg-type="bool">0° Normal</button>
+                <button class="sys-btn" id="btn-ori-flipped" data-action="setOrientation" data-arg="true" data-arg-type="bool">180° Flipped</button>
+                <button class="sys-btn" id="btn-sys-ro" data-action="toggleOverlayFs">🛡 RO Root: OFF</button>
+                <button class="sys-btn" id="btn-sys-theme" data-action="toggleThemeMode">☀ Theme: Dark Lab</button>
+                <button class="sys-btn" id="btn-sys-pentest" data-action="onModePillClick">🔴 Pentest: OFF</button>
               </div>
             </div>
             <div class="sys-section">
@@ -1769,9 +1931,9 @@
                 <span class="k" style="font-size:10px;">Safe Power Control &amp; Diagnostics</span>
               </div>
               <div class="sys-btn-row">
-                <button class="sys-btn" id="btn-sys-diag" onclick="downloadDiagBundle()" title="Download redacted ZIP support bundle">📦 Support Bundle</button>
-                <button class="sys-btn sys-warn" onclick="powerAction('reboot')">Reboot</button>
-                <button class="sys-btn sys-danger" onclick="powerAction('shutdown')">Safe Shutdown</button>
+                <button class="sys-btn" id="btn-sys-diag" data-action="downloadDiagBundle" title="Download redacted ZIP support bundle">📦 Support Bundle</button>
+                <button class="sys-btn sys-warn" data-action="powerAction" data-arg="reboot">Reboot</button>
+                <button class="sys-btn sys-danger" data-action="powerAction" data-arg="shutdown">Safe Shutdown</button>
               </div>
             </div>
           </div>
@@ -1783,10 +1945,10 @@
                 <div style="font-size:9.5px;color:#a1a1aa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="wcli-active-sub">NetworkManager client</div>
               </div>
               <div style="display:flex;gap:5px;flex-shrink:0;">
-                <button class="mini-btn" id="btn-wcli-scan" onclick="scanWifiClientNow()">Scan</button>
-                <button class="mini-btn" onclick="openHiddenWifiJoin()">+ Hidden</button>
-                <button class="mini-btn" id="btn-wcli-ap" onclick="toggleHotspot()">Field AP</button>
-                <button class="mini-btn" id="btn-wcli-disc" onclick="disconnectWifiNow()">Disconnect</button>
+                <button class="mini-btn" id="btn-wcli-scan" data-action="scanWifiClientNow">Scan</button>
+                <button class="mini-btn" data-action="openHiddenWifiJoin">+ Hidden</button>
+                <button class="mini-btn" id="btn-wcli-ap" data-action="toggleHotspot">Field AP</button>
+                <button class="mini-btn" id="btn-wcli-disc" data-action="disconnectWifiNow">Disconnect</button>
               </div>
             </div>
             <div class="banner-card warn hidden" id="wcli-ap-banner" style="padding:4px 8px;">
@@ -1816,12 +1978,12 @@
                 <div class="kv"><span class="k">Gateway / DNS</span><span class="v" id="sip-gwdns">—</span></div>
               </div>
               <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
-                <button class="mini-btn" onclick="editStaticIpCidr()">✎ IP/CIDR</button>
-                <button class="mini-btn" onclick="editStaticGw()">✎ Gateway</button>
-                <button class="mini-btn" onclick="editStaticDns()">✎ DNS</button>
-                <button class="mini-btn active" onclick="applyStaticIpNow()">Apply Static</button>
-                <button class="mini-btn" onclick="revertDhcpNow()">Use DHCP</button>
-                <button class="mini-btn" id="btn-dhcp-renew" onclick="renewDhcpNow()" title="Measure DHCP DORA renewal latency">↻ Renew DHCP</button>
+                <button class="mini-btn" data-action="editStaticIpCidr">✎ IP/CIDR</button>
+                <button class="mini-btn" data-action="editStaticGw">✎ Gateway</button>
+                <button class="mini-btn" data-action="editStaticDns">✎ DNS</button>
+                <button class="mini-btn active" data-action="applyStaticIpNow">Apply Static</button>
+                <button class="mini-btn" data-action="revertDhcpNow">Use DHCP</button>
+                <button class="mini-btn" id="btn-dhcp-renew" data-action="renewDhcpNow" title="Measure DHCP DORA renewal latency">↻ Renew DHCP</button>
                 <span class="stat-micro" id="sip-dora-lbl" style="margin-left:auto;">DORA: —</span>
               </div>
             </div>
@@ -1832,10 +1994,10 @@
                 <span class="v-cyan mono" id="nvp-active-lbl" style="font-size:10px;font-weight:700;">Cat5e (69%)</span>
               </div>
               <div class="sys-btn-row">
-                <button class="sys-btn" id="btn-nvp-cat5e" onclick="setTdrPreset('cat5e')">Cat5e (69%)</button>
-                <button class="sys-btn" id="btn-nvp-cat6" onclick="setTdrPreset('cat6')">Cat6 (72%)</button>
-                <button class="sys-btn" id="btn-nvp-cat6a" onclick="setTdrPreset('cat6a')">Cat6A (76%)</button>
-                <button class="sys-btn" onclick="openCustomNvp()">Custom %</button>
+                <button class="sys-btn" id="btn-nvp-cat5e" data-action="setTdrPreset" data-arg="cat5e">Cat5e (69%)</button>
+                <button class="sys-btn" id="btn-nvp-cat6" data-action="setTdrPreset" data-arg="cat6">Cat6 (72%)</button>
+                <button class="sys-btn" id="btn-nvp-cat6a" data-action="setTdrPreset" data-arg="cat6a">Cat6A (76%)</button>
+                <button class="sys-btn" data-action="openCustomNvp">Custom %</button>
               </div>
             </div>
 
@@ -1850,10 +2012,10 @@
               </div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                 <div style="display:flex;gap:5px;">
-                  <button class="mini-btn" onclick="editDot1xIdentity()">✎ Identity</button>
-                  <button class="mini-btn" onclick="editDot1xPassword()">🔑 Password</button>
-                  <button class="mini-btn active" id="btn-d1x-start" onclick="startDot1xNow()">▶ Test 802.1X</button>
-                  <button class="mini-btn" id="btn-d1x-stop" onclick="stopDot1xNow()">⏹ Stop</button>
+                  <button class="mini-btn" data-action="editDot1xIdentity">✎ Identity</button>
+                  <button class="mini-btn" data-action="editDot1xPassword">🔑 Password</button>
+                  <button class="mini-btn active" id="btn-d1x-start" data-action="startDot1xNow">▶ Test 802.1X</button>
+                  <button class="mini-btn" id="btn-d1x-stop" data-action="stopDot1xNow">⏹ Stop</button>
                 </div>
                 <span class="stat-micro" id="d1x-detail-lbl" style="max-width:240px;">Ready</span>
               </div>
@@ -1864,7 +2026,7 @@
             <div class="sys-section" style="border-top:none;padding-top:0;">
               <div class="card-hdr-flex" style="border:none;padding:0;margin-bottom:5px;">
                 <span class="k" style="font-size:11px;font-weight:700;">Ethernet Test NICs (1GbE / USB 2.5GbE)</span>
-                <button class="mini-btn" onclick="refreshNicsNow()">Refresh</button>
+                <button class="mini-btn" data-action="refreshNicsNow">Refresh</button>
               </div>
               <div class="nic-list" id="sys-nic-list"></div>
             </div>
@@ -1886,8 +2048,8 @@
               </div>
               <div class="banner-sub" id="tap-status-note" style="margin-bottom:6px;white-space:normal;">Bridges Wall Jack ⇄ Client transparently with net.ipv4.ip_forward=0</div>
               <div class="sys-btn-row">
-                <button class="sys-btn" id="btn-tap-toggle" onclick="toggleInlineTap()">ENABLE INLINE TAP</button>
-                <button class="sys-btn" onclick="openAuditFromTap()">Open PCAP Capture</button>
+                <button class="sys-btn" id="btn-tap-toggle" data-action="toggleInlineTap">ENABLE INLINE TAP</button>
+                <button class="sys-btn" data-action="openAuditFromTap">Open PCAP Capture</button>
               </div>
             </div>
           </div>
@@ -1899,11 +2061,11 @@
             </div>
 
             <div class="sys-btn-row">
-              <button class="sys-btn" id="btn-tc-web" onclick="startTailcat('web_ui')">🌐 Web UI :8080</button>
-              <button class="sys-btn" id="btn-tc-pcap" onclick="startTailcat('pcap_stream')">🦈 Live PCAP</button>
-              <button class="sys-btn" id="btn-tc-iperf" onclick="startTailcat('iperf')">⚡ iperf3 :5201</button>
-              <button class="sys-btn" id="btn-tc-ssh" onclick="startTailcat('ssh')">🔑 SSH (Key)</button>
-              <button class="sys-btn sys-danger" id="btn-tc-stop" onclick="stopTailcat()">⏹ Stop</button>
+              <button class="sys-btn" id="btn-tc-web" data-action="startTailcat" data-arg="web_ui">🌐 Web UI :8080</button>
+              <button class="sys-btn" id="btn-tc-pcap" data-action="startTailcat" data-arg="pcap_stream">🦈 Live PCAP</button>
+              <button class="sys-btn" id="btn-tc-iperf" data-action="startTailcat" data-arg="iperf">⚡ iperf3 :5201</button>
+              <button class="sys-btn" id="btn-tc-ssh" data-action="startTailcat" data-arg="ssh">🔑 SSH (Key)</button>
+              <button class="sys-btn sys-danger" id="btn-tc-stop" data-action="stopTailcat">⏹ Stop</button>
             </div>
 
             <div class="tc-grid">
@@ -1928,8 +2090,8 @@
                   <div class="tc-cmd-box mono" id="tc-cmd">—</div>
                 </div>
                 <div style="display:flex;align-items:center;gap:6px;margin-top:auto;">
-                  <button class="mini-btn kiosk-hide" id="btn-tc-copy" onclick="copyTailcatCmd()">Copy Cmd</button>
-                  <button class="mini-btn active" id="btn-tc-webhook" onclick="pushTailcatWebhook()">📤 Push Address to Webhook</button>
+                  <button class="mini-btn kiosk-hide" id="btn-tc-copy" data-action="copyTailcatCmd">Copy Cmd</button>
+                  <button class="mini-btn active" id="btn-tc-webhook" data-action="pushTailcatWebhook">📤 Push Address to Webhook</button>
                   <span class="stat-micro" id="tc-wh-status" style="flex:1;text-align:right;"></span>
                 </div>
               </div>
@@ -1944,46 +2106,46 @@
         <div class="sys-dialog" style="width:490px;gap:8px;">
           <div class="card-hdr-flex" style="border-bottom:1px solid #2b2e36;padding-bottom:6px;">
             <span style="color:#fbbf24;font-weight:900;letter-spacing:0.6px;" id="jp-modal-title">⚙ JOB AUTOTEST SPEC</span>
-            <button class="mini-btn" onclick="closeJobProfileModal()">✕ Close</button>
+            <button class="mini-btn" data-action="closeJobProfileModal">✕ Close</button>
           </div>
           <div class="job-prof-grid">
             <div class="sys-section" style="border-top:none;padding-top:0;">
               <div class="k" style="font-size:10px;margin-bottom:4px;">Required Min Link Speed</div>
               <div class="sys-btn-row">
-                <button class="sys-btn" id="jp-spd-0" onclick="setJobProfSpeed(0)">Any</button>
-                <button class="sys-btn" id="jp-spd-100" onclick="setJobProfSpeed(100)">100M+</button>
-                <button class="sys-btn" id="jp-spd-1000" onclick="setJobProfSpeed(1000)">1G+</button>
-                <button class="sys-btn" id="jp-spd-2500" onclick="setJobProfSpeed(2500)">2.5G</button>
+                <button class="sys-btn" id="jp-spd-0" data-action="setJobProfSpeed" data-arg="0" data-arg-type="num">Any</button>
+                <button class="sys-btn" id="jp-spd-100" data-action="setJobProfSpeed" data-arg="100" data-arg-type="num">100M+</button>
+                <button class="sys-btn" id="jp-spd-1000" data-action="setJobProfSpeed" data-arg="1000" data-arg-type="num">1G+</button>
+                <button class="sys-btn" id="jp-spd-2500" data-action="setJobProfSpeed" data-arg="2500" data-arg-type="num">2.5G</button>
               </div>
             </div>
             <div class="sys-section" style="border-top:none;padding-top:0;">
               <div class="k" style="font-size:10px;margin-bottom:4px;">Max Gateway RTT</div>
               <div class="sys-btn-row">
-                <button class="sys-btn" id="jp-rtt-10" onclick="setJobProfRtt(10)">10ms</button>
-                <button class="sys-btn" id="jp-rtt-25" onclick="setJobProfRtt(25)">25ms</button>
-                <button class="sys-btn" id="jp-rtt-50" onclick="setJobProfRtt(50)">50ms</button>
-                <button class="sys-btn" id="jp-rtt-100" onclick="setJobProfRtt(100)">100ms</button>
+                <button class="sys-btn" id="jp-rtt-10" data-action="setJobProfRtt" data-arg="10" data-arg-type="num">10ms</button>
+                <button class="sys-btn" id="jp-rtt-25" data-action="setJobProfRtt" data-arg="25" data-arg-type="num">25ms</button>
+                <button class="sys-btn" id="jp-rtt-50" data-action="setJobProfRtt" data-arg="50" data-arg-type="num">50ms</button>
+                <button class="sys-btn" id="jp-rtt-100" data-action="setJobProfRtt" data-arg="100" data-arg-type="num">100ms</button>
               </div>
             </div>
             <div class="sys-kv-grid">
               <div class="kv">
                 <span class="k">Expected Native VLAN</span>
-                <button class="mini-btn" id="btn-jp-nvlan" onclick="editJobProfVlan('native')">Any</button>
+                <button class="mini-btn" id="btn-jp-nvlan" data-action="editJobProfVlan" data-arg="native">Any</button>
               </div>
               <div class="kv">
                 <span class="k">Expected Voice VLAN</span>
-                <button class="mini-btn" id="btn-jp-vvlan" onclick="editJobProfVlan('voice')">Any</button>
+                <button class="mini-btn" id="btn-jp-vvlan" data-action="editJobProfVlan" data-arg="voice">Any</button>
               </div>
             </div>
             <div class="sys-btn-row">
-              <button class="sys-btn" id="jp-btn-poe" onclick="toggleJobProfBool('require_poe')">⚡ Require PoE: OFF</button>
-              <button class="sys-btn" id="jp-btn-v6" onclick="toggleJobProfBool('require_ipv6')">🌐 Require IPv6: OFF</button>
-              <button class="sys-btn" id="jp-btn-ntp" onclick="toggleJobProfBool('require_ntp')">⏱ Require NTP: OFF</button>
+              <button class="sys-btn" id="jp-btn-poe" data-action="toggleJobProfBool" data-arg="require_poe">⚡ Require PoE: OFF</button>
+              <button class="sys-btn" id="jp-btn-v6" data-action="toggleJobProfBool" data-arg="require_ipv6">🌐 Require IPv6: OFF</button>
+              <button class="sys-btn" id="jp-btn-ntp" data-action="toggleJobProfBool" data-arg="require_ntp">⏱ Require NTP: OFF</button>
             </div>
           </div>
           <div class="sys-btn-row" style="margin-top:4px;">
-            <button class="sys-btn" onclick="resetJobProfileNow()">Reset Defaults</button>
-            <button class="sys-btn active" onclick="saveJobProfileNow()">✓ Save Job Spec</button>
+            <button class="sys-btn" data-action="resetJobProfileNow">Reset Defaults</button>
+            <button class="sys-btn active" data-action="saveJobProfileNow">✓ Save Job Spec</button>
           </div>
         </div>
       </div>
@@ -1993,7 +2155,7 @@
         <div class="sys-dialog pt-gate-dialog" style="width:460px;gap:10px;">
           <div class="card-hdr-flex" style="border-bottom:1px solid #7f1d1d;padding-bottom:6px;">
             <span style="color:#f87171;font-weight:900;letter-spacing:0.8px;">⚠ AUTHORIZED PENTEST MODE</span>
-            <button class="mini-btn" onclick="closePentestGate()">✕ Close</button>
+            <button class="mini-btn" data-action="closePentestGate">✕ Close</button>
           </div>
           <div style="font-size:11.5px;color:#e4e4e7;line-height:1.45;">
             Pentest Mode switches JackTrace into its red security workbench and unlocks active auditing controls.
@@ -2001,8 +2163,8 @@
             <span style="color:#fca5a5;">Use only on networks you own or have explicit written authorization to test.</span> Pentest Mode always resets to Standard Mode on reboot.
           </div>
           <div class="sys-btn-row" style="margin-top:4px;">
-            <button class="sys-btn" onclick="closePentestGate()">Cancel</button>
-            <button class="sys-btn pt-gate-confirm" onclick="confirmEnterPentestMode()">✓ AUTHORIZED — ENTER PENTEST MODE</button>
+            <button class="sys-btn" data-action="closePentestGate">Cancel</button>
+            <button class="sys-btn pt-gate-confirm" data-action="confirmEnterPentestMode">✓ AUTHORIZED — ENTER PENTEST MODE</button>
           </div>
         </div>
       </div>
@@ -2012,12 +2174,12 @@
         <div class="sys-dialog confirm-dialog" id="confirm-dialog">
           <div class="card-hdr-flex" style="border-bottom:1px solid #2b2e36;padding-bottom:6px;">
             <span id="confirm-title" style="color:#fbbf24;font-weight:900;letter-spacing:0.6px;">CONFIRM ACTION</span>
-            <button class="mini-btn" onclick="closeConfirmModal()">✕ Close</button>
+            <button class="mini-btn" data-action="closeConfirmModal">✕ Close</button>
           </div>
           <div id="confirm-msg" style="font-size:11.5px;color:#e4e4e7;line-height:1.45;white-space:pre-line;"></div>
           <div class="sys-btn-row" style="margin-top:4px;">
-            <button class="sys-btn confirm-btn" id="confirm-cancel-btn" onclick="closeConfirmModal()">Cancel</button>
-            <button class="sys-btn confirm-btn" id="confirm-ok-btn" onclick="acceptConfirmModal()">Confirm</button>
+            <button class="sys-btn confirm-btn" id="confirm-cancel-btn" data-action="closeConfirmModal">Cancel</button>
+            <button class="sys-btn confirm-btn" id="confirm-ok-btn" data-action="acceptConfirmModal">Confirm</button>
           </div>
         </div>
       </div>
@@ -2034,7 +2196,7 @@
           <input type="password" id="auth-pin-input" class="pin-input-box" inputmode="numeric" maxlength="16" placeholder="••••••" onkeydown="if(event.key==='Enter') submitAuthPin()">
           <div id="auth-pin-err" style="font-size:10.5px;color:#fda4af;min-height:14px;"></div>
           <div class="sys-btn-row">
-            <button class="sys-btn confirm-btn active" onclick="submitAuthPin()">Unlock Session</button>
+            <button class="sys-btn confirm-btn active" data-action="submitAuthPin">Unlock Session</button>
           </div>
         </div>
       </div>
@@ -2043,14 +2205,14 @@
       <div class="pdf-modal hidden" id="pdf-modal">
         <div class="pdf-topbar">
           <div class="topbar-left">
-            <button class="cmd-btn cmd-neutral" onclick="closePdfReport()">◄ BACK</button>
+            <button class="cmd-btn cmd-neutral" data-action="closePdfReport">◄ BACK</button>
             <span class="brand-tag" id="pdf-modal-title">AUDIT REPORT</span>
           </div>
           <div class="topbar-pills">
-            <button class="mini-btn pdf-tab-btn active" id="btn-pdf-tab-sheet" onclick="setPdfTab('sheet')">Touch View</button>
-            <button class="mini-btn pdf-tab-btn" id="btn-pdf-tab-raw" onclick="setPdfTab('raw')">Print PDF</button>
+            <button class="mini-btn pdf-tab-btn active" id="btn-pdf-tab-sheet" data-action="setPdfTab" data-arg="sheet">Touch View</button>
+            <button class="mini-btn pdf-tab-btn" id="btn-pdf-tab-raw" data-action="setPdfTab" data-arg="raw">Print PDF</button>
             <a href="/api/audit/report.pdf" download class="mini-btn kiosk-hide">⬇ Save PDF</a>
-            <button class="cmd-btn cmd-neutral" onclick="closePdfReport()">✕ CLOSE</button>
+            <button class="cmd-btn cmd-neutral" data-action="closePdfReport">✕ CLOSE</button>
           </div>
         </div>
         <div class="pdf-sheet-body" id="pdf-sheet-body"></div>
@@ -2062,29 +2224,29 @@
         <div class="kb-topbar">
           <span class="brand-tag" id="kb-title">TOUCH INPUT</span>
           <div class="topbar-pills">
-            <button class="mini-btn hidden" id="btn-kb-eye" onclick="kbToggleReveal()">Show</button>
-            <button class="mini-btn" id="btn-kb-keys-toggle" onclick="toggleKbVirtualKeys()">Hide Keys</button>
-            <button class="mini-btn" id="btn-kb-mode" onclick="toggleKbLayoutMode()">Mode: QWERTY</button>
-            <button class="cmd-btn cmd-neutral" onclick="closeTouchKeyboard()">✕ CANCEL</button>
+            <button class="mini-btn hidden" id="btn-kb-eye" data-action="kbToggleReveal">Show</button>
+            <button class="mini-btn" id="btn-kb-keys-toggle" data-action="toggleKbVirtualKeys">Hide Keys</button>
+            <button class="mini-btn" id="btn-kb-mode" data-action="toggleKbLayoutMode">Mode: QWERTY</button>
+            <button class="cmd-btn cmd-neutral" data-action="closeTouchKeyboard">✕ CANCEL</button>
           </div>
         </div>
         <div class="kb-display-row">
           <div class="kb-display" id="kb-display"></div>
-          <button class="kb-action-btn" onclick="kbBackspace()">⌫</button>
-          <button class="kb-action-btn" onclick="kbClear()">CLR</button>
-          <button class="kb-done-btn" onclick="kbSubmit()">✓ DONE</button>
+          <button class="kb-action-btn" data-action="kbBackspace">⌫</button>
+          <button class="kb-action-btn" data-action="kbClear">CLR</button>
+          <button class="kb-done-btn" data-action="kbSubmit">✓ DONE</button>
         </div>
         <div class="kb-hint hidden" id="kb-hw-hint">Type on hardware keyboard • Enter to submit • Esc to cancel</div>
         <div class="kb-keys" id="kb-keys"></div>
       </div>
 
       <!-- APP-MODE COMMAND PALETTE (Ctrl+K / Cmd+K) -->
-      <div class="cmdp-overlay hidden" id="cmd-palette-modal" onclick="if(event.target===this) closeCmdPalette()">
+      <div class="cmdp-overlay hidden" id="cmd-palette-modal" data-action="closeCmdPaletteBackdrop">
         <div class="cmdp-box">
           <div class="cmdp-head">
             <span class="cmdp-k">⌘K</span>
             <input type="text" id="cmd-palette-input" class="cmdp-input" placeholder="Jump to view, action, host IP, or saved drop..." oninput="renderCmdPaletteResults()" onkeydown="onCmdPaletteKey(event)">
-            <button class="mini-btn" onclick="closeCmdPalette()">ESC</button>
+            <button class="mini-btn" data-action="closeCmdPalette">ESC</button>
           </div>
           <div class="cmdp-list" id="cmd-palette-list"></div>
         </div>
@@ -2109,7 +2271,7 @@
       <div class="bench-group">
         <label class="bench-lbl">NIC:</label>
         <input type="text" id="inp-iface" value="eth0" class="bench-input" title="Linux Ethernet Interface">
-        <button class="bench-btn" onclick="changeMode()">Apply</button>
+        <button class="bench-btn" data-action="changeMode">Apply</button>
       </div>
 
       <div class="bench-group">
@@ -2121,9 +2283,9 @@
       </div>
 
       <div class="bench-group">
-        <button class="bench-btn" onclick="toggleRawJson()">{ } JSON</button>
+        <button class="bench-btn" data-action="toggleRawJson">{ } JSON</button>
         <button class="bench-btn" onclick="enterAppMode()">⛶ App Fullscreen</button>
-        <button class="bench-btn" onclick="enterKiosk()">⛶ Kiosk 800×480</button>
+        <button class="bench-btn" data-action="enterKiosk">⛶ Kiosk 800×480</button>
       </div>
     </aside>
 

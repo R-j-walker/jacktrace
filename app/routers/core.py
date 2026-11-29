@@ -4,12 +4,13 @@ import os
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
 from ..auth import SESSION_COOKIE_NAME
 from ..blinker import _exec_net_cmd
-from ..models import L3Connectivity, StressTestResult, TdrReportState, TesterSnapshot
+from ..deps import get_runtime, get_save_tdr_calibration, get_static_dir
+from ..models import StressTestResult, TdrReportState, TesterSnapshot
 from ..nic_tap import validate_eth_iface
 from ..probes import run_line_stress_test
 from ..schemas import (
@@ -40,16 +41,81 @@ def _client_on_test_subnet(client_host: Optional[str], cidr: str) -> bool:
 
 @router.get("/")
 async def index():
-    from .. import main as _m
+    return FileResponse(get_static_dir() / "index.html")
 
-    return FileResponse(_m.STATIC_DIR / "index.html")
+
+@router.get("/mobile")
+async def mobile_companion():
+    return FileResponse(get_static_dir() / "mobile.html")
+
+
+@router.get("/api/mobile/summary")
+async def api_mobile_summary(rt=Depends(get_runtime)):
+    """Read-only mobile companion payload authorized by either session PIN or QR portal token."""
+    snap = await rt.collect_snapshot()
+    return {
+        "timestamp": snap.timestamp,
+        "mode": snap.mode,
+        "autotest_verdict": snap.autotest_verdict,
+        "hostname": snap.system.hostname,
+        "link": {
+            "iface": snap.link.iface,
+            "carrier_up": snap.link.carrier_up,
+            "speed_mbps": snap.link.speed_mbps,
+            "duplex": snap.link.duplex,
+            "mac_address": snap.link.mac_address,
+            "pair_diagnostic_note": snap.link.pair_diagnostic_note,
+        },
+        "poe": snap.poe.model_dump(),
+        "switch": {
+            "detected": snap.switch.detected,
+            "switch_name": snap.switch.switch_name,
+            "model": snap.switch.model,
+            "port_id": snap.switch.port_id,
+            "mgmt_ip": snap.switch.mgmt_ip,
+            "panel_summary": snap.switch.panel.summary,
+        },
+        "vlan": snap.vlan.model_dump(),
+        "l3": {
+            "ipv4_address": snap.l3.ipv4_address,
+            "subnet_cidr": snap.l3.subnet_cidr,
+            "gateway_ip": snap.l3.gateway_ip,
+            "gateway_ping_ms": snap.l3.gateway_ping_ms,
+            "dns_server": snap.l3.dns_server,
+            "internet_ok": snap.l3.internet_ok,
+        },
+        "security": {
+            "grade": snap.security.grade,
+            "score": snap.security.score,
+            "summary": snap.security.summary,
+            "rogue_dhcp_detected": snap.security.rogue_dhcp_detected,
+        },
+        "baseline_diff": snap.baseline_diff.model_dump(),
+        "burnin": {
+            "running": snap.burnin.running,
+            "verdict": snap.burnin.verdict,
+            "samples_total": snap.burnin.samples_total,
+            "link_flaps": snap.burnin.link_flaps,
+            "crc_delta_total": snap.burnin.crc_delta_total,
+            "loss_percent": snap.burnin.loss_percent,
+            "elapsed_s": snap.burnin.elapsed_s,
+            "target": snap.burnin.target,
+        },
+        "audit": {
+            "job_name": snap.audit.job_name,
+            "next_drop_label": snap.audit.next_drop_label,
+            "total_saved": snap.audit.total_saved,
+            "pass_count": snap.audit.pass_count,
+            "warn_fail_count": snap.audit.warn_fail_count,
+            "pcap": snap.audit.pcap.model_dump(),
+            "baseline": snap.audit.baseline.model_dump() if snap.audit.baseline else None,
+            "recent_ports": [p.model_dump() for p in snap.audit.recent_ports],
+        },
+    }
 
 
 @router.get("/api/auth/status")
-async def api_auth_status(request: Request):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_auth_status(request: Request, rt=Depends(get_runtime)):
     client_host = request.client.host if request.client else None
     is_local = rt.auth_mgr.is_local_host(client_host)
     is_auth = rt.auth_mgr.is_request_authorized(request)
@@ -63,10 +129,7 @@ async def api_auth_status(request: Request):
 
 
 @router.post("/api/auth/login")
-async def api_auth_login(req: AuthLoginRequest, request: Request, response: Response):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_auth_login(req: AuthLoginRequest, request: Request, response: Response, rt=Depends(get_runtime)):
     client_host = request.client.host if request.client else "unknown"
     try:
         ok = rt.auth_mgr.verify_pin(req.pin, client_host)
@@ -92,17 +155,12 @@ async def api_auth_logout(response: Response):
 
 
 @router.get("/api/snapshot", response_model=TesterSnapshot)
-async def get_snapshot():
-    from .. import main as _m
-
-    return await _m.runtime.collect_snapshot()
+async def get_snapshot(rt=Depends(get_runtime)):
+    return await rt.collect_snapshot()
 
 
 @router.post("/api/rescan", response_model=TesterSnapshot)
-async def rescan_port():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def rescan_port(rt=Depends(get_runtime)):
     if not rt.demo_mode:
         await asyncio.to_thread(_exec_net_cmd, ["lldpcli", "update"])
     snap = await rt.collect_snapshot(force_l3=True)
@@ -111,10 +169,7 @@ async def rescan_port():
 
 
 @router.post("/api/blink/toggle", response_model=TesterSnapshot)
-async def toggle_blink(req: BlinkRequest, request: Request):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def toggle_blink(req: BlinkRequest, request: Request, rt=Depends(get_runtime)):
     client_ip = request.client.host if request.client else None
     same_sub = _client_on_test_subnet(client_ip, rt.latest_snapshot.l3.subnet_cidr)
     await rt.blinker.toggle(
@@ -128,10 +183,7 @@ async def toggle_blink(req: BlinkRequest, request: Request):
 
 
 @router.post("/api/stress", response_model=TesterSnapshot)
-async def trigger_stress(req: StressRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def trigger_stress(req: StressRequest, rt=Depends(get_runtime)):
     if rt.stress_state.running:
         return rt.latest_snapshot
 
@@ -204,10 +256,7 @@ async def trigger_stress(req: StressRequest):
 
 
 @router.post("/api/tdr/run", response_model=TesterSnapshot)
-async def api_run_tdr():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_run_tdr(rt=Depends(get_runtime)):
     await rt.run_tdr_pulse()
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -215,10 +264,7 @@ async def api_run_tdr():
 
 
 @router.post("/api/tdr/calibration", response_model=TesterSnapshot)
-async def api_tdr_calibration(req: TdrCalibrationRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_tdr_calibration(req: TdrCalibrationRequest, rt=Depends(get_runtime)):
     preset_key = (req.preset or "").strip().lower()
     if preset_key in TDR_CABLE_PRESETS:
         label, nvp = TDR_CABLE_PRESETS[preset_key]
@@ -227,8 +273,9 @@ async def api_tdr_calibration(req: TdrCalibrationRequest):
         label = f"Custom ({nvp:g}%)"
     else:
         raise HTTPException(status_code=400, detail="Provide cable preset or nvp_pct (55–85)")
+    save_fn = get_save_tdr_calibration()
     try:
-        saved_lbl, saved_nvp = await asyncio.to_thread(_m.save_tdr_calibration, label, nvp)
+        saved_lbl, saved_nvp = await asyncio.to_thread(save_fn, label, nvp)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     rt.tdr_cable_type = saved_lbl
@@ -242,10 +289,7 @@ async def api_tdr_calibration(req: TdrCalibrationRequest):
 
 
 @router.post("/api/phy/reset-counters")
-async def api_phy_reset_counters():
-    from .. import main as _m
-
-    rt = _m.runtime
+async def api_phy_reset_counters(rt=Depends(get_runtime)):
     rt.reset_phy_error_counters()
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -253,10 +297,7 @@ async def api_phy_reset_counters():
 
 
 @router.post("/api/mode", response_model=TesterSnapshot)
-async def set_mode(req: ModeRequest):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def set_mode(req: ModeRequest, rt=Depends(get_runtime)):
     if rt.blinker.state().active:
         await rt.blinker.stop(demo_mode=rt.demo_mode)
 
@@ -290,10 +331,14 @@ async def set_mode(req: ModeRequest):
         nvp_pct=rt.tdr_nvp_pct,
     )
     await rt.dot1x_mgr.stop_test()
+    if rt.burnin.state.running:
+        rt.burnin.stop(notify=False, record_stop=False)
     rt.diag.reset_for_link_change()
     rt.wifi_mgr.stop_walk(notify=False)
     rt.vlan_prober.state.results.clear()
     rt.snmp_mgr.state.error = ""
+    rt.service_mgr.state.services.clear()
+    rt.service_mgr.state.last_scan_at = None
 
     if not rt.demo_mode and os.name != "nt":
         rt.sniffer.start()
@@ -304,10 +349,7 @@ async def set_mode(req: ModeRequest):
 
 
 @router.websocket("/ws")
-async def websocket_stream(ws: WebSocket):
-    from .. import main as _m
-
-    rt = _m.runtime
+async def websocket_stream(ws: WebSocket, rt=Depends(get_runtime)):
     if not rt.auth_mgr.validate_ws_origin(ws) or not rt.auth_mgr.is_ws_authorized(ws):
         await ws.close(code=1008)
         return

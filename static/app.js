@@ -44,8 +44,10 @@ import {
 } from './js/views_core.js?v=6.5';
 import {
   renderPingCanvas,
+  renderBurnInCanvas,
   renderDiagnosticsView,
   renderScanView,
+  renderServicesPane,
   renderSecurityView,
   renderVlanProbePane,
   renderSnmpPane,
@@ -53,6 +55,16 @@ import {
   renderWifiChanCanvas,
   renderWifiWalkCanvas,
   setDiagTab,
+  selectBurnInDuration,
+  openCustomBurnInTarget,
+  toggleBurnInNow,
+  addBurnInMarkerPrompt,
+  discoverIperfPeersNow,
+  setScanTab,
+  setServiceCatFilter,
+  scanServicesNow,
+  launchIperfFromService,
+  inspectScanHost,
   selectPingTarget,
   openCustomPingTarget,
   togglePingMonitor,
@@ -189,6 +201,9 @@ import {
   toggleRawJson,
   enterKiosk,
   enterAppMode,
+  captureGoldenBaselineNow,
+  captureGoldenFromPort,
+  clearGoldenBaselineNow,
 } from './js/views_audit_sys.js?v=6.5';
 import {
   applyPentestTheme,
@@ -206,7 +221,11 @@ import {
   setPtReconTab,
   setReconProfile,
   editReconTarget,
+  selectReconFindingIdx,
   selectReconTarget,
+  reconInspectorSetTarget,
+  reconInspectorHostModal,
+  reconInspectorPing,
   runPtReconNow,
   stopPtReconNow,
   clearPtReconNow,
@@ -324,8 +343,11 @@ export function nav(viewId) {
   if (S.latestSnap) {
     renderActiveView(S.latestSnap);
   }
-  if (viewId === 'diag' && S.latestSnap && S.latestSnap.diagnostics) {
-    requestAnimationFrame(() => renderPingCanvas(S.latestSnap.diagnostics.ping));
+  if (viewId === 'diag' && S.latestSnap) {
+    requestAnimationFrame(() => {
+      if (S.diagTab === 'ping' && S.latestSnap.diagnostics) renderPingCanvas(S.latestSnap.diagnostics.ping);
+      else if (S.diagTab === 'burnin' && S.latestSnap.burnin) renderBurnInCanvas(S.latestSnap.burnin);
+    });
   }
   if (viewId === 'wifi' && S.latestSnap && S.latestSnap.wifi) {
     if (!S.wifiAutoScannedOnce && (!S.latestSnap.wifi.networks || !S.latestSnap.wifi.networks.length) && !S.latestSnap.wifi.scanning && !S.latestSnap.wifi.ap_mode_blocked) {
@@ -354,7 +376,8 @@ export function renderActiveView(s) {
   } else if (S.currentView === 'diag') {
     renderDiagnosticsView(s);
   } else if (S.currentView === 'scan') {
-    renderScanView(s.scan);
+    if (S.scanTab === 'services') renderServicesPane(s.services || {});
+    else renderScanView(s.scan);
   } else if (S.currentView === 'wifi') {
     renderWifiView(s.wifi || {});
   } else if (S.currentView === 'sec') {
@@ -554,14 +577,26 @@ Object.assign(H, {
   runAutotestNow,
   runSpeedTestNow,
   setDiagTab,
+  setScanTab,
   setLinkTab,
   setSecTab,
   setSwTab,
 });
 
-// Expose all inline HTML event handlers onto window for type="module"
-Object.assign(window, {
+function navBrandHome() {
+  nav(S.pentestUiActive ? 'pt-hub' : 'home');
+}
+
+function closeCmdPaletteBackdrop(ev) {
+  const modal = document.getElementById('cmd-palette-modal');
+  if (ev && ev.target === modal) closeCmdPalette();
+}
+
+// Unified action registry used by delegated [data-action] dispatcher (and window fallback)
+const ACTIONS = Object.assign(window, {
   nav,
+  navBrandHome,
+  closeCmdPaletteBackdrop,
   toggleToolsDrawer,
   closeToolsDrawer,
   connectWs,
@@ -607,6 +642,16 @@ Object.assign(window, {
   setTdrPreset,
   openCustomNvp,
   setDiagTab,
+  selectBurnInDuration,
+  openCustomBurnInTarget,
+  toggleBurnInNow,
+  addBurnInMarkerPrompt,
+  discoverIperfPeersNow,
+  setScanTab,
+  setServiceCatFilter,
+  scanServicesNow,
+  launchIperfFromService,
+  inspectScanHost,
   selectPingTarget,
   openCustomPingTarget,
   togglePingMonitor,
@@ -655,6 +700,9 @@ Object.assign(window, {
   editPortNotes,
   editPortNotesByIdx,
   deleteSavedPortByIdx,
+  captureGoldenBaselineNow,
+  captureGoldenFromPort,
+  clearGoldenBaselineNow,
   switchAuditJob,
   openRenameJobKeyboard,
   openNewJobKeyboard,
@@ -740,7 +788,11 @@ Object.assign(window, {
   setPtReconTab,
   setReconProfile,
   editReconTarget,
+  selectReconFindingIdx,
   selectReconTarget,
+  reconInspectorSetTarget,
+  reconInspectorHostModal,
+  reconInspectorPing,
   runPtReconNow,
   stopPtReconNow,
   clearPtReconNow,
@@ -763,6 +815,64 @@ Object.assign(window, {
   openSerialKeyboard,
   serialDownloadLog,
 });
+
+function _parseDataArg(el) {
+  if (!el.hasAttribute('data-arg')) return undefined;
+  const raw = el.getAttribute('data-arg');
+  const typ = el.getAttribute('data-arg-type');
+  if (typ === 'bool') return raw === 'true';
+  if (typ === 'num') return Number(raw);
+  return raw;
+}
+
+function _dispatchDataAction(el, ev) {
+  const actName = el.getAttribute('data-action');
+  if (!actName) return;
+  const fn = ACTIONS[actName];
+  if (typeof fn !== 'function') return;
+  if (el.getAttribute('data-prevent') === '1') ev.preventDefault();
+  if (el.getAttribute('data-stop') === '1') ev.stopPropagation();
+  if (actName === 'closeCmdPaletteBackdrop') {
+    fn(ev);
+    return;
+  }
+  if (el.hasAttribute('data-arg')) {
+    fn(_parseDataArg(el));
+  } else {
+    fn();
+  }
+}
+
+document.addEventListener('click', (ev) => {
+  const target = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+  if (!target) return;
+  _dispatchDataAction(target, ev);
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  const target = ev.target && ev.target.closest ? ev.target.closest('[role="button"][data-action]') : null;
+  if (!target) return;
+  ev.preventDefault();
+  _dispatchDataAction(target, ev);
+});
+
+// Show Phone Companion hint bar automatically on narrow portrait phones (outside kiosk/app mode)
+function updateMobileCompanionHint() {
+  const bar = document.getElementById('mobile-companion-bar');
+  if (!bar) return;
+  const q = new URLSearchParams(window.location.search);
+  const blocked = document.body.classList.contains('kiosk-mode')
+    || document.body.classList.contains('app-mode')
+    || q.get('view') === 'desktop';
+  const isPhonePortrait = !blocked && window.innerWidth <= 640 && window.innerHeight > window.innerWidth;
+  bar.classList.toggle('hidden', !isPhonePortrait);
+  const tok = (q.get('token') || '').trim();
+  const link = bar.querySelector('a');
+  if (link) link.href = tok ? `/mobile?token=${encodeURIComponent(tok)}` : '/mobile';
+}
+window.addEventListener('resize', updateMobileCompanionHint);
+updateMobileCompanionHint();
 
 // Bootstrap application
 applyThemeMode();

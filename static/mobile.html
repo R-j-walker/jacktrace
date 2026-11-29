@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <title>JackTrace — Field Companion</title>
+  <link rel="stylesheet" href="/static/mobile.css?v=1.0">
+</head>
+<body>
+  <div class="m-shell">
+    <header class="m-header">
+      <div class="m-brand">
+        <span class="m-badge">JT</span>
+        <div class="m-brand-txt">
+          <div class="m-title" id="m-job-title">JackTrace Companion</div>
+          <div class="m-sub" id="m-host-sub">Connecting...</div>
+        </div>
+      </div>
+      <div class="m-header-acts">
+        <button class="m-icon-btn" id="m-btn-theme" title="Toggle Sunlight / Dark Theme">☀</button>
+        <button class="m-icon-btn" id="m-btn-refresh" title="Refresh Telemetry">↻</button>
+        <a class="m-pill-link" href="/?view=desktop">Full UI ↗</a>
+      </div>
+    </header>
+
+    <div class="m-alert hidden" id="m-auth-alert">
+      <strong>🔒 Portal Authorization Required</strong>
+      <p>Scan the QR code on the JackTrace LOG screen or unlock the full UI with the 6-digit PIN.</p>
+      <a class="m-btn m-btn-primary" href="/?view=desktop">Open Full UI &amp; Enter PIN</a>
+    </div>
+
+    <main class="m-body" id="m-body">
+      <!-- ONE-TAP DOWNLOADS -->
+      <section class="m-card">
+        <div class="m-card-hdr">
+          <span>ONE-TAP FIELD EXPORTS</span>
+          <span class="m-meta" id="m-drop-counts">0 drops</span>
+        </div>
+        <div class="m-dl-grid">
+          <a class="m-btn m-btn-primary" id="m-dl-pdf" href="/api/audit/report.pdf">📄 Download PDF Report</a>
+          <a class="m-btn m-btn-accent" id="m-dl-pcap" href="/api/audit/latest.pcap">🦈 Latest PCAP</a>
+          <a class="m-btn" id="m-dl-csv" href="/api/audit/report.csv">📊 CSV Log</a>
+          <a class="m-btn" id="m-dl-json" href="/api/audit/report.json">📦 JSON Export</a>
+          <a class="m-btn hidden" id="m-dl-burnin" href="/api/diag/burnin/export.csv">🔥 Burn-In CSV</a>
+        </div>
+        <div class="m-pcap-note" id="m-pcap-note">No PCAP recorded yet</div>
+      </section>
+
+      <!-- LIVE PORT TELEMETRY -->
+      <section class="m-card">
+        <div class="m-card-hdr">
+          <span>LIVE PORT STATUS</span>
+          <span class="m-chip" id="m-verdict-chip">WAIT</span>
+        </div>
+        <div class="m-hero-row">
+          <div class="m-port-pill">
+            <span class="m-port-k">PORT</span>
+            <span class="m-port-v" id="m-port-num">—</span>
+          </div>
+          <div class="m-hero-info">
+            <div class="m-sw-name" id="m-sw-name">Waiting for Switch / Link</div>
+            <div class="m-sw-meta" id="m-sw-meta">—</div>
+          </div>
+        </div>
+
+        <div class="m-drift-box hidden" id="m-drift-box"></div>
+
+        <div class="m-kv-grid">
+          <div class="m-kv"><span class="m-k">Link</span><span class="m-v" id="m-kv-link">—</span></div>
+          <div class="m-kv"><span class="m-k">PoE</span><span class="m-v" id="m-kv-poe">—</span></div>
+          <div class="m-kv"><span class="m-k">VLANs</span><span class="m-v" id="m-kv-vlan">—</span></div>
+          <div class="m-kv"><span class="m-k">IPv4</span><span class="m-v" id="m-kv-ip">—</span></div>
+          <div class="m-kv"><span class="m-k">Gateway</span><span class="m-v" id="m-kv-gw">—</span></div>
+          <div class="m-kv"><span class="m-k">Security</span><span class="m-v" id="m-kv-sec">—</span></div>
+        </div>
+      </section>
+
+      <!-- BURN-IN SUMMARY (SHOWN WHEN ACTIVE OR HAS DATA) -->
+      <section class="m-card hidden" id="m-burnin-card">
+        <div class="m-card-hdr">
+          <span>BURN-IN MONITOR</span>
+          <span class="m-chip" id="m-burnin-chip">IDLE</span>
+        </div>
+        <div class="m-kv-grid">
+          <div class="m-kv"><span class="m-k">Elapsed</span><span class="m-v" id="m-bi-elapsed">—</span></div>
+          <div class="m-kv"><span class="m-k">Link Flaps</span><span class="m-v" id="m-bi-flaps">0</span></div>
+          <div class="m-kv"><span class="m-k">CRC Delta</span><span class="m-v" id="m-bi-crc">0</span></div>
+          <div class="m-kv"><span class="m-k">Ping Loss</span><span class="m-v" id="m-bi-loss">0%</span></div>
+        </div>
+      </section>
+
+      <!-- SAVED WALL DROPS -->
+      <section class="m-card">
+        <div class="m-card-hdr">
+          <span>SAVED WALL DROPS</span>
+          <span class="m-meta" id="m-next-drop">Next: W-01</span>
+        </div>
+        <div class="m-drops-list" id="m-drops-list">
+          <div class="m-empty">Loading saved drops...</div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="m-footer">
+      <span id="m-updated">Updated —</span>
+      <span>Auto-refresh 5s</span>
+    </footer>
+  </div>
+
+  <script src="/static/mobile.js?v=1.0"></script>
+</body>
+</html>
