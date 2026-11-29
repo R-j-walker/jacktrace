@@ -1611,6 +1611,19 @@ body.app-mode .json-drawer {
 .data-table td[colspan] { white-space: normal; line-height: 1.35; }
 .compact-table td { padding: 5.5px 4px; font-size: 10px; }
 
+.scan-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.scan-table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.scan-table td {
+  padding: 6px 5px;
+}
 .scan-table tbody tr,
 .wifi-table tbody tr { cursor: pointer; }
 .scan-table tbody tr:hover,
@@ -1884,6 +1897,21 @@ body.app-mode .json-drawer {
   border-radius: 5px;
   padding: 5px 9px;
   flex-shrink: 0;
+}
+.diag-egress-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #181a1f;
+  border: 1px solid #2b2e36;
+  border-radius: 5px;
+  padding: 3px 9px;
+  flex-shrink: 0;
+}
+.diag-egress-bar .target-chip {
+  padding: 2.5px 7px;
+  font-size: 9.5px;
 }
 .chip-row { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
 .target-chip {
@@ -2797,6 +2825,9 @@ body.pentest-mode .target-chip.active {
 
 /* ==================== SUNLIGHT HIGH-CONTRAST THEME ==================== */
 body.sunlight-mode .table-card,
+body.sunlight-mode .diag-ctrl-bar,
+body.sunlight-mode .diag-egress-bar,
+body.sunlight-mode .mtu-strip,
 body.sunlight-mode .tdr-panel,
 body.sunlight-mode .wm-card,
 body.sunlight-mode .at-step,

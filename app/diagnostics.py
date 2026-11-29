@@ -32,6 +32,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DIAG_SETTINGS_PATH = BASE_DIR / "data" / "diag_settings.json"
 DEFAULT_IPERF_TARGETS = ["192.168.0.1", "172.24.10.5"]
 
+SPEEDTEST_DL_STREAMS = 4
+SPEEDTEST_UL_STREAMS = 4
+SPEEDTEST_DL_DURATION_S = 8.0
+SPEEDTEST_UL_DURATION_S = 7.0
+SPEEDTEST_RAMP_S = 1.5
+SPEEDTEST_DL_CHUNK_BYTES = 25_000_000
+SPEEDTEST_READ_BUF = 65536
+
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
 _PING_MS_RE = re.compile(r"time\s*([<=])\s*(\d+(?:\.\d+)?)\s*ms", re.IGNORECASE)
 _IP_TOKEN_RE = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]+:[0-9a-fA-F:]+)")
@@ -133,6 +141,47 @@ def resolve_egress_route(target_ip: str = "1.1.1.1") -> Tuple[str, str]:
         return "—", "—"
 
 
+def resolve_diag_egress(
+    eth_iface: str,
+    wifi_iface: str,
+    iface_mode: str,
+    target: str,
+    demo_mode: bool,
+) -> Tuple[str, str, str, bool, str]:
+    """Resolve `(norm_mode, eg_if, eg_ip, force_bind, err_msg)` for ping, trace, MTU, and speedtest."""
+    norm_mode = iface_mode if iface_mode in ("auto", "eth", "wifi") else "auto"
+    if demo_mode or os.name == "nt":
+        eg_if = wifi_iface if norm_mode == "wifi" else eth_iface
+        eg_ip = "192.168.0.110" if norm_mode == "wifi" else "172.24.10.84"
+        return norm_mode, eg_if, eg_ip, False, ""
+
+    if norm_mode == "eth":
+        eg_if = eth_iface
+        eg_ip = get_iface_ipv4(eg_if)
+        err = f"No IPv4 on {eg_if}" if eg_ip in ("—", "") else ""
+        return norm_mode, eg_if, eg_ip, True, err
+
+    if norm_mode == "wifi":
+        eg_if = wifi_iface
+        eg_ip = get_iface_ipv4(eg_if)
+        err = f"No IPv4 on {eg_if}" if eg_ip in ("—", "") else ""
+        return norm_mode, eg_if, eg_ip, True, err
+
+    route_ip = "1.1.1.1"
+    clean_tgt = (target or "").strip()
+    if clean_tgt:
+        try:
+            ipaddress.ip_address(clean_tgt)
+            route_ip = clean_tgt
+        except ValueError:
+            try:
+                route_ip = socket.gethostbyname(clean_tgt)
+            except OSError:
+                route_ip = "1.1.1.1"
+    eg_if, eg_ip = resolve_egress_route(route_ip)
+    return norm_mode, eg_if, eg_ip, False, ""
+
+
 class BoundHTTPSConnection(http.client.HTTPSConnection):
     """HTTPSConnection pinned to a specific Linux interface (`SO_BINDTODEVICE`) and source IP."""
 
@@ -202,11 +251,14 @@ def parse_iperf3_json(raw_json: str) -> Tuple[Optional[float], Optional[float], 
     return tx_mbps, rx_mbps, retrans_int
 
 
-def _sync_single_ping(target: str, iface: str, timeout_s: float = 1.2) -> Optional[float]:
+def _sync_single_ping(target: str, iface: Optional[str] = None, timeout_s: float = 1.2) -> Optional[float]:
     if os.name == "nt":
         cmd = ["ping", "-n", "1", "-w", str(int(timeout_s * 1000)), target]
     else:
-        cmd = ["ping", "-I", iface, "-c", "1", "-W", str(max(1, int(round(timeout_s)))), target]
+        cmd = ["ping"]
+        if iface and iface != "—":
+            cmd.extend(["-I", iface])
+        cmd.extend(["-c", "1", "-W", str(max(1, int(round(timeout_s)))), target])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s + 1.0, check=False)
         if proc.returncode != 0 and "time" not in proc.stdout.lower():
@@ -216,12 +268,15 @@ def _sync_single_ping(target: str, iface: str, timeout_s: float = 1.2) -> Option
         return None
 
 
-def _sync_df_ping(target: str, iface: str, payload_size: int) -> bool:
+def _sync_df_ping(target: str, iface: Optional[str] = None, payload_size: int = 1472) -> bool:
     """Send 1 Do-Not-Fragment ICMP packet of given payload size."""
     if os.name == "nt":
         cmd = ["ping", "-f", "-n", "1", "-w", "1000", "-l", str(payload_size), target]
     else:
-        cmd = ["ping", "-I", iface, "-M", "do", "-c", "1", "-W", "1", "-s", str(payload_size), target]
+        cmd = ["ping"]
+        if iface and iface != "—":
+            cmd.extend(["-I", iface])
+        cmd.extend(["-M", "do", "-c", "1", "-W", "1", "-s", str(payload_size), target])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=2.5, check=False)
         return proc.returncode == 0
@@ -335,8 +390,19 @@ class DiagnosticsManager:
             mtu=self.mtu.model_copy(deep=True),
         )
 
-    def reset_for_link_change(self) -> None:
-        self.stop_ping(notify=False)
+    def reset_for_link_change(self, changed_iface: Optional[str] = None) -> None:
+        keep_ping = (
+            self.ping.running
+            and (
+                self.ping.iface_mode == "wifi"
+                or (
+                    changed_iface is not None
+                    and self.ping.egress_iface not in ("", "—", changed_iface)
+                )
+            )
+        )
+        if not keep_ping:
+            self.stop_ping(notify=False)
         self.traceroute = TracerouteState()
         self.mtu = MtuTestState()
 
@@ -348,13 +414,45 @@ class DiagnosticsManager:
         if notify:
             self._on_change()
 
-    async def start_ping(self, target: str, iface: str, demo_mode: bool) -> None:
+    async def start_ping(
+        self,
+        target: str,
+        iface: str,
+        demo_mode: bool,
+        iface_mode: str = "auto",
+        wifi_iface: str = "wlan0",
+    ) -> None:
         clean_target = validate_host_target(target)
         self.stop_ping(notify=False)
+
+        norm_mode, eg_if, eg_ip, force_bind, err_msg = await asyncio.to_thread(
+            resolve_diag_egress, iface, wifi_iface, iface_mode, clean_target, demo_mode
+        )
+        if err_msg:
+            self.ping = PingMonitorState(
+                running=False,
+                target=clean_target,
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip="—",
+                error=err_msg,
+                sent=0,
+                received=0,
+                loss_percent=0.0,
+                samples=[],
+            )
+            self._on_change()
+            return
+
+        ping_iface = eg_if if force_bind else ""
 
         self.ping = PingMonitorState(
             running=True,
             target=clean_target,
+            iface_mode=norm_mode,
+            egress_iface=eg_if,
+            egress_ip=eg_ip,
+            error="",
             sent=0,
             received=0,
             loss_percent=0.0,
@@ -379,7 +477,7 @@ class DiagnosticsManager:
                             rtt = round(max(0.2, base_rtt + random.uniform(-0.35, 1.4)), 2)
                     else:
                         t0 = time.monotonic()
-                        rtt = await asyncio.to_thread(_sync_single_ping, clean_target, iface, 1.0)
+                        rtt = await asyncio.to_thread(_sync_single_ping, clean_target, ping_iface, 1.0)
                         elapsed = time.monotonic() - t0
                         if elapsed < 1.0:
                             await asyncio.sleep(1.0 - elapsed)
@@ -409,6 +507,10 @@ class DiagnosticsManager:
                     self.ping = PingMonitorState(
                         running=True,
                         target=clean_target,
+                        iface_mode=norm_mode,
+                        egress_iface=eg_if,
+                        egress_ip=eg_ip,
+                        error="",
                         sent=sent,
                         received=received,
                         loss_percent=loss_pct,
@@ -429,9 +531,39 @@ class DiagnosticsManager:
 
         self._ping_task = asyncio.create_task(_loop())
 
-    async def run_traceroute(self, target: str, iface: str, demo_mode: bool) -> TracerouteState:
+    async def run_traceroute(
+        self,
+        target: str,
+        iface: str,
+        demo_mode: bool,
+        iface_mode: str = "auto",
+        wifi_iface: str = "wlan0",
+    ) -> TracerouteState:
         clean_target = validate_host_target(target)
-        self.traceroute = TracerouteState(running=True, target=clean_target)
+        norm_mode, eg_if, eg_ip, force_bind, err_msg = await asyncio.to_thread(
+            resolve_diag_egress, iface, wifi_iface, iface_mode, clean_target, demo_mode
+        )
+        if err_msg:
+            self.traceroute = TracerouteState(
+                running=False,
+                target=clean_target,
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip="—",
+                completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+                error=err_msg,
+                hops=[],
+            )
+            self._on_change()
+            return self.traceroute
+
+        self.traceroute = TracerouteState(
+            running=True,
+            target=clean_target,
+            iface_mode=norm_mode,
+            egress_iface=eg_if,
+            egress_ip=eg_ip,
+        )
         self._on_change()
 
         if demo_mode:
@@ -446,6 +578,9 @@ class DiagnosticsManager:
             self.traceroute = TracerouteState(
                 running=False,
                 target=clean_target,
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip=eg_ip,
                 completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
                 hops=hops,
             )
@@ -453,37 +588,44 @@ class DiagnosticsManager:
             return self.traceroute
 
         def _exec() -> TracerouteState:
-            out_text = ""
-            err_msg = ""
-            cmds = (
-                [["tracert", "-d", "-h", "15", "-w", "1000", clean_target]]
-                if os.name == "nt"
-                else [
-                    ["traceroute", "-n", "-i", iface, "-q", "1", "-w", "2", "-m", "15", clean_target],
-                    ["tracepath", "-n", "-m", "15", clean_target],
-                ]
-            )
+            err_detail = ""
+            hops: List[TracerouteHop] = []
+            if os.name == "nt":
+                cmds = [["tracert", "-d", "-h", "15", "-w", "1000", clean_target]]
+            else:
+                tr_cmd = ["traceroute", "-n"]
+                if force_bind and eg_if not in ("", "—"):
+                    tr_cmd.extend(["-i", eg_if])
+                tr_cmd.extend(["-q", "1", "-w", "2", "-m", "15", clean_target])
+                cmds = [tr_cmd]
+                if not force_bind:
+                    cmds.append(["tracepath", "-n", "-m", "15", clean_target])
+
             for cmd in cmds:
                 try:
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=22.0, check=False)
-                    out_text = proc.stdout.strip()
-                    if out_text:
-                        err_msg = ""
+                    out_text = (proc.stdout or "").strip()
+                    parsed = parse_traceroute_output(out_text)
+                    if parsed:
+                        hops = parsed
+                        err_detail = ""
                         break
-                    err_msg = proc.stderr.strip() or f"{cmd[0]} returned no output"
+                    err_detail = (proc.stderr or "").strip() or out_text or f"{cmd[0]} returned no hops"
                 except FileNotFoundError:
-                    err_msg = f"{cmd[0]} not installed"
+                    err_detail = f"{cmd[0]} not installed"
                     continue
                 except subprocess.TimeoutExpired:
-                    err_msg = f"{cmd[0]} timed out"
+                    err_detail = f"{cmd[0]} timed out"
                     break
 
-            hops = parse_traceroute_output(out_text)
             return TracerouteState(
                 running=False,
                 target=clean_target,
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip=eg_ip,
                 completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
-                error=err_msg if not hops else "",
+                error=err_detail if not hops else "",
                 hops=hops,
             )
 
@@ -563,115 +705,281 @@ class DiagnosticsManager:
             return self.speedtest
 
         force_bind = norm_mode in ("eth", "wifi")
+        ping_iface = eg_if if force_bind else ""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
 
-        def _probe_loaded_pings(stop_ev: threading.Event, out_samples: List[float]) -> None:
-            while not stop_ev.is_set() and len(out_samples) < 6:
-                rtt = _sync_single_ping("1.1.1.1", eg_if, timeout_s=1.0)
+        def _notify_async() -> None:
+            if loop is not None and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(self._on_change)
+                except RuntimeError:
+                    pass
+
+        def _probe_loaded_pings(stop_ev: threading.Event, out_samples: List[float], lock: threading.Lock) -> None:
+            local_count = 0
+            while not stop_ev.is_set() and local_count < 14:
+                rtt = _sync_single_ping("1.1.1.1", ping_iface, timeout_s=1.0)
                 if rtt is not None:
-                    out_samples.append(rtt)
-                stop_ev.wait(0.35)
+                    with lock:
+                        out_samples.append(rtt)
+                    local_count += 1
+                stop_ev.wait(0.45)
 
         def _exec() -> SpeedTestState:
-            # 1. Unloaded latency baseline (3 quick pings to 1.1.1.1)
+            # 1. Unloaded latency baseline (4 quick pings to 1.1.1.1)
             unloaded_samples: List[float] = []
-            for _ in range(3):
-                r = _sync_single_ping("1.1.1.1", eg_if, timeout_s=1.0)
+            for _ in range(4):
+                r = _sync_single_ping("1.1.1.1", ping_iface, timeout_s=1.0)
                 if r is not None:
                     unloaded_samples.append(r)
             unloaded_ms = round(sum(unloaded_samples) / len(unloaded_samples), 1) if unloaded_samples else None
 
             loaded_samples: List[float] = []
+            ping_lock = threading.Lock()
             dl_mbps: Optional[float] = None
             ul_mbps: Optional[float] = None
+            ssl_ctx = ssl.create_default_context()
+            conn_iface = eg_if if force_bind else None
+            conn_src = (eg_ip, 0) if (force_bind and eg_ip not in ("—", "")) else None
+
+            def _open_conn():
+                return BoundHTTPSConnection(
+                    "speed.cloudflare.com",
+                    bind_iface=conn_iface,
+                    source_address=conn_src,
+                    timeout=12.0,
+                    context=ssl_ctx,
+                )
 
             try:
-                # 2. Download 10 MB while sampling loaded latency
-                stop_ev = threading.Event()
-                bg = threading.Thread(target=_probe_loaded_pings, args=(stop_ev, loaded_samples), daemon=True)
-                bg.start()
-                try:
-                    t0 = time.monotonic()
-                    bytes_rx = 0
-                    if force_bind and eg_ip not in ("—", ""):
-                        conn = BoundHTTPSConnection(
-                            "speed.cloudflare.com",
-                            bind_iface=eg_if,
-                            source_address=(eg_ip, 0),
-                            timeout=15.0,
-                        )
-                        try:
-                            conn.request("GET", "/__down?bytes=10000000", headers={"User-Agent": "JackTrace/1.0"})
-                            resp = conn.getresponse()
-                            while True:
-                                chunk = resp.read(65536)
-                                if not chunk:
-                                    break
-                                bytes_rx += len(chunk)
-                        finally:
-                            conn.close()
-                    else:
-                        req = urllib.request.Request(
-                            "https://speed.cloudflare.com/__down?bytes=10000000",
-                            headers={"User-Agent": "JackTrace/1.0"},
-                        )
-                        with urllib.request.urlopen(req, timeout=15.0) as resp:
-                            while True:
-                                chunk = resp.read(65536)
-                                if not chunk:
-                                    break
-                                bytes_rx += len(chunk)
-                    elapsed_dl = max(0.05, time.monotonic() - t0)
-                    dl_mbps = round((bytes_rx * 8) / (elapsed_dl * 1_000_000.0), 1)
-                finally:
-                    stop_ev.set()
-                    bg.join(timeout=1.5)
+                # 2. Multi-stream sustained download while sampling loaded latency
+                dl_lock = threading.Lock()
+                dl_total = 0
+                dl_steady = 0
+                dl_t0 = time.monotonic()
+                dl_ramp = dl_t0 + SPEEDTEST_RAMP_S
+                dl_deadline = dl_t0 + SPEEDTEST_DL_DURATION_S
+                dl_last_ts = dl_t0
+                dl_errs: List[str] = []
 
-                # 3. Upload 4 MB while sampling loaded latency
-                stop_ev_ul = threading.Event()
-                bg_ul = threading.Thread(target=_probe_loaded_pings, args=(stop_ev_ul, loaded_samples), daemon=True)
-                bg_ul.start()
+                def _dl_worker() -> None:
+                    nonlocal dl_total, dl_steady, dl_last_ts
+                    conn = None
+                    try:
+                        while time.monotonic() < dl_deadline:
+                            try:
+                                if conn is None:
+                                    conn = _open_conn()
+                                conn.request(
+                                    "GET",
+                                    f"/__down?bytes={SPEEDTEST_DL_CHUNK_BYTES}",
+                                    headers={
+                                        "User-Agent": "JackTrace/1.0",
+                                        "Connection": "keep-alive",
+                                    },
+                                )
+                                resp = conn.getresponse()
+                                if getattr(resp, "status", 200) >= 400:
+                                    raise RuntimeError(f"HTTP {resp.status} during download")
+                                while True:
+                                    if time.monotonic() >= dl_deadline:
+                                        break
+                                    chunk = resp.read(SPEEDTEST_READ_BUF)
+                                    if not chunk:
+                                        break
+                                    now = time.monotonic()
+                                    n = len(chunk)
+                                    with dl_lock:
+                                        dl_total += n
+                                        dl_last_ts = now
+                                        if now >= dl_ramp:
+                                            dl_steady += n
+                                    if now >= dl_deadline:
+                                        break
+                                if getattr(resp, "will_close", False):
+                                    conn.close()
+                                    conn = None
+                            except Exception as exc:
+                                if conn is not None:
+                                    try:
+                                        conn.close()
+                                    except Exception:
+                                        pass
+                                    conn = None
+                                with dl_lock:
+                                    dl_errs.append(str(exc))
+                                if time.monotonic() >= dl_deadline:
+                                    break
+                                if dl_total == 0:
+                                    break
+                    finally:
+                        if conn is not None:
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+
+                stop_ev_dl = threading.Event()
+                bg_dl = threading.Thread(
+                    target=_probe_loaded_pings, args=(stop_ev_dl, loaded_samples, ping_lock), daemon=True
+                )
+                bg_dl.start()
+                dl_threads = [threading.Thread(target=_dl_worker, daemon=True) for _ in range(SPEEDTEST_DL_STREAMS)]
+                for t in dl_threads:
+                    t.start()
                 try:
-                    payload = b"\x00" * 4_000_000
-                    t1 = time.monotonic()
-                    if force_bind and eg_ip not in ("—", ""):
-                        conn_ul = BoundHTTPSConnection(
-                            "speed.cloudflare.com",
-                            bind_iface=eg_if,
-                            source_address=(eg_ip, 0),
-                            timeout=15.0,
-                        )
-                        try:
-                            conn_ul.request(
-                                "POST",
-                                "/__up",
-                                body=payload,
-                                headers={
-                                    "User-Agent": "JackTrace/1.0",
-                                    "Content-Type": "application/octet-stream",
-                                },
-                            )
-                            conn_ul.getresponse().read()
-                        finally:
-                            conn_ul.close()
-                    else:
-                        req_ul = urllib.request.Request(
-                            "https://speed.cloudflare.com/__up",
-                            data=payload,
-                            method="POST",
-                            headers={
-                                "User-Agent": "JackTrace/1.0",
-                                "Content-Type": "application/octet-stream",
-                            },
-                        )
-                        with urllib.request.urlopen(req_ul, timeout=15.0) as resp:
-                            resp.read()
-                    elapsed_ul = max(0.05, time.monotonic() - t1)
-                    ul_mbps = round((len(payload) * 8) / (elapsed_ul * 1_000_000.0), 1)
+                    last_push = 0.0
+                    while any(t.is_alive() for t in dl_threads):
+                        for t in dl_threads:
+                            t.join(timeout=0.15)
+                        now = time.monotonic()
+                        if now - last_push >= 0.6:
+                            last_push = now
+                            with dl_lock:
+                                cur_total = dl_total
+                                cur_steady = dl_steady
+                                cur_end = dl_last_ts
+                            steady_el = cur_end - dl_ramp
+                            if cur_steady > 0 and steady_el >= 0.5:
+                                live_dl = round((cur_steady * 8) / (steady_el * 1_000_000.0), 1)
+                            elif cur_total > 0:
+                                live_dl = round((cur_total * 8) / (max(0.05, now - dl_t0) * 1_000_000.0), 1)
+                            else:
+                                live_dl = None
+                            if live_dl is not None:
+                                self.speedtest.download_mbps = live_dl
+                            self.speedtest.status = f"Downloading ({SPEEDTEST_DL_STREAMS} streams) via {eg_if}..."
+                            _notify_async()
+                finally:
+                    stop_ev_dl.set()
+                    bg_dl.join(timeout=1.5)
+
+                if dl_total <= 0:
+                    raise RuntimeError(dl_errs[0] if dl_errs else "Download returned 0 bytes")
+
+                steady_el_dl = dl_last_ts - dl_ramp
+                if dl_steady > 0 and steady_el_dl >= 0.5:
+                    dl_mbps = round((dl_steady * 8) / (steady_el_dl * 1_000_000.0), 1)
+                else:
+                    dl_mbps = round((dl_total * 8) / (max(0.05, dl_last_ts - dl_t0) * 1_000_000.0), 1)
+                self.speedtest.download_mbps = dl_mbps
+
+                # 3. Multi-stream sustained upload with adaptive chunk sizing
+                if dl_mbps < 25.0:
+                    ul_chunk_bytes = 500_000
+                elif dl_mbps < 150.0:
+                    ul_chunk_bytes = 2_000_000
+                else:
+                    ul_chunk_bytes = 5_000_000
+                ul_payload = b"\x00" * ul_chunk_bytes
+                ul_headers = {
+                    "User-Agent": "JackTrace/1.0",
+                    "Content-Type": "application/octet-stream",
+                    "Connection": "keep-alive",
+                }
+
+                ul_lock = threading.Lock()
+                ul_segments: List[Tuple[float, float, int]] = []
+                ul_acked = 0
+                ul_t0 = time.monotonic()
+                ul_ramp = ul_t0 + SPEEDTEST_RAMP_S
+                ul_deadline = ul_t0 + SPEEDTEST_UL_DURATION_S
+                ul_last_ts = ul_t0
+                ul_errs: List[str] = []
+
+                def _ul_worker() -> None:
+                    nonlocal ul_acked, ul_last_ts
+                    conn = None
+                    try:
+                        while time.monotonic() < ul_deadline:
+                            req_start = time.monotonic()
+                            try:
+                                if conn is None:
+                                    conn = _open_conn()
+                                conn.request("POST", "/__up", body=ul_payload, headers=ul_headers)
+                                resp = conn.getresponse()
+                                resp.read()
+                                if getattr(resp, "status", 200) >= 400:
+                                    raise RuntimeError(f"HTTP {resp.status} during upload")
+                                req_end = time.monotonic()
+                                with ul_lock:
+                                    ul_acked += ul_chunk_bytes
+                                    ul_last_ts = max(ul_last_ts, req_end)
+                                    ul_segments.append((req_start, req_end, ul_chunk_bytes))
+                                if getattr(resp, "will_close", False):
+                                    conn.close()
+                                    conn = None
+                            except Exception as exc:
+                                if conn is not None:
+                                    try:
+                                        conn.close()
+                                    except Exception:
+                                        pass
+                                    conn = None
+                                with ul_lock:
+                                    ul_errs.append(str(exc))
+                                if time.monotonic() >= ul_deadline or ul_acked == 0:
+                                    break
+                    finally:
+                        if conn is not None:
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+
+                def _calc_ul_mbps(segments: List[Tuple[float, float, int]], acked: int, last_ts: float) -> Optional[float]:
+                    if acked <= 0:
+                        return None
+                    steady_win = last_ts - ul_ramp
+                    if steady_win >= 0.5:
+                        steady_b = 0.0
+                        for seg_s, seg_e, seg_n in segments:
+                            dur = max(1e-6, seg_e - seg_s)
+                            ov_s = max(seg_s, ul_ramp)
+                            ov_e = min(seg_e, last_ts)
+                            if ov_e > ov_s:
+                                steady_b += seg_n * ((ov_e - ov_s) / dur)
+                        if steady_b > 0.0:
+                            return round((steady_b * 8) / (steady_win * 1_000_000.0), 1)
+                    return round((acked * 8) / (max(0.05, last_ts - ul_t0) * 1_000_000.0), 1)
+
+                stop_ev_ul = threading.Event()
+                bg_ul = threading.Thread(
+                    target=_probe_loaded_pings, args=(stop_ev_ul, loaded_samples, ping_lock), daemon=True
+                )
+                bg_ul.start()
+                ul_threads = [threading.Thread(target=_ul_worker, daemon=True) for _ in range(SPEEDTEST_UL_STREAMS)]
+                for t in ul_threads:
+                    t.start()
+                try:
+                    last_push_ul = 0.0
+                    while any(t.is_alive() for t in ul_threads):
+                        for t in ul_threads:
+                            t.join(timeout=0.15)
+                        now = time.monotonic()
+                        if now - last_push_ul >= 0.6:
+                            last_push_ul = now
+                            with ul_lock:
+                                live_ul = _calc_ul_mbps(list(ul_segments), ul_acked, ul_last_ts)
+                            if live_ul is not None:
+                                self.speedtest.upload_mbps = live_ul
+                            self.speedtest.status = f"Uploading ({SPEEDTEST_UL_STREAMS} streams) via {eg_if}..."
+                            _notify_async()
                 finally:
                     stop_ev_ul.set()
                     bg_ul.join(timeout=1.5)
 
-                loaded_ms = round(sum(loaded_samples) / len(loaded_samples), 1) if loaded_samples else unloaded_ms
+                if ul_acked <= 0:
+                    raise RuntimeError(ul_errs[0] if ul_errs else "Upload acknowledged 0 bytes")
+
+                ul_mbps = _calc_ul_mbps(ul_segments, ul_acked, ul_last_ts)
+
+                with ping_lock:
+                    loaded_snapshot = list(loaded_samples)
+                loaded_ms = round(sum(loaded_snapshot) / len(loaded_snapshot), 1) if loaded_snapshot else unloaded_ms
                 grade = grade_bufferbloat(unloaded_ms, loaded_ms)
                 return SpeedTestState(
                     running=False,
@@ -688,7 +996,9 @@ class DiagnosticsManager:
                     status=f"Completed via {eg_if} ({eg_ip})",
                 )
             except Exception as exc:
-                loaded_ms = round(sum(loaded_samples) / len(loaded_samples), 1) if loaded_samples else None
+                with ping_lock:
+                    loaded_snapshot = list(loaded_samples)
+                loaded_ms = round(sum(loaded_snapshot) / len(loaded_snapshot), 1) if loaded_snapshot else None
                 return SpeedTestState(
                     running=False,
                     provider="Cloudflare Edge",
@@ -883,9 +1193,43 @@ class DiagnosticsManager:
         self._on_change()
         return self.iperf
 
-    async def run_mtu_test(self, target: str, iface: str, demo_mode: bool) -> MtuTestState:
+    async def run_mtu_test(
+        self,
+        target: str,
+        iface: str,
+        demo_mode: bool,
+        iface_mode: str = "auto",
+        wifi_iface: str = "wlan0",
+    ) -> MtuTestState:
         clean_target = validate_host_target(target)
-        self.mtu = MtuTestState(running=True, target=clean_target, status=f"Probing PMTU to {clean_target}...")
+        norm_mode, eg_if, eg_ip, force_bind, err_msg = await asyncio.to_thread(
+            resolve_diag_egress, iface, wifi_iface, iface_mode, clean_target, demo_mode
+        )
+        if err_msg:
+            self.mtu = MtuTestState(
+                running=False,
+                target=clean_target,
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip="—",
+                completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+                max_mtu=None,
+                jumbo_supported=False,
+                status=err_msg,
+            )
+            self._on_change()
+            return self.mtu
+
+        ping_iface = eg_if if force_bind else ""
+
+        self.mtu = MtuTestState(
+            running=True,
+            target=clean_target,
+            iface_mode=norm_mode,
+            egress_iface=eg_if,
+            egress_ip=eg_ip,
+            status=f"Probing PMTU to {clean_target}...",
+        )
         self._on_change()
 
         if demo_mode:
@@ -893,6 +1237,9 @@ class DiagnosticsManager:
             self.mtu = MtuTestState(
                 running=False,
                 target=clean_target,
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip=eg_ip,
                 completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
                 max_mtu=1500,
                 jumbo_supported=False,
@@ -903,19 +1250,25 @@ class DiagnosticsManager:
 
         def _exec() -> MtuTestState:
             ts = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
-            if _sync_df_ping(clean_target, iface, 8972):
+            if _sync_df_ping(clean_target, ping_iface, 8972):
                 return MtuTestState(
                     running=False,
                     target=clean_target,
+                    iface_mode=norm_mode,
+                    egress_iface=eg_if,
+                    egress_ip=eg_ip,
                     completed_at=ts,
                     max_mtu=9000,
                     jumbo_supported=True,
                     status="9000 B Jumbo Frames Supported",
                 )
-            if _sync_df_ping(clean_target, iface, 1472):
+            if _sync_df_ping(clean_target, ping_iface, 1472):
                 return MtuTestState(
                     running=False,
                     target=clean_target,
+                    iface_mode=norm_mode,
+                    egress_iface=eg_if,
+                    egress_ip=eg_ip,
                     completed_at=ts,
                     max_mtu=1500,
                     jumbo_supported=False,
@@ -927,7 +1280,7 @@ class DiagnosticsManager:
             best = 0
             while low <= high:
                 mid = (low + high) // 2
-                if _sync_df_ping(clean_target, iface, mid):
+                if _sync_df_ping(clean_target, ping_iface, mid):
                     best = mid
                     low = mid + 1
                 else:
@@ -937,6 +1290,9 @@ class DiagnosticsManager:
                 return MtuTestState(
                     running=False,
                     target=clean_target,
+                    iface_mode=norm_mode,
+                    egress_iface=eg_if,
+                    egress_ip=eg_ip,
                     completed_at=ts,
                     max_mtu=None,
                     jumbo_supported=False,
@@ -946,6 +1302,9 @@ class DiagnosticsManager:
             return MtuTestState(
                 running=False,
                 target=clean_target,
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip=eg_ip,
                 completed_at=ts,
                 max_mtu=mtu_val,
                 jumbo_supported=False,

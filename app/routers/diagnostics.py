@@ -54,7 +54,13 @@ async def api_diag_ping_start(req: TargetRequest, rt=Depends(get_runtime)):
         validate_host_target(req.target)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await rt.diag.start_ping(req.target, rt.iface, rt.demo_mode)
+    await rt.diag.start_ping(
+        req.target,
+        rt.iface,
+        rt.demo_mode,
+        iface_mode=req.iface_mode,
+        wifi_iface=rt.wifi_iface,
+    )
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
     return snap
@@ -74,7 +80,13 @@ async def api_diag_traceroute(req: TargetRequest, rt=Depends(get_runtime)):
         validate_host_target(req.target)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await rt.diag.run_traceroute(req.target, rt.iface, rt.demo_mode)
+    await rt.diag.run_traceroute(
+        req.target,
+        rt.iface,
+        rt.demo_mode,
+        iface_mode=req.iface_mode,
+        wifi_iface=rt.wifi_iface,
+    )
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
     return snap
@@ -172,7 +184,13 @@ async def api_diag_mtu(req: TargetRequest, rt=Depends(get_runtime)):
         validate_host_target(req.target)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await rt.diag.run_mtu_test(req.target, rt.iface, rt.demo_mode)
+    await rt.diag.run_mtu_test(
+        req.target,
+        rt.iface,
+        rt.demo_mode,
+        iface_mode=req.iface_mode,
+        wifi_iface=rt.wifi_iface,
+    )
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
     return snap

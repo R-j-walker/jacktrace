@@ -55,6 +55,7 @@ class AutoTestConfigRequest(BaseModel):
 
 class TargetRequest(BaseModel):
     target: str
+    iface_mode: str = "auto"
 
 
 class IperfClientRequest(BaseModel):

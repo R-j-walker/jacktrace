@@ -652,6 +652,16 @@
                 <button class="diag-go-btn" id="btn-ping-toggle" data-action="togglePingMonitor">▶ START PING</button>
               </div>
 
+              <div class="diag-egress-bar">
+                <div class="chip-row" id="ping-iface-chips">
+                  <span class="k" style="font-size:10px;margin-right:2px;">Egress:</span>
+                  <button class="target-chip active" data-s="auto" data-action="selectPingIface" data-arg="auto">Auto</button>
+                  <button class="target-chip" id="btn-ping-eth" data-s="eth" data-action="selectPingIface" data-arg="eth">ETH (eth0)</button>
+                  <button class="target-chip" id="btn-ping-wifi" data-s="wifi" data-action="selectPingIface" data-arg="wifi">Wi-Fi (wlan0)</button>
+                </div>
+                <span class="tile-stat v-cyan" id="ping-egress-pill" style="max-width:none;">EGRESS: AUTO ROUTE</span>
+              </div>
+
               <div class="spark-card">
                 <div class="card-hdr-flex">
                   <span id="ping-hdr-left">PING SPARKLINE • TARGET: —</span>
@@ -695,6 +705,16 @@
                 </div>
               </div>
 
+              <div class="diag-egress-bar">
+                <div class="chip-row" id="trace-iface-chips">
+                  <span class="k" style="font-size:10px;margin-right:2px;">Egress:</span>
+                  <button class="target-chip active" data-s="auto" data-action="selectTraceIface" data-arg="auto">Auto</button>
+                  <button class="target-chip" id="btn-trace-eth" data-s="eth" data-action="selectTraceIface" data-arg="eth">ETH (eth0)</button>
+                  <button class="target-chip" id="btn-trace-wifi" data-s="wifi" data-action="selectTraceIface" data-arg="wifi">Wi-Fi (wlan0)</button>
+                </div>
+                <span class="tile-stat v-cyan" id="trace-egress-pill" style="max-width:none;">EGRESS: AUTO ROUTE</span>
+              </div>
+
               <div class="mtu-strip">
                 <span class="k" style="font-size:10.5px;">Path MTU / Jumbo (<b id="mtu-target-lbl">1.1.1.1</b>):</span>
                 <span class="v-cyan mono" id="mtu-status-txt" style="font-size:10.5px;font-weight:700;">Tap CHECK MTU to test 1500B / 9000B Jumbo</span>
@@ -723,7 +743,7 @@
                   <span class="k" style="font-size:10px;margin-right:2px;">Egress:</span>
                   <button class="target-chip active" data-s="auto" data-action="selectSpeedIface" data-arg="auto">Auto</button>
                   <button class="target-chip" id="btn-spd-eth" data-s="eth" data-action="selectSpeedIface" data-arg="eth">ETH (eth0)</button>
-                  <button class="target-chip" data-s="wifi" data-action="selectSpeedIface" data-arg="wifi">Wi-Fi (wlan0)</button>
+                  <button class="target-chip" id="btn-spd-wifi" data-s="wifi" data-action="selectSpeedIface" data-arg="wifi">Wi-Fi (wlan0)</button>
                 </div>
                 <button class="diag-go-btn" id="btn-speed-run" data-action="runSpeedTestNow">▶ RUN SPEED TEST</button>
               </div>
@@ -898,22 +918,24 @@
             <!-- SUB-TAB 1: SUBNET HOSTS (WITH WIDE APP-MODE MASTER-DETAIL) -->
             <div class="diag-pane" id="scan-pane-hosts">
               <div class="master-detail-split">
-                <div class="table-card master-main">
+                <div class="table-card master-main" id="scan-table-card">
                   <div class="card-hdr-flex" style="margin-bottom:3px;">
                     <span id="scan-hdr-left">0 DEVICES • SUBNET —</span>
                     <span class="stat-micro" id="scan-hdr-right">Tap any host for 17-port TCP inspect &amp; WoL</span>
                   </div>
-                  <table class="data-table scan-table">
-                    <thead>
-                      <tr>
-                        <th style="width:19%">IP ADDRESS</th>
-                        <th style="width:27%">DEVICE HOSTNAME</th>
-                        <th style="width:22%">MANUFACTURER</th>
-                        <th style="width:32%">PORTS / INFERRED ROLE</th>
-                      </tr>
-                    </thead>
-                    <tbody id="scan-tbody"></tbody>
-                  </table>
+                  <div class="scan-table-wrap" id="scan-table-wrap">
+                    <table class="data-table scan-table">
+                      <thead>
+                        <tr>
+                          <th style="width:19%">IP ADDRESS</th>
+                          <th style="width:27%">DEVICE HOSTNAME</th>
+                          <th style="width:22%">MANUFACTURER</th>
+                          <th style="width:32%">PORTS / INFERRED ROLE</th>
+                        </tr>
+                      </thead>
+                      <tbody id="scan-tbody"></tbody>
+                    </table>
+                  </div>
                   <div class="audit-foot" style="display:flex;justify-content:space-between;">
                     <span>Tap any host row to probe 17 TCP ports, HTTP title, mDNS &amp; send Wake-on-LAN</span>
                     <span>ARP + rDNS + NetBIOS</span>

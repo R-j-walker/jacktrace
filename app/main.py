@@ -473,7 +473,7 @@ class TesterRuntime:
                 )
                 self.scan_state = SubnetScanState()
                 self.dhcp_offers = []
-                self.diag.reset_for_link_change()
+                self.diag.reset_for_link_change(self.iface)
                 self._phy_err_totals = {"idle": 0, "rerr": 0, "fcs": 0, "loc_nok": 0, "rem_nok": 0}
                 self._phy_crc_baseline = link.rx_crc_errors
                 self._phy_err_settle_until = now_m + 3.5
@@ -481,7 +481,7 @@ class TesterRuntime:
             elif not link.carrier_up and self._prev_carrier:
                 self._cached_l3 = L3Connectivity(dhcp_status="Link Down")
                 self._autotest_duration = 0.0
-                self.diag.reset_for_link_change()
+                self.diag.reset_for_link_change(self.iface)
                 self._phy_err_totals = {"idle": 0, "rerr": 0, "fcs": 0, "loc_nok": 0, "rem_nok": 0}
                 self._phy_crc_baseline = None
 

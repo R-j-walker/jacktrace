@@ -128,6 +128,24 @@ export function renderPingCanvas(ping) {
   });
 }
 
+function _formatEgressPillText(stateObj, mode, activeNic, wifiNic, snap) {
+  if (stateObj && stateObj.egress_iface && stateObj.egress_iface !== '—') {
+    const ipPart = stateObj.egress_ip && stateObj.egress_ip !== '—' ? ` (${stateObj.egress_ip})` : '';
+    return `VIA ${stateObj.egress_iface}${ipPart}`;
+  }
+  if (mode === 'eth') {
+    const ethIp = snap && snap.l3 && snap.l3.ipv4_address !== '—' ? ` (${snap.l3.ipv4_address})` : '';
+    return `TARGET: ${activeNic}${ethIp}`;
+  }
+  if (mode === 'wifi') {
+    const wIp = snap && snap.wifi_client && snap.wifi_client.ipv4 && snap.wifi_client.ipv4 !== '—'
+      ? ` (${snap.wifi_client.ipv4})`
+      : '';
+    return `TARGET: ${wifiNic}${wIp}`;
+  }
+  return 'EGRESS: AUTO ROUTE';
+}
+
 export function renderDiagnosticsView(s) {
   const diag = s.diagnostics || {};
   const ping = diag.ping || {};
@@ -135,13 +153,29 @@ export function renderDiagnosticsView(s) {
   const spd = diag.speedtest || {};
   const ipf = diag.iperf || {};
   const mtu = diag.mtu || {};
+  const activeNic = (s.link && s.link.iface) || 'eth0';
+  const wifiNic = (s.system && s.system.wifi_iface) || 'wlan0';
 
   updateTargetChipUI('ping-target-chips', S.selectedPingTarget, S.customPingTarget);
+  const btnEthPing = document.getElementById('btn-ping-eth');
+  if (btnEthPing) btnEthPing.textContent = `ETH (${activeNic})`;
+  const btnWifiPing = document.getElementById('btn-ping-wifi');
+  if (btnWifiPing) btnWifiPing.textContent = `Wi-Fi (${wifiNic})`;
+  document.querySelectorAll('#ping-iface-chips .target-chip').forEach(ch => {
+    ch.classList.toggle('active', ch.dataset.s === S.pingIfaceMode);
+  });
+  const pingEgPill = document.getElementById('ping-egress-pill');
+  if (pingEgPill) {
+    pingEgPill.textContent = _formatEgressPillText(ping, S.pingIfaceMode, activeNic, wifiNic, s);
+  }
+
   const effPingTarget = ping.running ? ping.target : getEffectivePingTarget();
   document.getElementById('ping-hdr-left').textContent = `PING SPARKLINE • TARGET: ${effPingTarget}`;
-  document.getElementById('ping-hdr-right').textContent = ping.running
-    ? `● LIVE (${ping.sent || 0} sent / ${ping.received || 0} recv)`
-    : (ping.sent > 0 ? `Stopped (${ping.sent} sent)` : 'Idle');
+  document.getElementById('ping-hdr-right').textContent = ping.error
+    ? `Error: ${ping.error}`
+    : (ping.running
+      ? `● LIVE (${ping.sent || 0} sent / ${ping.received || 0} recv)`
+      : (ping.sent > 0 ? `Stopped (${ping.sent} sent)` : 'Idle'));
   const btnPing = document.getElementById('btn-ping-toggle');
   btnPing.textContent = ping.running ? '⏹ STOP PING' : '▶ START PING';
   btnPing.classList.toggle('running', Boolean(ping.running));
@@ -160,6 +194,19 @@ export function renderDiagnosticsView(s) {
   }
 
   updateTargetChipUI('trace-target-chips', S.selectedTraceTarget, S.customTraceTarget);
+  const btnEthTrace = document.getElementById('btn-trace-eth');
+  if (btnEthTrace) btnEthTrace.textContent = `ETH (${activeNic})`;
+  const btnWifiTrace = document.getElementById('btn-trace-wifi');
+  if (btnWifiTrace) btnWifiTrace.textContent = `Wi-Fi (${wifiNic})`;
+  document.querySelectorAll('#trace-iface-chips .target-chip').forEach(ch => {
+    ch.classList.toggle('active', ch.dataset.s === S.traceIfaceMode);
+  });
+  const traceEgPill = document.getElementById('trace-egress-pill');
+  if (traceEgPill) {
+    const egState = (trace.running || (trace.hops && trace.hops.length) || trace.error) ? trace : mtu;
+    traceEgPill.textContent = _formatEgressPillText(egState, S.traceIfaceMode, activeNic, wifiNic, s);
+  }
+
   const effTraceTarget = getEffectiveTraceTarget();
   document.getElementById('mtu-target-lbl').textContent = mtu.target && mtu.target !== '—' ? mtu.target : effTraceTarget;
   document.getElementById('mtu-status-txt').textContent = mtu.running ? `Probing PMTU to ${mtu.target}...` : (mtu.status || 'Ready');
@@ -187,27 +234,17 @@ export function renderDiagnosticsView(s) {
     </tr>`).join('');
   }
 
-  const activeNic = (s.link && s.link.iface) || 'eth0';
   const btnEthSpd = document.getElementById('btn-spd-eth');
   if (btnEthSpd) btnEthSpd.textContent = `ETH (${activeNic})`;
+  const btnWifiSpd = document.getElementById('btn-spd-wifi');
+  if (btnWifiSpd) btnWifiSpd.textContent = `Wi-Fi (${wifiNic})`;
   document.querySelectorAll('#speed-iface-chips .target-chip').forEach(ch => {
     ch.classList.toggle('active', ch.dataset.s === S.speedIfaceMode);
   });
 
   const egPill = document.getElementById('speed-egress-pill');
   if (egPill) {
-    if (spd.egress_iface && spd.egress_iface !== '—') {
-      const ipPart = spd.egress_ip && spd.egress_ip !== '—' ? ` (${spd.egress_ip})` : '';
-      egPill.textContent = `VIA ${spd.egress_iface}${ipPart}`;
-    } else if (S.speedIfaceMode === 'eth') {
-      const ethIp = s.l3 && s.l3.ipv4_address !== '—' ? ` (${s.l3.ipv4_address})` : '';
-      egPill.textContent = `TARGET: ${activeNic}${ethIp}`;
-    } else if (S.speedIfaceMode === 'wifi') {
-      const wIp = s.wifi_client && s.wifi_client.ipv4 && s.wifi_client.ipv4 !== '—' ? ` (${s.wifi_client.ipv4})` : '';
-      egPill.textContent = `TARGET: wlan0${wIp}`;
-    } else {
-      egPill.textContent = 'EGRESS: AUTO ROUTE';
-    }
+    egPill.textContent = _formatEgressPillText(spd, S.speedIfaceMode, activeNic, wifiNic, s);
   }
 
   document.getElementById('speed-status-title').textContent = spd.running
@@ -514,7 +551,7 @@ export function renderScanView(scan) {
   }
   const total = hosts.length;
   const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1);
-  if (S.scanPage > maxPage) S.scanPage = 0;
+  S.scanPage = Math.max(0, Math.min(S.scanPage, maxPage));
 
   const startIdx = S.scanPage * pageSize;
   const slice = hosts.slice(startIdx, startIdx + pageSize);
@@ -541,7 +578,7 @@ export function renderScanView(scan) {
     return;
   }
 
-  if (hasChanged('scan-tbody', { startIdx, slice, sel: S.selectedScanHostIp })) {
+  if (hasChanged('scan-tbody', { startIdx, pageSize, slice, sel: S.selectedScanHostIp })) {
     tbody.innerHTML = slice.map(h => {
       const pStr = h.open_ports && h.open_ports.length ? h.open_ports.slice(0, 4).join(',') + ' • ' : '';
       const isRogue = h.role.toLowerCase().includes('rogue');
@@ -924,6 +961,13 @@ export function setScanTab(tab) {
   if (ha) ha.classList.toggle('hidden', S.scanTab !== 'hosts');
   if (sa) sa.classList.toggle('hidden', S.scanTab !== 'services');
   if (S.latestSnap) H.renderActiveView(S.latestSnap);
+  if (S.scanTab === 'hosts' && S.latestSnap) {
+    requestAnimationFrame(() => {
+      if (S.currentView === 'scan' && S.scanTab === 'hosts' && S.latestSnap) {
+        renderScanView(S.latestSnap.scan);
+      }
+    });
+  }
 }
 
 export function setServiceCatFilter(cat) {
@@ -955,6 +999,11 @@ export function launchIperfFromService(arg) {
   showToast(`iPerf3 target set to ${port !== 5201 ? `${ip}:${port}` : ip}`, 'ok', 2000);
 }
 
+export function selectPingIface(mode) {
+  S.pingIfaceMode = ['auto', 'eth', 'wifi'].includes(mode) ? mode : 'auto';
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
 export function selectPingTarget(key) {
   S.selectedPingTarget = key;
   updateTargetChipUI('ping-target-chips', S.selectedPingTarget, S.customPingTarget);
@@ -981,8 +1030,16 @@ export function togglePingMonitor() {
   if (running) {
     apiPost('/api/diag/ping/stop', {});
   } else {
-    apiPost('/api/diag/ping/start', { target: getEffectivePingTarget() });
+    apiPost('/api/diag/ping/start', {
+      target: getEffectivePingTarget(),
+      iface_mode: S.pingIfaceMode,
+    });
   }
+}
+
+export function selectTraceIface(mode) {
+  S.traceIfaceMode = ['auto', 'eth', 'wifi'].includes(mode) ? mode : 'auto';
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
 }
 
 export function selectTraceTarget(key) {
@@ -1007,11 +1064,17 @@ export function openCustomTraceTarget() {
 }
 
 export function runTracerouteNow() {
-  apiPost('/api/diag/traceroute', { target: getEffectiveTraceTarget() });
+  apiPost('/api/diag/traceroute', {
+    target: getEffectiveTraceTarget(),
+    iface_mode: S.traceIfaceMode,
+  });
 }
 
 export function runMtuNow() {
-  apiPost('/api/diag/mtu', { target: getEffectiveTraceTarget() });
+  apiPost('/api/diag/mtu', {
+    target: getEffectiveTraceTarget(),
+    iface_mode: S.traceIfaceMode,
+  });
 }
 
 export function selectSpeedIface(mode) {
@@ -1294,7 +1357,7 @@ export function pingHostFromModal() {
   S.selectedPingTarget = 'custom';
   H.nav('diag');
   setDiagTab('ping');
-  apiPost('/api/diag/ping/start', { target: ip });
+  apiPost('/api/diag/ping/start', { target: ip, iface_mode: S.pingIfaceMode });
 }
 
 export function traceHostFromModal() {
@@ -1305,7 +1368,7 @@ export function traceHostFromModal() {
   S.selectedTraceTarget = 'custom';
   H.nav('diag');
   setDiagTab('trace');
-  apiPost('/api/diag/traceroute', { target: ip });
+  apiPost('/api/diag/traceroute', { target: ip, iface_mode: S.traceIfaceMode });
 }
 
 // Wi-Fi Survey, Channel Graph & Walk

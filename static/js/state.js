@@ -18,8 +18,10 @@ export const S = {
   selectedReconTargetIp: '',
   selectedPingTarget: 'gw',
   customPingTarget: '',
+  pingIfaceMode: 'auto',
   selectedTraceTarget: '1.1.1.1',
   customTraceTarget: '',
+  traceIfaceMode: 'auto',
   selectedIperfTarget: '',
   selectedIperfPort: 5201,
   speedIfaceMode: 'auto',
@@ -190,7 +192,22 @@ export function signalQualityLabel(dbm) {
 }
 
 export function getScanPageSize() {
-  return (document.body.classList.contains('app-mode') && window.innerHeight >= 650) ? 12 : 6;
+  const isApp = document.body.classList.contains('app-mode');
+  const wrap = document.getElementById('scan-table-wrap');
+  if (wrap && wrap.clientHeight > 60) {
+    const thead = wrap.querySelector('thead');
+    const theadH = thead ? thead.offsetHeight : 23;
+    const sampleRow = wrap.querySelector('tbody tr:not(:has(td[colspan]))') || wrap.querySelector('tbody tr');
+    let rowH = isApp ? 28 : 27;
+    if (sampleRow && !sampleRow.querySelector('td[colspan]')) {
+      const measured = sampleRow.getBoundingClientRect().height;
+      if (measured >= 20 && measured <= 64) rowH = measured;
+    }
+    return Math.max(6, Math.floor((wrap.clientHeight - theadH - 2) / Math.max(22, rowH)));
+  }
+  const estRowH = isApp ? 28 : 27;
+  const overhead = isApp ? 185 : 170;
+  return Math.max(6, Math.floor((window.innerHeight - overhead) / estRowH));
 }
 
 export function sizeCanvasForDpr(canvas) {

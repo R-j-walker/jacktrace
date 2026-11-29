@@ -471,6 +471,10 @@ class PingSample(BaseModel):
 class PingMonitorState(BaseModel):
     running: bool = False
     target: str = "—"
+    iface_mode: str = "auto"  # "auto" | "eth" | "wifi"
+    egress_iface: str = "—"
+    egress_ip: str = "—"
+    error: str = ""
     sent: int = 0
     received: int = 0
     loss_percent: float = 0.0
@@ -492,6 +496,9 @@ class TracerouteHop(BaseModel):
 class TracerouteState(BaseModel):
     running: bool = False
     target: str = "—"
+    iface_mode: str = "auto"
+    egress_iface: str = "—"
+    egress_ip: str = "—"
     completed_at: Optional[str] = None
     error: str = ""
     hops: List[TracerouteHop] = Field(default_factory=list)
@@ -622,6 +629,9 @@ class IperfState(BaseModel):
 class MtuTestState(BaseModel):
     running: bool = False
     target: str = "—"
+    iface_mode: str = "auto"
+    egress_iface: str = "—"
+    egress_ip: str = "—"
     completed_at: Optional[str] = None
     max_mtu: Optional[int] = None
     jumbo_supported: bool = False

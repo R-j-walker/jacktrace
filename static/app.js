@@ -65,9 +65,11 @@ import {
   scanServicesNow,
   launchIperfFromService,
   inspectScanHost,
+  selectPingIface,
   selectPingTarget,
   openCustomPingTarget,
   togglePingMonitor,
+  selectTraceIface,
   selectTraceTarget,
   openCustomTraceTarget,
   runTracerouteNow,
@@ -348,6 +350,13 @@ export function nav(viewId) {
     requestAnimationFrame(() => {
       if (S.diagTab === 'ping' && S.latestSnap.diagnostics) renderPingCanvas(S.latestSnap.diagnostics.ping);
       else if (S.diagTab === 'burnin' && S.latestSnap.burnin) renderBurnInCanvas(S.latestSnap.burnin);
+    });
+  }
+  if (viewId === 'scan' && S.scanTab === 'hosts' && S.latestSnap) {
+    requestAnimationFrame(() => {
+      if (S.currentView === 'scan' && S.scanTab === 'hosts' && S.latestSnap) {
+        renderScanView(S.latestSnap.scan);
+      }
     });
   }
   if (viewId === 'wifi' && S.latestSnap && S.latestSnap.wifi) {
@@ -653,9 +662,11 @@ const ACTIONS = Object.assign(window, {
   scanServicesNow,
   launchIperfFromService,
   inspectScanHost,
+  selectPingIface,
   selectPingTarget,
   openCustomPingTarget,
   togglePingMonitor,
+  selectTraceIface,
   selectTraceTarget,
   openCustomTraceTarget,
   runTracerouteNow,
