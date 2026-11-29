@@ -13,8 +13,8 @@ import {
   WIFI_PALETTE,
   signalColor,
   signalQualityLabel,
-} from './state.js?v=6.3';
-import { openTouchKeyboard } from './keyboard.js?v=6.3';
+} from './state.js?v=6.4';
+import { openTouchKeyboard } from './keyboard.js?v=6.4';
 
 export function resolvedGateway(s) {
   if (s && s.l3 && s.l3.gateway_ip && s.l3.gateway_ip !== '—') return s.l3.gateway_ip;
@@ -457,13 +457,31 @@ export function renderSecurityView(sec, scanCount) {
 
 export function renderVlanProbePane(s) {
   const vp = s.vlan_probe || {};
-  const presets = vp.preset_vlans || [10, 20, 30, 50, 99, 100, 200];
-  document.getElementById('vlan-preset-chips').innerHTML = presets.map(v => {
-    const del = presets.length > 1
-      ? `<span class="target-del" onclick="event.stopPropagation(); removeVlanPreset(${v})" title="Remove">×</span>`
-      : '';
-    return `<span class="target-chip">${v}${del}</span>`;
-  }).join('');
+  const vlanInfo = s.vlan || {};
+  const obsSet = new Set();
+  (Array.isArray(vlanInfo.tagged_vlans) ? vlanInfo.tagged_vlans : []).forEach(v => {
+    const n = parseInt(v, 10);
+    if (n >= 1 && n <= 4094) obsSet.add(n);
+  });
+  if (vlanInfo.voice_vlan) {
+    const vn = parseInt(vlanInfo.voice_vlan, 10);
+    if (vn >= 1 && vn <= 4094) obsSet.add(vn);
+  }
+  const observed = Array.from(obsSet).sort((a, b) => a - b);
+  const presets = Array.isArray(vp.preset_vlans) ? vp.preset_vlans : [];
+
+  const obsHtml = observed.map(v =>
+    `<span class="target-chip vlan-chip-auto" title="Auto-detected on wire (probed automatically)">● ${v} <span class="vlan-tag-lbl">AUTO</span></span>`
+  ).join('');
+  const presetHtml = presets.map(v =>
+    `<span class="target-chip">${v}<span class="target-del" onclick="event.stopPropagation(); removeVlanPreset(${v})" title="Remove">×</span></span>`
+  ).join('');
+  const chipEl = document.getElementById('vlan-preset-chips');
+  if (chipEl) {
+    chipEl.innerHTML = (obsHtml || presetHtml)
+      ? (obsHtml + presetHtml)
+      : '<span class="k" style="font-size:10px;">No VLANs queued — tap + VLAN</span>';
+  }
 
   const btn = document.getElementById('btn-vlan-probe');
   btn.textContent = vp.running ? 'PROBING...' : 'PROBE TRUNK';
@@ -685,7 +703,8 @@ export function openAddVlanPreset() {
     onDone: (val) => {
       const vid = parseInt(val.trim(), 10);
       if (!vid || vid < 1 || vid > 4094 || !S.latestSnap) return;
-      const cur = (S.latestSnap.vlan_probe && S.latestSnap.vlan_probe.preset_vlans) || [10, 20, 30, 50, 99, 100, 200];
+      const vp = S.latestSnap.vlan_probe;
+      const cur = (vp && Array.isArray(vp.preset_vlans)) ? vp.preset_vlans : [];
       const next = cur.includes(vid) ? cur : [...cur, vid];
       apiPost('/api/vlan/presets', { vlans: next });
     }
@@ -694,9 +713,8 @@ export function openAddVlanPreset() {
 
 export function removeVlanPreset(vid) {
   if (!S.latestSnap || !S.latestSnap.vlan_probe) return;
-  const cur = S.latestSnap.vlan_probe.preset_vlans || [];
+  const cur = Array.isArray(S.latestSnap.vlan_probe.preset_vlans) ? S.latestSnap.vlan_probe.preset_vlans : [];
   const next = cur.filter(x => x !== vid);
-  if (!next.length) return;
   apiPost('/api/vlan/presets', { vlans: next });
 }
 

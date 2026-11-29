@@ -61,17 +61,17 @@ class VlanTrunkProber:
         try:
             if self._settings_path.is_file():
                 data = json.loads(self._settings_path.read_text(encoding="utf-8"))
-                vals = validate_vlan_list(data.get("preset_vlans", []))
-                if vals:
-                    return vals
+                if isinstance(data, dict) and isinstance(data.get("preset_vlans"), list):
+                    return validate_vlan_list(data["preset_vlans"])
         except Exception:
             pass
         return list(DEFAULT_PRESET_VLANS)
 
     def set_presets(self, vlans: Sequence[int]) -> List[int]:
-        cleaned = validate_vlan_list(vlans)
-        if not cleaned:
-            raise ValueError("Provide at least one VLAN ID between 1 and 4094.")
+        raw_list = list(vlans)
+        cleaned = validate_vlan_list(raw_list)
+        if raw_list and not cleaned:
+            raise ValueError("Provide VLAN IDs between 1 and 4094.")
         self._presets = cleaned
         self.state.preset_vlans = list(cleaned)
         try:
@@ -115,6 +115,17 @@ class VlanTrunkProber:
             if v > 1 and v not in seen:
                 candidates.append((v, "preset"))
                 seen.add(v)
+
+        if not candidates:
+            self.state = VlanProbeState(
+                running=False,
+                last_run_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+                preset_vlans=presets,
+                results=[],
+                error="No detected or custom VLANs to probe — tap + VLAN or wait for tagged traffic.",
+            )
+            self._on_change()
+            return self.snapshot()
 
         self.state = VlanProbeState(
             running=True,

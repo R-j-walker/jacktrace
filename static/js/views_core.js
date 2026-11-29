@@ -9,8 +9,8 @@ import {
   copyToClipboard,
   apiPost,
   recordSpeedRunHistory,
-} from './state.js?v=6.3';
-import { openTouchKeyboard } from './keyboard.js?v=6.3';
+} from './state.js?v=6.4';
+import { openTouchKeyboard } from './keyboard.js?v=6.4';
 
 export function drillAutoTestStep(key) {
   if (key === 'link') { H.nav('link'); return; }

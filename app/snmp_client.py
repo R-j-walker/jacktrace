@@ -137,14 +137,15 @@ def encode_snmp_v2c_request(
     oids: List[str],
     req_id: int = 1,
     pdu_tag: int = 0xA0,
+    version: int = 1,
 ) -> bytes:
-    """Build an SNMPv2c GET (0xA0) or GETNEXT (0xA1) packet."""
+    """Build an SNMPv1 (version=0) or SNMPv2c (version=1) GET (0xA0) or GETNEXT (0xA1) packet."""
     vbs = b"".join(_enc_tlv(0x30, encode_oid(oid) + b"\x05\x00") for oid in oids)
     vb_list = _enc_tlv(0x30, vbs)
     pdu_body = _enc_int(req_id) + _enc_int(0) + _enc_int(0) + vb_list
     pdu = _enc_tlv(pdu_tag, pdu_body)
     comm_tlv = _enc_tlv(0x04, community.encode("utf-8"))
-    msg_body = _enc_int(1) + comm_tlv + pdu  # version = 1 -> SNMPv2c
+    msg_body = _enc_int(version) + comm_tlv + pdu  # 0 -> SNMPv1, 1 -> SNMPv2c
     return _enc_tlv(0x30, msg_body)
 
 

@@ -360,6 +360,59 @@ def clean_switch_model_and_vendor(descr: str, fallback_model: str = "") -> Tuple
     return (first_line[:44] if first_line else "Managed Switch"), "Generic"
 
 
+def _extract_lldp_chassis(ent: dict) -> Tuple[str, dict]:
+    """Extract (chassis_name, chassis_body) from an lldpcli neighbor entry."""
+    chassis = ent.get("chassis", {})
+    if not isinstance(chassis, dict):
+        return "", {}
+    if "id" in chassis or "descr" in chassis:
+        return str(chassis.get("name", "")), chassis
+    if len(chassis) >= 1:
+        c_name = next(iter(chassis.keys()))
+        c_body = chassis[c_name] if isinstance(chassis[c_name], dict) else {}
+        return c_name, c_body
+    return "", {}
+
+
+def _score_lldp_neighbor(ent: dict) -> int:
+    """Rank an LLDP/CDP neighbor entry so switches/bridges beat peer endpoints."""
+    _c_name, c_body = _extract_lldp_chassis(ent)
+    score = 0
+    bridge_on = False
+    for cap in _as_list(c_body.get("capability")):
+        if not isinstance(cap, dict):
+            continue
+        ctype = str(cap.get("type", "")).lower()
+        enabled = cap.get("enabled") is True or str(cap.get("enabled", "")).lower() in ("yes", "true", "1")
+        if ctype == "bridge" and enabled:
+            score += 100
+            bridge_on = True
+        elif ctype == "router" and enabled:
+            score += 40
+
+    med = ent.get("lldp-med", {})
+    if isinstance(med, dict):
+        dtype = str(med.get("device-type", "")).lower()
+        if "network connectivity" in dtype or "switch" in dtype:
+            score += 40
+
+    port = ent.get("port", {})
+    if isinstance(port, dict):
+        pid = port.get("id", {})
+        if isinstance(pid, dict) and pid.get("type") and str(pid.get("type", "")).lower() != "mac":
+            score += 30
+        if port.get("power"):
+            score += 20
+
+    if "CDP" in str(ent.get("via", "")).upper() or ent.get("vlan"):
+        score += 20
+
+    descr_low = str(c_body.get("descr", "")).lower()
+    if not bridge_on and any(tok in descr_low for tok in ("debian", "ubuntu", "linux", "windows", "darwin", "raspbian")):
+        score -= 60
+    return score
+
+
 def parse_lldpcli_json(
     raw_json: str, iface: str
 ) -> Tuple[SwitchNeighbor, PoeTelemetry, Optional[int], str, Optional[int]]:
@@ -393,9 +446,39 @@ def parse_lldpcli_json(
     if not entries:
         return SwitchNeighbor(), PoeTelemetry(), None, "Untagged / Unknown", None
 
+    # Group multi-protocol records belonging to the same neighbor (e.g. LLDP + CDPv2)
+    # and select the highest-scoring neighbor so peer Linux/station hosts never overwrite
+    # the upstream switch's description or identity.
+    name_to_mac: Dict[str, str] = {}
+    for ent in entries:
+        c_name, c_body = _extract_lldp_chassis(ent)
+        cid = c_body.get("id", {})
+        if c_name and isinstance(cid, dict) and cid.get("type") == "mac" and cid.get("value"):
+            name_to_mac.setdefault(c_name.strip().lower(), str(cid["value"]).upper())
+
+    groups: Dict[str, List[dict]] = {}
+    for idx, ent in enumerate(entries):
+        c_name, c_body = _extract_lldp_chassis(ent)
+        cname_low = c_name.strip().lower()
+        cid = c_body.get("id", {})
+        if isinstance(cid, dict) and cid.get("type") == "mac" and cid.get("value"):
+            nkey = f"mac:{str(cid['value']).upper()}"
+        elif cname_low and cname_low in name_to_mac:
+            nkey = f"mac:{name_to_mac[cname_low]}"
+        elif cname_low:
+            nkey = f"name:{cname_low}"
+        else:
+            nkey = f"idx:{idx}"
+        groups.setdefault(nkey, []).append(ent)
+
+    best_key = max(groups.keys(), key=lambda k: max(_score_lldp_neighbor(e) for e in groups[k]))
+    selected_entries = groups[best_key]
+
     protocols: List[str] = []
     sw_name = ""
     raw_descr = ""
+    inv_mfg = ""
+    inv_model = ""
     mgmt_ip = ""
     chassis_mac = ""
     port_id = ""
@@ -405,24 +488,15 @@ def parse_lldpcli_json(
     voice_vlan: Optional[int] = None
     poe = PoeTelemetry()
 
-    for ent in entries:
+    for ent in selected_entries:
         via = str(ent.get("via", "LLDP")).upper()
         proto_clean = "CDP" if "CDP" in via else via
         if proto_clean not in protocols:
             protocols.append(proto_clean)
 
         # Chassis block: either {"SW-01": {...}} or direct {"descr": ..., "id": ...}
-        chassis = ent.get("chassis", {})
-        if isinstance(chassis, dict):
-            if "id" in chassis or "descr" in chassis:
-                c_name = str(chassis.get("name", ""))
-                c_body = chassis
-            elif len(chassis) >= 1:
-                c_name = next(iter(chassis.keys()))
-                c_body = chassis[c_name] if isinstance(chassis[c_name], dict) else {}
-            else:
-                c_name, c_body = "", {}
-
+        c_name, c_body = _extract_lldp_chassis(ent)
+        if c_body or c_name:
             if c_name and not sw_name:
                 sw_name = c_name
             descr_val = str(c_body.get("descr", ""))
@@ -505,9 +579,15 @@ def parse_lldpcli_json(
                     elif "voice" in vname.lower() or "voip" in vname.lower():
                         voice_vlan = vid_i
 
-        # LLDP-MED Voice Policy block
+        # LLDP-MED Voice Policy & Inventory block
         med = ent.get("lldp-med", {})
         if isinstance(med, dict):
+            inv = med.get("inventory", {})
+            if isinstance(inv, dict):
+                if not inv_mfg and inv.get("manufacturer"):
+                    inv_mfg = str(inv.get("manufacturer", "")).strip()
+                if not inv_model and inv.get("model"):
+                    inv_model = str(inv.get("model", "")).strip()
             for pol in _as_list(med.get("policy")):
                 if isinstance(pol, dict):
                     app_t = str(pol.get("apptype", pol.get("application_type", ""))).lower()
@@ -516,6 +596,11 @@ def parse_lldpcli_json(
                         voice_vlan = int(vid_m)
 
     model, vendor = clean_switch_model_and_vendor(raw_descr)
+    if vendor == "Generic" and (inv_mfg or inv_model):
+        model, vendor = clean_switch_model_and_vendor(
+            f"{inv_mfg} {inv_model}".strip(),
+            fallback_model=inv_model or raw_descr,
+        )
     panel = map_port_to_panel(port_id, port_descr, model, raw_descr)
     conf = "HIGH" if len(protocols) >= 2 else "CONFIRMED"
 

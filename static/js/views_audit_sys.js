@@ -9,8 +9,8 @@ import {
   showToast,
   openConfirmModal,
   apiPost,
-} from './state.js?v=6.3';
-import { openTouchKeyboard } from './keyboard.js?v=6.3';
+} from './state.js?v=6.4';
+import { openTouchKeyboard } from './keyboard.js?v=6.4';
 
 // ==================== AUTH PIN MODAL ====================
 export function openAuthPinModal(msg = '') {

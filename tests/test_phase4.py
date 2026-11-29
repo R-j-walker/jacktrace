@@ -388,7 +388,7 @@ def test_diagnostics_zip_redaction_and_auth_gate():
 
 def test_frontend_es_modules_and_window_handler_completeness():
     html = (BASE_DIR / "static" / "index.html").read_text(encoding="utf-8")
-    assert '<script type="module" src="/static/app.js?v=6.3"></script>' in html
+    assert '<script type="module" src="/static/app.js?v=6.4"></script>' in html
     assert 'id="btn-job-profile"' in html
     assert 'id="job-profile-modal"' in html
     assert 'id="pcap-filter-bar"' in html
