@@ -1,0 +1,325 @@
+import asyncio
+import ipaddress
+import os
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+
+from ..auth import SESSION_COOKIE_NAME
+from ..blinker import _exec_net_cmd
+from ..models import L3Connectivity, StressTestResult, TdrReportState, TesterSnapshot
+from ..nic_tap import validate_eth_iface
+from ..probes import run_line_stress_test
+from ..schemas import (
+    AuthLoginRequest,
+    BlinkRequest,
+    ModeRequest,
+    StressRequest,
+    TdrCalibrationRequest,
+)
+from ..sniffer import PassiveL2Sniffer
+from ..tdr import TDR_CABLE_PRESETS
+
+router = APIRouter()
+
+
+def _client_on_test_subnet(client_host: Optional[str], cidr: str) -> bool:
+    if not client_host or client_host in ("127.0.0.1", "::1", "localhost"):
+        return False
+    if not cidr or "/" not in cidr:
+        return False
+    try:
+        net = ipaddress.ip_network(cidr, strict=False)
+        ip_obj = ipaddress.ip_address(client_host)
+        return ip_obj in net
+    except ValueError:
+        return False
+
+
+@router.get("/")
+async def index():
+    from .. import main as _m
+
+    return FileResponse(_m.STATIC_DIR / "index.html")
+
+
+@router.get("/api/auth/status")
+async def api_auth_status(request: Request):
+    from .. import main as _m
+
+    rt = _m.runtime
+    client_host = request.client.host if request.client else None
+    is_local = rt.auth_mgr.is_local_host(client_host)
+    is_auth = rt.auth_mgr.is_request_authorized(request)
+    pin_required = (not rt.auth_mgr.allow_unauth_lan) and (not is_local)
+    return {
+        "authenticated": is_auth,
+        "is_local": is_local,
+        "pin_required": pin_required,
+        "pin": rt.auth_mgr.pin if (is_local or is_auth) else None,
+    }
+
+
+@router.post("/api/auth/login")
+async def api_auth_login(req: AuthLoginRequest, request: Request, response: Response):
+    from .. import main as _m
+
+    rt = _m.runtime
+    client_host = request.client.host if request.client else "unknown"
+    try:
+        ok = rt.auth_mgr.verify_pin(req.pin, client_host)
+    except PermissionError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    if not ok:
+        raise HTTPException(status_code=401, detail="Invalid remote access PIN")
+    token = rt.auth_mgr.issue_session_cookie()
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="strict",
+        path="/",
+    )
+    return {"ok": True, "authenticated": True}
+
+
+@router.post("/api/auth/logout")
+async def api_auth_logout(response: Response):
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@router.get("/api/snapshot", response_model=TesterSnapshot)
+async def get_snapshot():
+    from .. import main as _m
+
+    return await _m.runtime.collect_snapshot()
+
+
+@router.post("/api/rescan", response_model=TesterSnapshot)
+async def rescan_port():
+    from .. import main as _m
+
+    rt = _m.runtime
+    if not rt.demo_mode:
+        await asyncio.to_thread(_exec_net_cmd, ["lldpcli", "update"])
+    snap = await rt.collect_snapshot(force_l3=True)
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/blink/toggle", response_model=TesterSnapshot)
+async def toggle_blink(req: BlinkRequest, request: Request):
+    from .. import main as _m
+
+    rt = _m.runtime
+    client_ip = request.client.host if request.client else None
+    same_sub = _client_on_test_subnet(client_ip, rt.latest_snapshot.l3.subnet_cidr)
+    await rt.blinker.toggle(
+        mode=req.mode,
+        demo_mode=rt.demo_mode,
+        same_subnet_client=same_sub,
+    )
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/stress", response_model=TesterSnapshot)
+async def trigger_stress(req: StressRequest):
+    from .. import main as _m
+
+    rt = _m.runtime
+    if rt.stress_state.running:
+        return rt.latest_snapshot
+
+    snap_now = rt.latest_snapshot
+    target = (
+        snap_now.l3.gateway_ip
+        if snap_now.l3.gateway_ip != "—"
+        else snap_now.switch.mgmt_ip
+    )
+    count = max(5, min(req.count, 50))
+
+    if rt.demo_mode:
+        rt.stress_state = StressTestResult(
+            running=True, target_ip=target or "172.24.10.1", packets_sent=count, verdict="Running..."
+        )
+        rt.trigger_push()
+
+        async def _sim_stress():
+            await asyncio.sleep(1.0)
+            if rt.demo_scenario == "unpatched_dead":
+                rt.stress_state = StressTestResult(
+                    running=False,
+                    completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+                    target_ip="—",
+                    packets_sent=count,
+                    packets_received=0,
+                    loss_percent=100.0,
+                    verdict="FAIL (Link Down)",
+                )
+            else:
+                rt.stress_state = StressTestResult(
+                    running=False,
+                    completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+                    target_ip=target or "172.24.10.1",
+                    packets_sent=count,
+                    packets_received=count,
+                    loss_percent=0.0,
+                    min_ms=0.62,
+                    avg_ms=0.84,
+                    max_ms=1.41,
+                    crc_delta=0,
+                    verdict="PASS (0% Loss, 0 CRC Errors)",
+                )
+            rt.trigger_push()
+
+        asyncio.create_task(_sim_stress())
+        return await rt.collect_snapshot()
+
+    if not target or target == "—":
+        rt.stress_state = StressTestResult(
+            running=False,
+            completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+            target_ip="—",
+            verdict="No Gateway or Switch IP to ping",
+        )
+        return await rt.collect_snapshot()
+
+    rt.stress_state = StressTestResult(
+        running=True, target_ip=target, packets_sent=count, verdict="Running burst..."
+    )
+    rt.trigger_push()
+
+    async def _real_stress():
+        res = await asyncio.to_thread(run_line_stress_test, rt.iface, target, count)
+        rt.stress_state = res
+        rt.trigger_push()
+
+    asyncio.create_task(_real_stress())
+    return await rt.collect_snapshot()
+
+
+@router.post("/api/tdr/run", response_model=TesterSnapshot)
+async def api_run_tdr():
+    from .. import main as _m
+
+    rt = _m.runtime
+    await rt.run_tdr_pulse()
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/tdr/calibration", response_model=TesterSnapshot)
+async def api_tdr_calibration(req: TdrCalibrationRequest):
+    from .. import main as _m
+
+    rt = _m.runtime
+    preset_key = (req.preset or "").strip().lower()
+    if preset_key in TDR_CABLE_PRESETS:
+        label, nvp = TDR_CABLE_PRESETS[preset_key]
+    elif req.nvp_pct is not None:
+        nvp = float(req.nvp_pct)
+        label = f"Custom ({nvp:g}%)"
+    else:
+        raise HTTPException(status_code=400, detail="Provide cable preset or nvp_pct (55–85)")
+    try:
+        saved_lbl, saved_nvp = await asyncio.to_thread(_m.save_tdr_calibration, label, nvp)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    rt.tdr_cable_type = saved_lbl
+    rt.tdr_nvp_pct = saved_nvp
+    rt.tdr_state = rt.tdr_state.model_copy(
+        update={"cable_type": saved_lbl, "nvp_pct": saved_nvp}
+    )
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/phy/reset-counters")
+async def api_phy_reset_counters():
+    from .. import main as _m
+
+    rt = _m.runtime
+    rt.reset_phy_error_counters()
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return {"ok": True}
+
+
+@router.post("/api/mode", response_model=TesterSnapshot)
+async def set_mode(req: ModeRequest):
+    from .. import main as _m
+
+    rt = _m.runtime
+    if rt.blinker.state().active:
+        await rt.blinker.stop(demo_mode=rt.demo_mode)
+
+    if rt.tailcat_mgr.state.running and rt.tailcat_mgr.state.mode == "pcap_stream":
+        await rt.tailcat_mgr.stop(notify=False)
+
+    if rt.mac_mgr.state.spoofed:
+        await rt.mac_mgr.restore_mac(demo_mode=rt.demo_mode, notify=False)
+
+    if rt.nic_tap.tap.active:
+        rt.sniffer.stop()
+        await rt.nic_tap.disable_tap(demo_mode=rt.demo_mode)
+        rt.sniffer = PassiveL2Sniffer(rt.iface)
+
+    if req.iface and req.iface != rt.iface:
+        try:
+            validate_eth_iface(req.iface)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        rt.sniffer.stop()
+        rt.iface = req.iface
+        rt.blinker.iface = req.iface
+        rt.sniffer = PassiveL2Sniffer(req.iface)
+
+    rt.demo_mode = req.demo_mode
+    rt.demo_scenario = req.demo_scenario
+    rt.port_session_id += 1
+    rt.stress_state = StressTestResult()
+    rt.tdr_state = TdrReportState(
+        cable_type=rt.tdr_cable_type,
+        nvp_pct=rt.tdr_nvp_pct,
+    )
+    await rt.dot1x_mgr.stop_test()
+    rt.diag.reset_for_link_change()
+    rt.wifi_mgr.stop_walk(notify=False)
+    rt.vlan_prober.state.results.clear()
+    rt.snmp_mgr.state.error = ""
+
+    if not rt.demo_mode and os.name != "nt":
+        rt.sniffer.start()
+
+    snap = await rt.collect_snapshot(force_l3=True, force_nics=True)
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.websocket("/ws")
+async def websocket_stream(ws: WebSocket):
+    from .. import main as _m
+
+    rt = _m.runtime
+    if not rt.auth_mgr.validate_ws_origin(ws) or not rt.auth_mgr.is_ws_authorized(ws):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    rt.clients.add(ws)
+    try:
+        await ws.send_text(rt.latest_snapshot.model_dump_json())
+        while True:
+            msg = await ws.receive_text()
+            if msg == "ping":
+                await ws.send_text(rt.latest_snapshot.model_dump_json())
+    except WebSocketDisconnect:
+        pass
+    finally:
+        rt.clients.discard(ws)

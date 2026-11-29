@@ -22,6 +22,7 @@ from fpdf import FPDF
 from .models import (
     AuditJobSummary,
     AuditPortalState,
+    AutoTestJobProfile,
     PcapCaptureState,
     SavedWallPort,
     SecurityReportState,
@@ -259,10 +260,15 @@ class AuditStore:
                     name TEXT PRIMARY KEY,
                     prefix TEXT NOT NULL DEFAULT 'W',
                     next_drop INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    profile_json TEXT NOT NULL DEFAULT '{}'
                 )
                 """
             )
+            try:
+                conn.execute("ALTER TABLE audit_jobs ADD COLUMN profile_json TEXT NOT NULL DEFAULT '{}'")
+            except sqlite3.OperationalError:
+                pass
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS wall_ports (
@@ -417,11 +423,46 @@ class AuditStore:
             conn.execute("UPDATE wall_ports SET notes=? WHERE id=?", ((notes or "").strip()[:160], row_id))
             conn.commit()
 
+    @staticmethod
+    def _parse_job_profile(raw: Optional[str]) -> AutoTestJobProfile:
+        try:
+            if raw:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    return AutoTestJobProfile(**data)
+        except Exception:
+            pass
+        return AutoTestJobProfile()
+
+    def get_job_profile(self, job_name: Optional[str] = None) -> AutoTestJobProfile:
+        target = job_name if job_name is not None else self.get_job_full_meta()[0]
+        with contextlib.closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT profile_json FROM audit_jobs WHERE name=?",
+                (target,),
+            ).fetchone()
+            return self._parse_job_profile(row["profile_json"] if row else None)
+
+    def set_job_profile(
+        self,
+        profile: AutoTestJobProfile,
+        job_name: Optional[str] = None,
+    ) -> AutoTestJobProfile:
+        target = job_name if job_name is not None else self.get_job_full_meta()[0]
+        payload = json.dumps(profile.model_dump())
+        with contextlib.closing(self._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE audit_jobs SET profile_json=? WHERE name=?",
+                (payload, target),
+            )
+            conn.commit()
+        return profile
+
     def list_jobs(self) -> List[AuditJobSummary]:
         with contextlib.closing(self._connect()) as conn:
             rows = conn.execute(
                 """
-                SELECT j.name, j.prefix, j.next_drop, COUNT(w.id) AS cnt
+                SELECT j.name, j.prefix, j.next_drop, j.profile_json, COUNT(w.id) AS cnt
                 FROM audit_jobs j
                 LEFT JOIN wall_ports w ON w.job_name = j.name
                 GROUP BY j.name
@@ -434,6 +475,7 @@ class AuditStore:
                     prefix=self._sanitize_prefix(r["prefix"]),
                     next_drop=max(1, int(r["next_drop"])),
                     count=int(r["cnt"]),
+                    profile=self._parse_job_profile(r["profile_json"]),
                 )
                 for r in rows
             ]
@@ -686,6 +728,8 @@ class AuditStore:
             packets_captured=int(pcap_dict.get("packets_captured", 0)),
             size_bytes=int(pcap_dict.get("size_bytes", 0)),
             completed_at=pcap_dict.get("completed_at"),
+            filter_preset=str(pcap_dict.get("filter_preset", "all")),
+            filter_label=str(pcap_dict.get("filter_label", "Full Capture")),
         )
 
         return AuditPortalState(
@@ -706,6 +750,7 @@ class AuditStore:
             pcap=pcap_state,
             recent_ports=recent_ports,
             jobs=self.list_jobs(),
+            profile=self.get_job_profile(job_name=job_name),
         )
 
     def generate_pdf_bytes(

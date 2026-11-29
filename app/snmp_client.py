@@ -148,6 +148,28 @@ def encode_snmp_v2c_request(
     return _enc_tlv(0x30, msg_body)
 
 
+def encode_snmp_v2c_getbulk_request(
+    community: str,
+    oids: List[str],
+    req_id: int = 1,
+    non_repeaters: int = 0,
+    max_repetitions: int = 16,
+) -> bytes:
+    """Build an SNMPv2c GETBULK (0xA5) packet with non-repeaters and max-repetitions."""
+    vbs = b"".join(_enc_tlv(0x30, encode_oid(oid) + b"\x05\x00") for oid in oids)
+    vb_list = _enc_tlv(0x30, vbs)
+    pdu_body = (
+        _enc_int(req_id)
+        + _enc_int(max(0, non_repeaters))
+        + _enc_int(max(1, max_repetitions))
+        + vb_list
+    )
+    pdu = _enc_tlv(0xA5, pdu_body)
+    comm_tlv = _enc_tlv(0x04, community.encode("utf-8"))
+    msg_body = _enc_int(1) + comm_tlv + pdu
+    return _enc_tlv(0x30, msg_body)
+
+
 def decode_snmp_v2c_response(data: bytes) -> Tuple[int, int, int, List[Tuple[str, Any]]]:
     """Decode an SNMPv2c GetResponse packet into (req_id, err_status, err_index, [(oid, value)])."""
     tag, msg_body, _ = _dec_tlv(data, 0)
@@ -201,6 +223,100 @@ def _snmp_udp_roundtrip(sock: socket.socket, ip: str, community: str, oids: List
     data, _ = sock.recvfrom(4096)
     _rid, _err_s, _err_i, pairs = decode_snmp_v2c_response(data)
     return pairs
+
+
+def _snmp_getbulk_roundtrip(
+    sock: socket.socket,
+    ip: str,
+    community: str,
+    oids: List[str],
+    non_repeaters: int = 0,
+    max_repetitions: int = 16,
+) -> Tuple[int, List[Tuple[str, Any]]]:
+    req_id = random.randint(1000, 999999)
+    pkt = encode_snmp_v2c_getbulk_request(
+        community,
+        oids,
+        req_id=req_id,
+        non_repeaters=non_repeaters,
+        max_repetitions=max_repetitions,
+    )
+    sock.sendto(pkt, (ip, 161))
+    data, _ = sock.recvfrom(8192)
+    _rid, err_s, _err_i, pairs = decode_snmp_v2c_response(data)
+    return err_s, pairs
+
+
+def _snmp_walk_table(
+    sock: socket.socket,
+    ip: str,
+    community: str,
+    base_oid: str,
+    max_entries: int = 64,
+    max_repetitions: int = 16,
+) -> Tuple[Dict[int, Any], str]:
+    """Walk an SNMP table using GETBULK (0xA5) with transparent GETNEXT (0xA1) fallback."""
+    prefix = base_oid.rstrip(".") + "."
+    out: Dict[int, Any] = {}
+    cur_oid = base_oid
+    fallback_to_getnext = False
+
+    for _ in range(max_entries):
+        try:
+            err_s, pairs = _snmp_getbulk_roundtrip(
+                sock,
+                ip,
+                community,
+                [cur_oid],
+                non_repeaters=0,
+                max_repetitions=max_repetitions,
+            )
+            if err_s != 0 or not pairs:
+                fallback_to_getnext = not out
+                break
+        except (ValueError, socket.timeout, OSError):
+            if not out:
+                fallback_to_getnext = True
+            break
+
+        done = False
+        advanced = False
+        for r_oid, r_val in pairs:
+            if r_val is None or not r_oid.startswith(prefix):
+                done = True
+                break
+            try:
+                if_idx = int(r_oid.rsplit(".", 1)[-1])
+                out[if_idx] = r_val
+            except ValueError:
+                pass
+            if r_oid != cur_oid:
+                cur_oid = r_oid
+                advanced = True
+            if len(out) >= max_entries:
+                done = True
+                break
+        if done or not advanced:
+            break
+
+    if fallback_to_getnext:
+        cur_oid = base_oid
+        for _ in range(max_entries):
+            nxt = _snmp_udp_roundtrip(sock, ip, community, [cur_oid], 0xA1)
+            if not nxt:
+                break
+            r_oid, r_val = nxt[0]
+            if r_val is None or not r_oid.startswith(prefix) or r_oid == cur_oid:
+                break
+            try:
+                if_idx = int(r_oid.rsplit(".", 1)[-1])
+                out[if_idx] = r_val
+            except ValueError:
+                pass
+            cur_oid = r_oid
+        return out, "GETNEXT"
+
+    return out, "GETBULK"
 
 
 def _match_if_descr(if_map: Dict[int, str], port_id: str, port_number: Optional[int]) -> Tuple[Optional[int], str]:
@@ -336,22 +452,16 @@ class SnmpSwitchManager:
                 uptime_str = format_timeticks(uptime_raw if isinstance(uptime_raw, int) else None)
                 sys_name = str(vals.get("1.3.6.1.2.1.1.5.0") or "—")
 
-                # 2. Walk ifDescr (1.3.6.1.2.1.2.2.1.2) up to 64 interfaces
-                if_map: Dict[int, str] = {}
-                cur_oid = "1.3.6.1.2.1.2.2.1.2"
-                for _ in range(64):
-                    nxt = _snmp_udp_roundtrip(sock, clean_ip, comm, [cur_oid], 0xA1)
-                    if not nxt:
-                        break
-                    r_oid, r_val = nxt[0]
-                    if r_val is None or not r_oid.startswith("1.3.6.1.2.1.2.2.1.2."):
-                        break
-                    try:
-                        if_idx = int(r_oid.rsplit(".", 1)[-1])
-                        if_map[if_idx] = str(r_val)
-                    except ValueError:
-                        pass
-                    cur_oid = r_oid
+                # 2. Walk ifDescr (1.3.6.1.2.1.2.2.1.2) up to 64 interfaces via GETBULK
+                raw_if_map, walk_method = _snmp_walk_table(
+                    sock,
+                    clean_ip,
+                    comm,
+                    "1.3.6.1.2.1.2.2.1.2",
+                    max_entries=64,
+                    max_repetitions=16,
+                )
+                if_map: Dict[int, str] = {idx: str(val) for idx, val in raw_if_map.items()}
 
                 matched_idx, matched_name = _match_if_descr(if_map, port_id, port_number)
                 in_err: Optional[int] = None
@@ -406,6 +516,7 @@ class SnmpSwitchManager:
                     if_out_errors=out_err,
                     poe_budget_w=poe_budget,
                     poe_draw_w=poe_draw,
+                    walk_method=walk_method,
                     error="",
                 )
             except socket.timeout:

@@ -2598,3 +2598,23 @@ body.pentest-mode .target-chip.active {
   flex-shrink: 0;
   flex-wrap: wrap;
 }
+
+/* ==================== PHASE 4: HEX KEYPAD & JOB SPEC ==================== */
+.kb-hexpad {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  max-width: 440px;
+  margin: 0 auto;
+  width: 100%;
+}
+.kb-hexpad .kb-key {
+  min-height: 36px;
+  font-family: Consolas, monospace;
+  font-weight: 800;
+}
+.job-prof-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

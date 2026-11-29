@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>JackTrace — Field Network Analyzer</title>
-  <link rel="stylesheet" href="/static/style.css?v=6.2">
+  <link rel="stylesheet" href="/static/style.css?v=6.3">
 </head>
 <body>
   <div class="bench-shell">
@@ -393,6 +393,7 @@
                     <div class="poe-bar-track"><div class="poe-bar-fill" id="sw-poe-bar-fill" style="width:0%"></div></div>
                     <div class="kv"><span class="k">Link / PHY</span><span class="v" id="sw-kv-speed">—</span></div>
                     <div class="kv"><span class="k">Gateway</span><span class="v" id="sw-kv-gw">—</span></div>
+                    <div class="kv hidden" id="sw-sfp-row"><span class="k">SFP Optics DOM</span><span class="v v-cyan" id="sw-kv-sfp">—</span></div>
                   </div>
 
                   <div class="info-card compact-card">
@@ -1016,6 +1017,13 @@
                   <div class="kv"><span class="k">Capture Status</span><span class="v v-cyan" id="pcap-pane-status">Idle</span></div>
                   <div class="kv"><span class="k">Capture NIC</span><span class="v" id="pcap-pane-iface">eth0</span></div>
                   <div class="kv"><span class="k">Latest File</span><span class="v" id="pcap-pane-file">None recorded</span></div>
+                  <div class="prefix-bar" id="pcap-filter-bar" style="margin:2px 0;">
+                    <span class="k" style="font-size:10px;">BPF:</span>
+                    <button class="target-chip active" data-bpf="all" onclick="selectPcapFilter('all')">All</button>
+                    <button class="target-chip" data-bpf="l2_control" onclick="selectPcapFilter('l2_control')">L2 Ctrl</button>
+                    <button class="target-chip" data-bpf="dhcp_arp_dns" onclick="selectPcapFilter('dhcp_arp_dns')">DHCP/DNS</button>
+                    <button class="target-chip" data-bpf="icmp_tcp_syn" onclick="selectPcapFilter('icmp_tcp_syn')">ICMP/SYN</button>
+                  </div>
                   <div class="sys-btn-row" style="margin-top:auto;">
                     <button class="sys-btn" id="btn-pcap-15" onclick="startPcap(15)">15s</button>
                     <button class="sys-btn" id="btn-pcap-60" onclick="startPcap(60)">60s</button>
@@ -1073,6 +1081,7 @@
                       <select id="sel-audit-job" class="job-select" onchange="switchAuditJob()"></select>
                       <button class="mini-btn" onclick="openRenameJobKeyboard()" title="Rename Active Job">✎</button>
                       <button class="mini-btn" onclick="openNewJobKeyboard()" title="Create New Audit Job">+ New</button>
+                      <button class="mini-btn" id="btn-job-profile" onclick="openJobProfileModal()" title="Job AutoTest Spec">⚙ Spec</button>
                       <button class="mini-btn" onclick="deleteActiveAuditJob()" title="Delete Active Job">🗑</button>
                     </div>
                     <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
@@ -1728,8 +1737,11 @@
               </div>
             </div>
             <div class="sys-section">
-              <div class="k" style="font-size:10px;margin-bottom:4px;">Safe Power Control</div>
+              <div class="card-hdr-flex" style="border:none;padding:0;margin-bottom:4px;">
+                <span class="k" style="font-size:10px;">Safe Power Control &amp; Diagnostics</span>
+              </div>
               <div class="sys-btn-row">
+                <button class="sys-btn" id="btn-sys-diag" onclick="downloadDiagBundle()" title="Download redacted ZIP support bundle">📦 Support Bundle</button>
                 <button class="sys-btn sys-warn" onclick="powerAction('reboot')">Reboot</button>
                 <button class="sys-btn sys-danger" onclick="powerAction('shutdown')">Safe Shutdown</button>
               </div>
@@ -1775,12 +1787,14 @@
                 <div class="kv"><span class="k">IP / CIDR</span><span class="v v-cyan" id="sip-cidr">192.168.0.50/24</span></div>
                 <div class="kv"><span class="k">Gateway / DNS</span><span class="v" id="sip-gwdns">—</span></div>
               </div>
-              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
                 <button class="mini-btn" onclick="editStaticIpCidr()">✎ IP/CIDR</button>
                 <button class="mini-btn" onclick="editStaticGw()">✎ Gateway</button>
                 <button class="mini-btn" onclick="editStaticDns()">✎ DNS</button>
                 <button class="mini-btn active" onclick="applyStaticIpNow()">Apply Static</button>
                 <button class="mini-btn" onclick="revertDhcpNow()">Use DHCP</button>
+                <button class="mini-btn" id="btn-dhcp-renew" onclick="renewDhcpNow()" title="Measure DHCP DORA renewal latency">↻ Renew DHCP</button>
+                <span class="stat-micro" id="sip-dora-lbl" style="margin-left:auto;">DORA: —</span>
               </div>
             </div>
 
@@ -1893,6 +1907,55 @@
               </div>
             </div>
             <div class="audit-foot hidden" id="tc-error-lbl" style="color:#fda4af;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- JOB AUTOTEST PROFILE SPEC MODAL -->
+      <div class="sys-modal hidden" id="job-profile-modal" style="z-index:56;">
+        <div class="sys-dialog" style="width:490px;gap:8px;">
+          <div class="card-hdr-flex" style="border-bottom:1px solid #2b2e36;padding-bottom:6px;">
+            <span style="color:#fbbf24;font-weight:900;letter-spacing:0.6px;" id="jp-modal-title">⚙ JOB AUTOTEST SPEC</span>
+            <button class="mini-btn" onclick="closeJobProfileModal()">✕ Close</button>
+          </div>
+          <div class="job-prof-grid">
+            <div class="sys-section" style="border-top:none;padding-top:0;">
+              <div class="k" style="font-size:10px;margin-bottom:4px;">Required Min Link Speed</div>
+              <div class="sys-btn-row">
+                <button class="sys-btn" id="jp-spd-0" onclick="setJobProfSpeed(0)">Any</button>
+                <button class="sys-btn" id="jp-spd-100" onclick="setJobProfSpeed(100)">100M+</button>
+                <button class="sys-btn" id="jp-spd-1000" onclick="setJobProfSpeed(1000)">1G+</button>
+                <button class="sys-btn" id="jp-spd-2500" onclick="setJobProfSpeed(2500)">2.5G</button>
+              </div>
+            </div>
+            <div class="sys-section" style="border-top:none;padding-top:0;">
+              <div class="k" style="font-size:10px;margin-bottom:4px;">Max Gateway RTT</div>
+              <div class="sys-btn-row">
+                <button class="sys-btn" id="jp-rtt-10" onclick="setJobProfRtt(10)">10ms</button>
+                <button class="sys-btn" id="jp-rtt-25" onclick="setJobProfRtt(25)">25ms</button>
+                <button class="sys-btn" id="jp-rtt-50" onclick="setJobProfRtt(50)">50ms</button>
+                <button class="sys-btn" id="jp-rtt-100" onclick="setJobProfRtt(100)">100ms</button>
+              </div>
+            </div>
+            <div class="sys-kv-grid">
+              <div class="kv">
+                <span class="k">Expected Native VLAN</span>
+                <button class="mini-btn" id="btn-jp-nvlan" onclick="editJobProfVlan('native')">Any</button>
+              </div>
+              <div class="kv">
+                <span class="k">Expected Voice VLAN</span>
+                <button class="mini-btn" id="btn-jp-vvlan" onclick="editJobProfVlan('voice')">Any</button>
+              </div>
+            </div>
+            <div class="sys-btn-row">
+              <button class="sys-btn" id="jp-btn-poe" onclick="toggleJobProfBool('require_poe')">⚡ Require PoE: OFF</button>
+              <button class="sys-btn" id="jp-btn-v6" onclick="toggleJobProfBool('require_ipv6')">🌐 Require IPv6: OFF</button>
+              <button class="sys-btn" id="jp-btn-ntp" onclick="toggleJobProfBool('require_ntp')">⏱ Require NTP: OFF</button>
+            </div>
+          </div>
+          <div class="sys-btn-row" style="margin-top:4px;">
+            <button class="sys-btn" onclick="resetJobProfileNow()">Reset Defaults</button>
+            <button class="sys-btn active" onclick="saveJobProfileNow()">✓ Save Job Spec</button>
           </div>
         </div>
       </div>
@@ -2039,6 +2102,6 @@
     <pre class="json-drawer hidden" id="json-drawer"></pre>
   </div>
 
-  <script src="/static/app.js?v=6.2"></script>
+  <script type="module" src="/static/app.js?v=6.3"></script>
 </body>
 </html>

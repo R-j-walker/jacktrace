@@ -1,11 +1,16 @@
 import glob
+import io
+import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Tuple, Union
+from typing import Any, Optional, Tuple, Union
 
 from .models import PlatformCapabilities, SystemHealthState
 
@@ -449,3 +454,81 @@ def trigger_power_action(action: str) -> bool:
         subprocess.Popen(["sudo", "-n", "reboot"])
         return True
     return False
+
+
+_SECRET_KEY_TOKENS = ("token", "password", "secret", "pin", "community", "passphrase")
+
+
+def _redact_secrets(obj: Any) -> Any:
+    """Recursively mask credentials/tokens/PINs and oversized inline SVGs in exported JSON."""
+    if isinstance(obj, dict):
+        cleaned: dict = {}
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if kl == "qr_svg_data_uri":
+                cleaned[k] = "[omitted]" if v else ""
+            elif any(tok in kl for tok in _SECRET_KEY_TOKENS):
+                cleaned[k] = "***REDACTED***" if v else v
+            else:
+                cleaned[k] = _redact_secrets(v)
+        return cleaned
+    if isinstance(obj, list):
+        return [_redact_secrets(item) for item in obj]
+    return obj
+
+
+def _redact_log_text(text: str) -> str:
+    """Scrub bearer tokens, PINs, and hotspot passphrases from journal/diagnostic text."""
+    out = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._\-+/=]+", r"\1***REDACTED***", text)
+    out = re.sub(r"(?i)(\b(?:PIN|pass|password|token)\s*[:=]\s*)\S+", r"\1***REDACTED***", out)
+    return out
+
+
+def build_diagnostics_bundle_zip(
+    snapshot_dict: dict,
+    iface: str,
+    wifi_iface: str = "wlan0",
+) -> bytes:
+    """Build a redacted ZIP support bundle containing state JSON and Linux diagnostic outputs."""
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    redacted_snap = _redact_secrets(snapshot_dict)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("snapshot_redacted.json", json.dumps(redacted_snap, indent=2, default=str))
+
+        sys_lines = [
+            f"Generated: {ts}",
+            f"Hostname: {socket.gethostname()}",
+            f"Platform: {platform.platform()}",
+            f"Architecture: {platform.machine()}",
+            f"Python: {platform.python_version()}",
+            f"Wired Iface: {iface}",
+            f"Wi-Fi Iface: {wifi_iface}",
+        ]
+        zf.writestr("system_info.txt", "\n".join(sys_lines) + "\n")
+
+        if os.name != "nt":
+            cmds = [
+                ("ip_addr.txt", ["ip", "addr"]),
+                ("ip_route.txt", ["ip", "route"]),
+                ("ethtool_iface.txt", ["ethtool", iface]),
+                ("ethtool_dom.txt", ["ethtool", "-m", iface]),
+                ("lldp_neighbors.txt", ["lldpcli", "show", "neighbors"]),
+                ("journal_pi_nettester.txt", ["journalctl", "-u", "pi-nettester", "-n", "150", "--no-pager"]),
+            ]
+            for fname, cmd in cmds:
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=2.0,
+                        check=False,
+                    )
+                    content = (proc.stdout or "") + ("\n--- stderr ---\n" + proc.stderr if proc.stderr else "")
+                    zf.writestr(fname, _redact_log_text(content.strip()) + "\n")
+                except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+                    zf.writestr(fname, f"Command failed ({' '.join(cmd)}): {exc}\n")
+
+    return buf.getvalue()

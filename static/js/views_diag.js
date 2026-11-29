@@ -1,0 +1,1263 @@
+// Diagnostics (Ping/Trace/Speed/iperf3), Subnet Scanner, Security L2, VLAN/SNMP, Host Deep Dive & Wi-Fi Survey.
+
+import {
+  S,
+  H,
+  esc,
+  hasChanged,
+  sizeCanvasForDpr,
+  setVerdictClass,
+  apiPost,
+  recordSpeedRunHistory,
+  getScanPageSize,
+  WIFI_PALETTE,
+  signalColor,
+  signalQualityLabel,
+} from './state.js?v=6.3';
+import { openTouchKeyboard } from './keyboard.js?v=6.3';
+
+export function resolvedGateway(s) {
+  if (s && s.l3 && s.l3.gateway_ip && s.l3.gateway_ip !== '—') return s.l3.gateway_ip;
+  if (s && s.switch && s.switch.mgmt_ip && s.switch.mgmt_ip !== '—') return s.switch.mgmt_ip;
+  return '1.1.1.1';
+}
+
+export function getEffectivePingTarget() {
+  if (S.selectedPingTarget === 'gw') return resolvedGateway(S.latestSnap);
+  if (S.selectedPingTarget === 'custom' && S.customPingTarget) return S.customPingTarget;
+  return S.selectedPingTarget || '1.1.1.1';
+}
+
+export function getEffectiveTraceTarget() {
+  if (S.selectedTraceTarget === 'gw') return resolvedGateway(S.latestSnap);
+  if (S.selectedTraceTarget === 'custom' && S.customTraceTarget) return S.customTraceTarget;
+  return S.selectedTraceTarget || '1.1.1.1';
+}
+
+export function updateTargetChipUI(containerId, selectedKey, customVal) {
+  const row = document.getElementById(containerId);
+  if (!row) return;
+  row.querySelectorAll('.target-chip').forEach(btn => {
+    const key = btn.getAttribute('data-t');
+    btn.classList.toggle('active', key === selectedKey);
+    if (key === 'custom') {
+      btn.textContent = customVal ? `⌨ ${customVal}` : '⌨ Custom';
+    }
+  });
+}
+
+export function renderPingCanvas(ping) {
+  const canvas = document.getElementById('ping-canvas');
+  if (!canvas) return;
+  const { ctx, w, h } = sizeCanvasForDpr(canvas);
+  ctx.clearRect(0, 0, w, h);
+
+  const samples = (ping && ping.samples) || [];
+  const padL = 42, padR = 14, padT = 14, padB = 22;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const rtts = samples.filter(p => p.ok && p.rtt_ms !== null).map(p => p.rtt_ms);
+  const maxRtt = rtts.length ? Math.max(5, Math.ceil(Math.max(...rtts) * 1.25)) : 20;
+
+  ctx.strokeStyle = '#252830';
+  ctx.lineWidth = 1;
+  ctx.font = '10px Consolas, monospace';
+  ctx.fillStyle = '#71717a';
+  [0, 0.5, 1].forEach(frac => {
+    const y = padT + plotH * (1 - frac);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    const labelVal = (maxRtt * frac).toFixed(maxRtt >= 10 ? 0 : 1);
+    ctx.fillText(`${labelVal}ms`, 4, y + 3);
+  });
+
+  if (!samples.length) {
+    ctx.fillStyle = '#71717a';
+    ctx.font = '12px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Select a target above and tap ▶ START PING for 1 Hz rolling sparkline', w / 2, h / 2);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  const maxSlots = Math.max(samples.length, 40);
+  const stepX = plotW / Math.max(1, maxSlots - 1);
+  const offsetSlots = maxSlots - samples.length;
+
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  let drawing = false;
+  samples.forEach((pt, i) => {
+    const x = padL + (offsetSlots + i) * stepX;
+    if (!pt.ok || pt.rtt_ms === null) {
+      drawing = false;
+      return;
+    }
+    const y = padT + plotH - (Math.min(pt.rtt_ms, maxRtt) / maxRtt) * plotH;
+    if (!drawing) {
+      ctx.moveTo(x, y);
+      drawing = true;
+    } else {
+      ctx.lineTo(x, y);
+    }
+  });
+  ctx.stroke();
+
+  samples.forEach((pt, i) => {
+    const x = padL + (offsetSlots + i) * stepX;
+    if (!pt.ok || pt.rtt_ms === null) {
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+    } else {
+      const y = padT + plotH - (Math.min(pt.rtt_ms, maxRtt) / maxRtt) * plotH;
+      ctx.fillStyle = pt.rtt_ms > 50 ? '#facc15' : '#4ade80';
+      ctx.beginPath();
+      ctx.arc(x, y, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+export function renderDiagnosticsView(s) {
+  const diag = s.diagnostics || {};
+  const ping = diag.ping || {};
+  const trace = diag.traceroute || {};
+  const spd = diag.speedtest || {};
+  const ipf = diag.iperf || {};
+  const mtu = diag.mtu || {};
+
+  updateTargetChipUI('ping-target-chips', S.selectedPingTarget, S.customPingTarget);
+  const effPingTarget = ping.running ? ping.target : getEffectivePingTarget();
+  document.getElementById('ping-hdr-left').textContent = `PING SPARKLINE • TARGET: ${effPingTarget}`;
+  document.getElementById('ping-hdr-right').textContent = ping.running
+    ? `● LIVE (${ping.sent || 0} sent / ${ping.received || 0} recv)`
+    : (ping.sent > 0 ? `Stopped (${ping.sent} sent)` : 'Idle');
+  const btnPing = document.getElementById('btn-ping-toggle');
+  btnPing.textContent = ping.running ? '⏹ STOP PING' : '▶ START PING';
+  btnPing.classList.toggle('running', Boolean(ping.running));
+
+  document.getElementById('ping-stat-avg').textContent = ping.avg_ms !== null && ping.avg_ms !== undefined ? `${ping.avg_ms} ms` : '—';
+  document.getElementById('ping-stat-minmax').textContent = (ping.min_ms !== null && ping.min_ms !== undefined)
+    ? `${ping.min_ms} / ${ping.max_ms} ms`
+    : '—';
+  document.getElementById('ping-stat-jitter').textContent = ping.jitter_ms !== null && ping.jitter_ms !== undefined ? `${ping.jitter_ms} ms` : '—';
+  const elLoss = document.getElementById('ping-stat-loss');
+  const lossPct = ping.loss_percent ?? 0;
+  elLoss.textContent = `${lossPct}%`;
+  elLoss.className = 'pdf-stat-val ' + (lossPct > 5 ? 'v-bad' : (lossPct > 0 ? 'v-warn' : 'v-good'));
+  if (S.currentView === 'diag' && S.diagTab === 'ping') {
+    renderPingCanvas(ping);
+  }
+
+  updateTargetChipUI('trace-target-chips', S.selectedTraceTarget, S.customTraceTarget);
+  const effTraceTarget = getEffectiveTraceTarget();
+  document.getElementById('mtu-target-lbl').textContent = mtu.target && mtu.target !== '—' ? mtu.target : effTraceTarget;
+  document.getElementById('mtu-status-txt').textContent = mtu.running ? `Probing PMTU to ${mtu.target}...` : (mtu.status || 'Ready');
+
+  const btnTrace = document.getElementById('btn-trace-run');
+  btnTrace.textContent = trace.running ? 'TRACING...' : 'TRACEROUTE';
+  btnTrace.classList.toggle('running', Boolean(trace.running));
+  const btnMtu = document.getElementById('btn-mtu-run');
+  btnMtu.textContent = mtu.running ? 'PROBING...' : 'CHECK MTU';
+
+  const hops = trace.hops || [];
+  const tBody = document.getElementById('trace-tbody');
+  if (!hops.length) {
+    const emptyMsg = trace.running
+      ? `Running traceroute to ${effTraceTarget}...`
+      : (trace.error ? `Error: ${trace.error}` : `Select target and tap TRACEROUTE or CHECK MTU above.`);
+    tBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${esc(emptyMsg)}</td></tr>`;
+  } else {
+    tBody.innerHTML = hops.map(h => `<tr>
+      <td style="font-weight:800;color:#a1a1aa">${h.hop}</td>
+      <td style="font-weight:700;color:${h.loss ? '#71717a' : '#fbbf24'}">${esc(h.ip)}</td>
+      <td>${esc(h.host)}</td>
+      <td style="color:${h.loss ? '#fbbf24' : '#4ade80'}">${h.rtt_ms !== null && h.rtt_ms !== undefined ? h.rtt_ms + ' ms' : '*'}</td>
+      <td>${h.loss ? '<span class="v-warn">Timeout *</span>' : '<span class="v-good">OK</span>'}</td>
+    </tr>`).join('');
+  }
+
+  const activeNic = (s.link && s.link.iface) || 'eth0';
+  const btnEthSpd = document.getElementById('btn-spd-eth');
+  if (btnEthSpd) btnEthSpd.textContent = `ETH (${activeNic})`;
+  document.querySelectorAll('#speed-iface-chips .target-chip').forEach(ch => {
+    ch.classList.toggle('active', ch.dataset.s === S.speedIfaceMode);
+  });
+
+  const egPill = document.getElementById('speed-egress-pill');
+  if (egPill) {
+    if (spd.egress_iface && spd.egress_iface !== '—') {
+      const ipPart = spd.egress_ip && spd.egress_ip !== '—' ? ` (${spd.egress_ip})` : '';
+      egPill.textContent = `VIA ${spd.egress_iface}${ipPart}`;
+    } else if (S.speedIfaceMode === 'eth') {
+      const ethIp = s.l3 && s.l3.ipv4_address !== '—' ? ` (${s.l3.ipv4_address})` : '';
+      egPill.textContent = `TARGET: ${activeNic}${ethIp}`;
+    } else if (S.speedIfaceMode === 'wifi') {
+      const wIp = s.wifi_client && s.wifi_client.ipv4 && s.wifi_client.ipv4 !== '—' ? ` (${s.wifi_client.ipv4})` : '';
+      egPill.textContent = `TARGET: wlan0${wIp}`;
+    } else {
+      egPill.textContent = 'EGRESS: AUTO ROUTE';
+    }
+  }
+
+  document.getElementById('speed-status-title').textContent = spd.running
+    ? `Testing ${spd.egress_iface || 'WAN'}...`
+    : (spd.status || 'Ready');
+  const viaTxt = (spd.egress_iface && spd.egress_iface !== '—') ? `Via ${spd.egress_iface} (${spd.egress_ip || '—'})` : 'Auto Egress';
+  document.getElementById('speed-status-sub').textContent = spd.completed_at
+    ? `${spd.completed_at} · ${viaTxt}`
+    : `Measures HTTP DL/UL + loaded latency · ${viaTxt}`;
+  const btnSpd = document.getElementById('btn-speed-run');
+  btnSpd.textContent = spd.running ? 'TESTING WAN...' : '▶ RUN SPEED TEST';
+  btnSpd.classList.toggle('running', Boolean(spd.running));
+
+  const dlVal = spd.download_mbps;
+  const ulVal = spd.upload_mbps;
+  document.getElementById('spd-dl').textContent = dlVal !== null && dlVal !== undefined ? `${dlVal} Mbps` : '—';
+  document.getElementById('spd-ul').textContent = ulVal !== null && ulVal !== undefined ? `${ulVal} Mbps` : '—';
+  const dlBar = document.getElementById('spd-dl-bar');
+  const ulBar = document.getElementById('spd-ul-bar');
+  if (dlBar) dlBar.style.width = `${dlVal ? Math.min(100, Math.max(3, Math.round((dlVal / 1000) * 100))) : 0}%`;
+  if (ulBar) ulBar.style.width = `${ulVal ? Math.min(100, Math.max(3, Math.round((ulVal / 500) * 100))) : 0}%`;
+
+  const unl = spd.unloaded_ms;
+  const lod = spd.loaded_ms;
+  const unlEl = document.getElementById('spd-lat-unloaded');
+  const lodEl = document.getElementById('spd-lat-loaded');
+  const unlBar = document.getElementById('spd-bar-unloaded');
+  const lodBar = document.getElementById('spd-bar-loaded');
+  if (unlEl) unlEl.textContent = unl !== null && unl !== undefined ? `${unl} ms` : '—';
+  if (lodEl) {
+    if (lod !== null && lod !== undefined) {
+      const delta = unl !== null && unl !== undefined ? (lod - unl).toFixed(1) : null;
+      lodEl.textContent = delta !== null ? `${lod} ms (+${delta} ms)` : `${lod} ms`;
+    } else {
+      lodEl.textContent = '—';
+    }
+  }
+  if (unlBar) unlBar.style.width = `${unl ? Math.min(100, Math.max(4, Math.round((unl / 120) * 100))) : 0}%`;
+  if (lodBar) lodBar.style.width = `${lod ? Math.min(100, Math.max(4, Math.round((lod / 120) * 100))) : 0}%`;
+
+  document.getElementById('spd-lat').textContent = (unl !== null && unl !== undefined)
+    ? `${unl} → ${lod ?? unl} ms`
+    : '—';
+  const bloatEl = document.getElementById('spd-bloat');
+  const bGrade = spd.bufferbloat_grade || '—';
+  bloatEl.textContent = bGrade !== '—' ? `GRADE ${bGrade}` : '—';
+  setVerdictClass(bloatEl, ['A+', 'A'].includes(bGrade) ? 'PASS' : (bGrade === 'B' ? 'WARN' : (bGrade === '—' ? 'WAIT' : 'FAIL')));
+
+  recordSpeedRunHistory(spd);
+  const histEl = document.getElementById('spd-history-list');
+  if (histEl) {
+    const histHtml = S.speedRunHistory.length
+      ? S.speedRunHistory.map((r, idx) => `<div class="spd-hist-row ${idx === 0 ? 'latest' : ''}">
+          <span class="${String(r.iface).startsWith('wl') ? 'v-cyan' : 'v-amber'}">${esc(r.iface)} (${esc(r.time)})</span>
+          <span>${r.dl}↓ / ${r.ul}↑</span>
+          <span class="${['A+', 'A'].includes(r.grade) ? 'v-good' : 'v-warn'}">BB ${esc(r.grade)}</span>
+        </div>`).join('')
+      : '<div style="font-size:10px;color:#71717a;padding:6px 2px;">Run ETH and Wi-Fi speed tests to compare uplinks side by side.</div>';
+    if (hasChanged('spd-history-list', histHtml)) histEl.innerHTML = histHtml;
+  }
+
+  const savedTargets = ipf.saved_targets || ['192.168.0.1'];
+  if (!S.selectedIperfTarget || !savedTargets.includes(S.selectedIperfTarget)) {
+    S.selectedIperfTarget = (ipf.target && ipf.target !== '—' && savedTargets.includes(ipf.target))
+      ? ipf.target
+      : (savedTargets[0] || '192.168.0.1');
+  }
+  const chipsHtml = savedTargets.map(t => {
+    const active = t === S.selectedIperfTarget ? 'active' : '';
+    const delBtn = savedTargets.length > 1
+      ? `<span class="target-del" onclick="event.stopPropagation(); removeIperfTarget('${esc(t)}')" title="Remove">×</span>`
+      : '';
+    return `<button class="target-chip ${active}" onclick="selectIperfTarget('${esc(t)}')">${esc(t)}${delBtn}</button>`;
+  }).join('');
+  document.getElementById('iperf-target-chips').innerHTML = chipsHtml;
+
+  document.getElementById('ipf-target').textContent = S.selectedIperfTarget;
+  document.getElementById('ipf-tx').textContent = ipf.tx_mbps !== null && ipf.tx_mbps !== undefined ? `${ipf.tx_mbps} Mbps` : '—';
+  document.getElementById('ipf-rx').textContent = ipf.rx_mbps !== null && ipf.rx_mbps !== undefined ? `${ipf.rx_mbps} Mbps` : '—';
+  const retTxt = ipf.retransmits !== null && ipf.retransmits !== undefined ? `${ipf.retransmits} retr • ` : '';
+  document.getElementById('ipf-status').textContent = ipf.error ? ipf.error : `${retTxt}${ipf.status || 'Ready'}`;
+  const btnIpfCli = document.getElementById('btn-ipf-client');
+  btnIpfCli.textContent = ipf.client_running ? '⏳ RUNNING iPERF3...' : '⚡ RUN 5s iPERF3 CLIENT';
+  btnIpfCli.classList.toggle('running', Boolean(ipf.client_running));
+
+  const bindIp = ipf.server_bind_ip && ipf.server_bind_ip !== '—' ? ipf.server_bind_ip : (s.l3 ? s.l3.ipv4_address : '—');
+  const srvEl = document.getElementById('ipf-srv-status');
+  srvEl.textContent = ipf.server_running ? 'LISTENING (:5201)' : 'Stopped';
+  srvEl.className = 'v ' + (ipf.server_running ? 'v-good' : '');
+  document.getElementById('ipf-srv-ip').textContent = bindIp || '—';
+  document.getElementById('ipf-srv-cli').textContent = `iperf3 -c ${bindIp && bindIp !== '—' ? bindIp : '<pi-ip>'}`;
+  const btnIpfSrv = document.getElementById('btn-ipf-srv');
+  btnIpfSrv.textContent = ipf.server_running ? '⏹ STOP LOCAL SERVER' : '🖥 START LOCAL SERVER';
+  btnIpfSrv.classList.toggle('running', Boolean(ipf.server_running));
+}
+
+export function renderScanView(scan) {
+  const pageSize = getScanPageSize();
+  const hosts = scan.hosts || [];
+  const total = hosts.length;
+  const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1);
+  if (S.scanPage > maxPage) S.scanPage = 0;
+
+  const startIdx = S.scanPage * pageSize;
+  const slice = hosts.slice(startIdx, startIdx + pageSize);
+
+  document.getElementById('scan-hdr-left').textContent = total > 0
+    ? `SHOWING ${startIdx + 1}–${startIdx + slice.length} OF ${total} DEVICES • SUBNET: ${scan.subnet}`
+    : `0 DEVICES • SUBNET: ${scan.subnet}`;
+  document.getElementById('scan-hdr-right').textContent = scan.scanning
+    ? '⏳ Scanning...'
+    : (scan.last_scan_at ? `Tap host: Ports & WoL • ${scan.duration_s}s` : 'Tap any host for Ports & WoL');
+
+  document.getElementById('btn-scan-title').textContent = scan.scanning ? 'SWEEPING...' : 'SWEEP /24';
+  document.getElementById('btn-scan-page-sub').textContent = total > 0
+    ? `PG ${S.scanPage + 1}/${maxPage + 1}`
+    : 'PG 1/1';
+
+  const tbody = document.getElementById('scan-tbody');
+  if (!slice.length) {
+    if (hasChanged('scan-tbody', ['empty', Boolean(scan.scanning)])) {
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#71717a;padding:26px;">${
+        scan.scanning ? 'Sweeping local /24 subnet via ARP, rDNS, NetBIOS & TCP probes...' : 'Tap SWEEP /24 above to discover active hosts on this subnet.'
+      }</td></tr>`;
+    }
+    return;
+  }
+
+  if (hasChanged('scan-tbody', { startIdx, slice })) {
+    tbody.innerHTML = slice.map(h => {
+      const pStr = h.open_ports && h.open_ports.length ? h.open_ports.slice(0, 4).join(',') + ' • ' : '';
+      const isRogue = h.role.toLowerCase().includes('rogue');
+      return `<tr onclick="openHostModal('${esc(h.ip)}')" title="Tap for deep host inspection &amp; WoL">
+        <td style="font-weight:700;color:${isRogue ? '#fda4af' : '#fbbf24'}">${esc(h.ip)}</td>
+        <td>${esc(h.hostname)}</td>
+        <td style="color:#a1a1aa">${esc(h.vendor)}</td>
+        <td style="color:${isRogue ? '#fda4af' : '#4ade80'}">${esc(pStr + h.role)}</td>
+      </tr>`;
+    }).join('');
+  }
+}
+
+export function renderSecurityView(sec, scanCount) {
+  const gBox = document.getElementById('sec-grade-box');
+  gBox.classList.remove('warn', 'crit');
+  if (sec.rogue_dhcp_detected || (sec.arp_conflicts && sec.arp_conflicts.length) ||
+      (sec.forensics && (sec.forensics.storm_detected || sec.forensics.rogue_ra_detected))) {
+    gBox.classList.add('crit');
+  } else if (sec.score < 85) {
+    gBox.classList.add('warn');
+  }
+
+  document.getElementById('sec-grade').textContent = sec.grade;
+  document.getElementById('sec-score').textContent = `${sec.score} / 100 PTS`;
+  document.getElementById('sec-summary').textContent = sec.summary;
+  document.getElementById('btn-sec-probe-title').textContent = sec.probing
+    ? 'LISTENING...'
+    : 'PROBE DHCP';
+  const secHostsSub = document.getElementById('sec-hosts-sub');
+  if (secHostsSub) secHostsSub.textContent = `Inspect ${scanCount} Discovered Hosts`;
+
+  const mDiv = document.getElementById('sec-metrics');
+  if (hasChanged('sec-metrics', sec.metrics || [])) {
+    mDiv.innerHTML = (sec.metrics || []).map(m => {
+      const pct = Math.round((m.score / Math.max(1, m.max_score)) * 100);
+      const col = m.status === 'FAIL' ? '#ef4444' : (m.status === 'WARN' ? '#f59e0b' : '#22c55e');
+      return `<div class="m-item">
+        <div class="m-row"><span>${esc(m.name)}</span><span style="font-family:Consolas,monospace;font-weight:700;color:${col}">${m.score}/${m.max_score}</span></div>
+        <div class="m-bar"><div class="m-fill" style="width:${pct}%;background:${col}"></div></div>
+      </div>`;
+    }).join('');
+  }
+
+  const fDiv = document.getElementById('sec-findings');
+  if (hasChanged('sec-findings', sec.findings || [])) {
+    fDiv.innerHTML = (sec.findings || []).map(f => `
+      <div class="find-card ${esc(f.severity)}">
+        <div class="find-t">[${esc(f.severity)}] ${esc(f.title)}</div>
+        <div class="find-d">${esc(f.detail)}</div>
+      </div>
+    `).join('');
+  }
+
+  const f = sec.forensics || {};
+  const stp = f.stp || {};
+  document.getElementById('for-stp-proto').textContent = stp.detected
+    ? `${stp.protocol} (${stp.bpdu_count || 0} BPDUs)`
+    : 'No STP BPDU Heard';
+  document.getElementById('for-stp-root').textContent = stp.detected
+    ? `Pri ${stp.root_priority ?? '?'} • ${stp.root_mac}`
+    : '—';
+  document.getElementById('for-stp-cost').textContent = stp.detected
+    ? `Cost ${stp.root_path_cost ?? 0} • Port ${stp.port_id}`
+    : '—';
+
+  document.getElementById('for-pps').textContent = `${f.bcast_pps ?? 0} bcast/s • ${f.mcast_pps ?? 0} mcast/s`;
+  const strmEl = document.getElementById('for-storm');
+  strmEl.textContent = f.storm_detected ? `ALERT: STORM (${f.bcast_pps} pps)` : 'Normal (<100 pps)';
+  strmEl.className = 'v ' + (f.storm_detected ? 'v-bad' : 'v-good');
+
+  const ras = f.ipv6_ra_senders || [];
+  const raEl = document.getElementById('for-ra');
+  if (f.rogue_ra_detected) {
+    raEl.textContent = `🚨 ${ras.length} Senders (Rogue RA!)`;
+    raEl.className = 'v v-bad';
+  } else if (ras.length === 1) {
+    raEl.textContent = `1 Router (${ras[0].src_mac})`;
+    raEl.className = 'v v-good';
+  } else {
+    raEl.textContent = '0 RA Senders';
+    raEl.className = 'v';
+  }
+
+  const exp = f.exposure || {};
+  const expEl = document.getElementById('for-exposure');
+  if (expEl) {
+    const poisonCnt = (exp.llmnr_count || 0) + (exp.nbns_count || 0) + (exp.wpad_count || 0);
+    const clrCnt = exp.cleartext_count || 0;
+    if (clrCnt > 0) {
+      expEl.textContent = `${clrCnt} Cleartext • ${poisonCnt} Poison`;
+      expEl.className = 'v v-bad';
+    } else if (poisonCnt > 0) {
+      expEl.textContent = `${poisonCnt} Poison Talker(s)`;
+      expEl.className = 'v v-warn';
+    } else {
+      expEl.textContent = 'Clean (0)';
+      expEl.className = 'v v-good';
+    }
+  }
+
+  const offers = sec.dhcp_offers || [];
+  const dBody = document.getElementById('for-dhcp-tbody');
+  if (!offers.length) {
+    dBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:18px;">Tap Refresh Probe to inspect DHCP Options (Subnet Mask, NTP, PXE/TFTP Opt 66/150, Boot 67, Opt 43, WPAD 252).</td></tr>';
+  } else {
+    dBody.innerHTML = offers.map(o => {
+      const lease = o.lease_time_s ? `${Math.round(o.lease_time_s / 3600)}h` : '—';
+      const wpadStyle = (o.wpad_url && o.wpad_url !== '—') ? 'color:#facc15;font-weight:700;' : 'color:#94a3b8;';
+      return `<tr>
+        <td style="font-weight:700;color:${o.authorized ? '#4ade80' : '#fda4af'}">${esc(o.server_ip)}</td>
+        <td>${esc(o.subnet_mask || '—')} • ${esc(lease)}</td>
+        <td>${esc(o.domain_name || '—')} • ${esc(o.ntp_server || '—')}</td>
+        <td>${esc(o.tftp_server || '—')} / ${esc(o.boot_file || '—')}</td>
+        <td style="${wpadStyle}">${esc(o.vendor_opt43 || '—')} • ${esc(o.wpad_url || '—')}</td>
+      </tr>`;
+    }).join('');
+  }
+}
+
+export function renderVlanProbePane(s) {
+  const vp = s.vlan_probe || {};
+  const presets = vp.preset_vlans || [10, 20, 30, 50, 99, 100, 200];
+  document.getElementById('vlan-preset-chips').innerHTML = presets.map(v => {
+    const del = presets.length > 1
+      ? `<span class="target-del" onclick="event.stopPropagation(); removeVlanPreset(${v})" title="Remove">×</span>`
+      : '';
+    return `<span class="target-chip">${v}${del}</span>`;
+  }).join('');
+
+  const btn = document.getElementById('btn-vlan-probe');
+  btn.textContent = vp.running ? 'PROBING...' : 'PROBE TRUNK';
+  btn.classList.toggle('running', Boolean(vp.running));
+  document.getElementById('vlan-probe-ts').textContent = vp.running
+    ? 'Testing tagged DHCP...'
+    : (vp.last_run_at ? `Last Probe: ${vp.last_run_at}` : (vp.error || 'Ready'));
+
+  const res = vp.results || [];
+  const tbody = document.getElementById('vlan-probe-tbody');
+  if (!res.length) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${
+      esc(vp.error || 'Tap PROBE TRUNK above to actively probe DHCP/connectivity across observed & preset VLAN IDs.')
+    }</td></tr>`;
+  } else {
+    tbody.innerHTML = res.map(e => {
+      const col = e.status === 'LIVE_DHCP' ? 'v-good' : (e.status === 'TRAFFIC_ONLY' ? 'v-warn' : '');
+      const srv = e.offered_ip && e.offered_ip !== '—' ? `${e.dhcp_server_ip} → ${e.offered_ip}` : e.dhcp_server_ip;
+      const gw = e.router_ip && e.router_ip !== '—' ? `${e.router_ip} (${e.subnet_mask})` : '—';
+      return `<tr>
+        <td style="font-weight:800;color:#fbbf24">VLAN ${e.vlan_id}</td>
+        <td>${esc(e.source)}</td>
+        <td class="${col}" style="font-weight:700">${esc(e.status)}</td>
+        <td>${esc(srv)}</td>
+        <td>${esc(gw)}</td>
+      </tr>`;
+    }).join('');
+  }
+}
+
+export function renderSnmpPane(s) {
+  const sn = s.snmp || {};
+  const autoIp = (s.switch && s.switch.mgmt_ip && s.switch.mgmt_ip !== '—') ? s.switch.mgmt_ip : '—';
+  const tgtIp = S.customSnmpTarget || autoIp;
+  document.getElementById('snmp-target-lbl').textContent = tgtIp;
+  document.getElementById('btn-snmp-comm').textContent = `${sn.community || 'public'} ⌨`;
+
+  const btn = document.getElementById('btn-snmp-query');
+  btn.textContent = sn.running ? 'QUERYING...' : 'QUERY SNMP';
+  btn.classList.toggle('running', Boolean(sn.running));
+
+  document.getElementById('snmp-sysname').textContent = sn.sys_name || '—';
+  document.getElementById('snmp-sysdescr').textContent = sn.sys_descr || '—';
+  document.getElementById('snmp-uptime').textContent = sn.uptime_str || '—';
+  const errEl = document.getElementById('snmp-err');
+  const walkTag = sn.walk_method ? ` (${sn.walk_method})` : '';
+  errEl.textContent = sn.error
+    ? sn.error
+    : (sn.last_run_at ? `Queried ${sn.target_ip} at ${sn.last_run_at}${walkTag}` : 'Manual-tap only (never auto-polls)');
+  errEl.className = 'v ' + (sn.error ? 'v-warn' : '');
+
+  document.getElementById('snmp-port').textContent = sn.matched_port || '—';
+  document.getElementById('snmp-in-err').textContent = sn.if_in_errors !== null && sn.if_in_errors !== undefined ? String(sn.if_in_errors) : '—';
+  document.getElementById('snmp-out-err').textContent = sn.if_out_errors !== null && sn.if_out_errors !== undefined ? String(sn.if_out_errors) : '—';
+  document.getElementById('snmp-poe').textContent = sn.poe_draw_w !== null && sn.poe_draw_w !== undefined
+    ? `${sn.poe_draw_w}W / ${sn.poe_budget_w || '?'}W`
+    : '—';
+}
+
+// Diagnostics Actions
+export function setDiagTab(tab) {
+  S.diagTab = tab;
+  ['ping', 'trace', 'speed', 'iperf'].forEach(t => {
+    document.getElementById('dtab-' + t).classList.toggle('active', t === tab);
+    document.getElementById('diag-pane-' + t).classList.toggle('hidden', t !== tab);
+  });
+  if (S.latestSnap) H.renderActiveView(S.latestSnap);
+}
+
+export function selectPingTarget(key) {
+  S.selectedPingTarget = key;
+  updateTargetChipUI('ping-target-chips', S.selectedPingTarget, S.customPingTarget);
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
+export function openCustomPingTarget() {
+  openTouchKeyboard({
+    title: 'Enter Ping Target IP / Hostname',
+    initialValue: S.customPingTarget || '192.168.0.1',
+    mode: 'ip',
+    onDone: (val) => {
+      const cleaned = val.trim();
+      if (!cleaned) return;
+      S.customPingTarget = cleaned;
+      S.selectedPingTarget = 'custom';
+      if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+    }
+  });
+}
+
+export function togglePingMonitor() {
+  const running = S.latestSnap && S.latestSnap.diagnostics && S.latestSnap.diagnostics.ping && S.latestSnap.diagnostics.ping.running;
+  if (running) {
+    apiPost('/api/diag/ping/stop', {});
+  } else {
+    apiPost('/api/diag/ping/start', { target: getEffectivePingTarget() });
+  }
+}
+
+export function selectTraceTarget(key) {
+  S.selectedTraceTarget = key;
+  updateTargetChipUI('trace-target-chips', S.selectedTraceTarget, S.customTraceTarget);
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
+export function openCustomTraceTarget() {
+  openTouchKeyboard({
+    title: 'Enter Traceroute / MTU Target IP or Host',
+    initialValue: S.customTraceTarget || '1.1.1.1',
+    mode: 'ip',
+    onDone: (val) => {
+      const cleaned = val.trim();
+      if (!cleaned) return;
+      S.customTraceTarget = cleaned;
+      S.selectedTraceTarget = 'custom';
+      if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+    }
+  });
+}
+
+export function runTracerouteNow() {
+  apiPost('/api/diag/traceroute', { target: getEffectiveTraceTarget() });
+}
+
+export function runMtuNow() {
+  apiPost('/api/diag/mtu', { target: getEffectiveTraceTarget() });
+}
+
+export function selectSpeedIface(mode) {
+  S.speedIfaceMode = ['auto', 'eth', 'wifi'].includes(mode) ? mode : 'auto';
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
+export function runSpeedTestNow() {
+  apiPost('/api/diag/speedtest', { iface_mode: S.speedIfaceMode });
+}
+
+export function selectIperfTarget(ip) {
+  S.selectedIperfTarget = ip;
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
+export function openAddIperfTarget() {
+  openTouchKeyboard({
+    title: 'Add LAN iperf3 Server IP / Host',
+    initialValue: '192.168.0.',
+    mode: 'ip',
+    onDone: (val) => {
+      const cleaned = val.trim();
+      if (!cleaned || !S.latestSnap) return;
+      const cur = (S.latestSnap.diagnostics && S.latestSnap.diagnostics.iperf && S.latestSnap.diagnostics.iperf.saved_targets) || [];
+      const nextList = cur.includes(cleaned) ? cur : [...cur, cleaned];
+      S.selectedIperfTarget = cleaned;
+      apiPost('/api/diag/iperf/targets', { targets: nextList });
+    }
+  });
+}
+
+export function removeIperfTarget(ip) {
+  if (!S.latestSnap || !S.latestSnap.diagnostics || !S.latestSnap.diagnostics.iperf) return;
+  const cur = S.latestSnap.diagnostics.iperf.saved_targets || [];
+  const nextList = cur.filter(x => x !== ip);
+  if (!nextList.length) return;
+  if (S.selectedIperfTarget === ip) S.selectedIperfTarget = nextList[0];
+  apiPost('/api/diag/iperf/targets', { targets: nextList });
+}
+
+export function runIperfClientNow() {
+  apiPost('/api/diag/iperf/client', { target: S.selectedIperfTarget || '192.168.0.1', duration_sec: 5 });
+}
+
+export function toggleIperfServerNow() {
+  const running = S.latestSnap && S.latestSnap.diagnostics && S.latestSnap.diagnostics.iperf && S.latestSnap.diagnostics.iperf.server_running;
+  apiPost('/api/diag/iperf/server', { enable: !running });
+}
+
+export function startSubnetScan() {
+  S.scanPage = 0;
+  apiPost('/api/scan/start', {});
+}
+
+export function nextScanPage() {
+  if (!S.latestSnap || !S.latestSnap.scan.hosts.length) return;
+  const maxPage = Math.max(0, Math.ceil(S.latestSnap.scan.hosts.length / getScanPageSize()) - 1);
+  S.scanPage = (S.scanPage + 1) > maxPage ? 0 : (S.scanPage + 1);
+  renderScanView(S.latestSnap.scan);
+}
+
+export function probeSecurity() {
+  apiPost('/api/security/probe', {});
+}
+
+export function setSwTab(tab) {
+  S.swTab = tab;
+  ['panel', 'vlan', 'snmp'].forEach(t => {
+    document.getElementById('swtab-' + t).classList.toggle('active', t === tab);
+    document.getElementById('sw-pane-' + t).classList.toggle('hidden', t !== tab);
+  });
+  const panelCmds = document.getElementById('sw-panel-cmds');
+  if (panelCmds) panelCmds.classList.toggle('hidden', tab !== 'panel');
+  if (S.latestSnap) H.renderActiveView(S.latestSnap);
+}
+
+export function setSecTab(tab) {
+  S.secTab = ['grade', 'forensics', 'pcap'].includes(tab) ? tab : 'grade';
+  ['grade', 'forensics', 'pcap'].forEach(t => {
+    document.getElementById('sectab-' + t).classList.toggle('active', t === S.secTab);
+    document.getElementById('sec-pane-' + t).classList.toggle('hidden', t !== S.secTab);
+  });
+  if (S.secTab === 'pcap') H.refreshNicsNow();
+  if (S.latestSnap) H.renderActiveView(S.latestSnap);
+}
+
+export function openAddVlanPreset() {
+  openTouchKeyboard({
+    title: 'Add 802.1Q VLAN ID (1–4094)',
+    initialValue: '',
+    mode: 'ip',
+    onDone: (val) => {
+      const vid = parseInt(val.trim(), 10);
+      if (!vid || vid < 1 || vid > 4094 || !S.latestSnap) return;
+      const cur = (S.latestSnap.vlan_probe && S.latestSnap.vlan_probe.preset_vlans) || [10, 20, 30, 50, 99, 100, 200];
+      const next = cur.includes(vid) ? cur : [...cur, vid];
+      apiPost('/api/vlan/presets', { vlans: next });
+    }
+  });
+}
+
+export function removeVlanPreset(vid) {
+  if (!S.latestSnap || !S.latestSnap.vlan_probe) return;
+  const cur = S.latestSnap.vlan_probe.preset_vlans || [];
+  const next = cur.filter(x => x !== vid);
+  if (!next.length) return;
+  apiPost('/api/vlan/presets', { vlans: next });
+}
+
+export function runVlanProbeNow() {
+  apiPost('/api/vlan/probe', {});
+}
+
+export function editSnmpTarget() {
+  const curIp = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '192.168.0.254');
+  openTouchKeyboard({
+    title: 'Switch SNMPv2c Target IP',
+    initialValue: curIp,
+    mode: 'ip',
+    onDone: (val) => {
+      S.customSnmpTarget = val.trim();
+      if (S.latestSnap) renderSnmpPane(S.latestSnap);
+    }
+  });
+}
+
+export function editSnmpCommunity() {
+  const curComm = (S.latestSnap && S.latestSnap.snmp && S.latestSnap.snmp.community) || 'public';
+  openTouchKeyboard({
+    title: 'SNMPv2c Read Community String',
+    initialValue: curComm,
+    mode: 'text',
+    onDone: (val) => {
+      const cleaned = val.trim() || 'public';
+      const tgt = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '');
+      apiPost('/api/snmp/query', { target_ip: tgt || null, community: cleaned });
+    }
+  });
+}
+
+export function querySnmpNow() {
+  const comm = (S.latestSnap && S.latestSnap.snmp && S.latestSnap.snmp.community) || 'public';
+  const tgt = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '');
+  apiPost('/api/snmp/query', { target_ip: tgt || null, community: comm });
+}
+
+export async function openHostModal(ip) {
+  document.getElementById('host-modal').classList.remove('hidden');
+  document.getElementById('hm-title').textContent = `🔍 HOST DEEP DIVE • ${ip}`;
+  document.getElementById('hm-host').textContent = 'Scanning ports...';
+  document.getElementById('hm-mac').textContent = '—';
+  document.getElementById('hm-vendor').textContent = '—';
+  document.getElementById('hm-role').textContent = 'Probing 17 TCP ports...';
+  document.getElementById('hm-ports').innerHTML = '';
+  document.getElementById('hm-http').textContent = '—';
+  document.getElementById('hm-mdns').textContent = '—';
+
+  const res = await apiPost('/api/host/inspect', { ip });
+  if (!res) return;
+  S.activeHostInspect = res;
+  document.getElementById('hm-title').textContent = `🔍 HOST DEEP DIVE • ${res.ip}`;
+  document.getElementById('hm-host').textContent = res.hostname || '—';
+  document.getElementById('hm-mac').textContent = res.mac || '—';
+  document.getElementById('hm-vendor').textContent = res.vendor || 'Unknown';
+  const rttTxt = res.rtt_ms !== null && res.rtt_ms !== undefined ? ` (${res.rtt_ms}ms)` : '';
+  document.getElementById('hm-role').textContent = `${res.role || 'Host'}${rttTxt}`;
+
+  const svcs = res.port_services || [];
+  document.getElementById('hm-ports').innerHTML = svcs.length
+    ? svcs.map(p => `<span class="target-chip active">${esc(p)}</span>`).join('')
+    : '<span class="k" style="font-size:11px;">No common TCP services open</span>';
+  document.getElementById('hm-http').textContent = res.http_title || 'No HTTP title';
+  document.getElementById('hm-mdns').textContent = (res.mdns_services && res.mdns_services.length)
+    ? res.mdns_services.join(' • ')
+    : 'None';
+
+  const btnWol = document.getElementById('hm-btn-wol');
+  const hasMac = Boolean(res.mac && res.mac !== '—');
+  btnWol.disabled = !hasMac;
+  btnWol.textContent = '⚡ Wake-on-LAN';
+}
+
+export function closeHostModal() {
+  document.getElementById('host-modal').classList.add('hidden');
+}
+
+export function rescanHostModal() {
+  if (S.activeHostInspect && S.activeHostInspect.ip) openHostModal(S.activeHostInspect.ip);
+}
+
+export async function sendHostWol() {
+  if (!S.activeHostInspect || !S.activeHostInspect.mac || S.activeHostInspect.mac === '—') return;
+  const res = await apiPost('/api/host/wol', { ip: S.activeHostInspect.ip, mac: S.activeHostInspect.mac });
+  const btn = document.getElementById('hm-btn-wol');
+  btn.textContent = (res && res.ok) ? '✓ Magic Pkt Sent!' : 'WoL Failed';
+}
+
+export function pingHostFromModal() {
+  if (!S.activeHostInspect || !S.activeHostInspect.ip) return;
+  const ip = S.activeHostInspect.ip;
+  closeHostModal();
+  S.customPingTarget = ip;
+  S.selectedPingTarget = 'custom';
+  H.nav('diag');
+  setDiagTab('ping');
+  apiPost('/api/diag/ping/start', { target: ip });
+}
+
+export function traceHostFromModal() {
+  if (!S.activeHostInspect || !S.activeHostInspect.ip) return;
+  const ip = S.activeHostInspect.ip;
+  closeHostModal();
+  S.customTraceTarget = ip;
+  S.selectedTraceTarget = 'custom';
+  H.nav('diag');
+  setDiagTab('trace');
+  apiPost('/api/diag/traceroute', { target: ip });
+}
+
+// Wi-Fi Survey, Channel Graph & Walk
+export function setWifiTab(tab) {
+  S.wifiTab = tab;
+  ['list', 'graph', 'walk'].forEach(t => {
+    document.getElementById('wtab-' + t).classList.toggle('active', t === tab);
+    document.getElementById('wifi-pane-' + t).classList.toggle('hidden', t !== tab);
+  });
+  if (S.latestSnap) H.renderActiveView(S.latestSnap);
+}
+
+export function setWifiBandFilter(band) {
+  S.wifiBandFilter = band;
+  document.querySelectorAll('#wifi-band-chips .target-chip').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-b') === band);
+  });
+  if (S.latestSnap && S.latestSnap.wifi) renderWifiView(S.latestSnap.wifi);
+}
+
+export function setWifiGraphBand(band) {
+  S.wifiGraphBand = band;
+  document.querySelectorAll('#wifi-graph-band-chips .target-chip').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-gb') === band);
+  });
+  if (S.latestSnap && S.latestSnap.wifi) renderWifiChanCanvas(S.latestSnap.wifi);
+}
+
+export function scanWifiNow() {
+  apiPost('/api/wifi/scan', {});
+}
+
+export function walkWifiAp(bssid) {
+  if (!bssid || bssid === '—') return;
+  S.selectedWalkBssid = bssid;
+  setWifiTab('walk');
+  apiPost('/api/wifi/walk/start', { bssid });
+}
+
+export function walkConnectedWifi() {
+  if (!S.latestSnap || !S.latestSnap.wifi) return;
+  const wf = S.latestSnap.wifi;
+  const target = (wf.connected_bssid && wf.connected_bssid !== '—')
+    ? wf.connected_bssid
+    : (wf.networks && wf.networks.length ? wf.networks[0].bssid : '');
+  if (target) walkWifiAp(target);
+}
+
+export function toggleWifiWalk() {
+  const wf = (S.latestSnap && S.latestSnap.wifi) || {};
+  const walk = wf.walk || {};
+  if (walk.running) {
+    apiPost('/api/wifi/walk/stop', {});
+    return;
+  }
+  const bssid = S.selectedWalkBssid || (walk.bssid && walk.bssid !== '—' ? walk.bssid : '') ||
+    (wf.connected_bssid && wf.connected_bssid !== '—' ? wf.connected_bssid : '') ||
+    (wf.networks && wf.networks.length ? wf.networks[0].bssid : '');
+  if (bssid) apiPost('/api/wifi/walk/start', { bssid });
+}
+
+export function joinSurveyWifiIdx(idx) {
+  const n = S.wifiSurveyRows[idx];
+  if (!n || !n.ssid || n.ssid === '<Hidden>') return;
+  const saved = ((S.latestSnap && S.latestSnap.wifi_client && S.latestSnap.wifi_client.saved_profiles) || [])
+    .find(p => p.ssid === n.ssid);
+  H.promptJoinSsid(n.ssid, n.security, Boolean(saved), saved ? saved.name : '');
+}
+
+export function renderWifiView(wf) {
+  const nets = wf.networks || [];
+  const apWarn = document.getElementById('wifi-ap-warn');
+  apWarn.classList.toggle('hidden', !wf.ap_mode_blocked);
+  if (wf.ap_mode_blocked && wf.error) {
+    document.getElementById('wifi-ap-warn-sub').textContent = wf.error;
+  }
+
+  document.getElementById('wcnt-all').textContent = wf.total_count ?? nets.length;
+  document.getElementById('wcnt-24').textContent = wf.count_24g ?? 0;
+  document.getElementById('wcnt-5').textContent = wf.count_5g ?? 0;
+  const cnt6 = wf.count_6g ?? nets.filter(n => n.band === '6 GHz').length;
+  const wcnt6El = document.getElementById('wcnt-6');
+  if (wcnt6El) wcnt6El.textContent = cnt6;
+  const show6 = cnt6 > 0 || S.wifiBandFilter === '6 GHz' || S.wifiGraphBand === '6 GHz';
+  const btnBand6 = document.getElementById('btn-wband-6g');
+  if (btnBand6) btnBand6.classList.toggle('hidden', !show6);
+  const btnGraph6 = document.getElementById('btn-wgraph-6g');
+  if (btnGraph6) btnGraph6.classList.toggle('hidden', !show6);
+
+  const bestChTxt = wf.best_24g_channel ? `Best 2.4G: Ch ${wf.best_24g_channel}` : 'Best 2.4G: Ch —';
+  document.getElementById('wifi-best-ch').textContent = bestChTxt;
+  document.getElementById('wifi-graph-best-ch').textContent = bestChTxt;
+
+  const btnScan = document.getElementById('btn-wifi-scan');
+  btnScan.textContent = wf.scanning ? 'SCANNING...' : 'SCAN WI-FI';
+  btnScan.classList.toggle('running', Boolean(wf.scanning));
+  const btnRescan = document.getElementById('btn-wifi-rescan');
+  btnRescan.textContent = wf.scanning ? 'SCANNING...' : 'RE-SCAN';
+  btnRescan.classList.toggle('running', Boolean(wf.scanning));
+
+  const filtered = S.wifiBandFilter === 'ALL'
+    ? nets
+    : nets.filter(n => n.band === S.wifiBandFilter);
+  S.wifiSurveyRows = filtered;
+
+  const tbody = document.getElementById('wifi-tbody');
+  if (!filtered.length) {
+    const wifiIfLbl = wf.iface || 'wlan0';
+    const msg = wf.scanning
+      ? `Scanning RF channels via ${wifiIfLbl}...`
+      : (wf.error || 'No networks in this filter. Tap SCAN WI-FI above.');
+    if (hasChanged('wifi-tbody', ['empty', msg])) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${esc(msg)}</td></tr>`;
+    }
+  } else if (hasChanged('wifi-tbody', filtered)) {
+    tbody.innerHTML = filtered.map((n, idx) => {
+      const col = signalColor(n.signal_dbm);
+      const assocDot = n.associated ? `<span style="color:#4ade80">● </span>` : '';
+      const bndShort = n.band === '2.4 GHz' ? '2.4G' : (n.band === '5 GHz' ? '5G' : (n.band === '6 GHz' ? '6G' : n.band));
+      const joinBtn = (!n.associated && n.ssid && n.ssid !== '<Hidden>')
+        ? `<button class="mini-btn" style="padding:1px 5px;font-size:9px;margin-left:5px;" onclick="event.stopPropagation(); joinSurveyWifiIdx(${idx})">Join</button>`
+        : '';
+      return `<tr onclick="walkWifiAp('${esc(n.bssid)}')" title="Tap to track live dBm in Walk Meter">
+        <td>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+            <span style="font-weight:800;color:${n.associated ? '#4ade80' : '#f4f4f5'};min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${assocDot}${esc(n.ssid)}</span>${joinBtn}
+          </div>
+          <div style="font-size:9px;color:#71717a;">${esc(n.bssid)} • ${esc(bndShort)}</div>
+        </td>
+        <td style="color:#fbbf24;font-weight:700;">Ch ${n.channel} <span style="color:#71717a;font-weight:400;">(${n.width_mhz}MHz)</span></td>
+        <td>
+          <div style="font-weight:700;color:#e4e4e7;">${esc(n.security)}</div>
+          <div style="font-size:9px;color:#8b909a;">${esc(n.wifi_gen)}</div>
+        </td>
+        <td style="color:#a1a1aa;">${esc(n.vendor)}</td>
+        <td>
+          <div class="sig-wrap">
+            <span style="font-weight:800;color:${col};min-width:46px;">${n.signal_dbm} dBm</span>
+            <div class="sig-bar-track"><div class="sig-bar-fill" style="width:${n.quality_pct}%;background:${col};"></div></div>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  const walk = wf.walk || {};
+  const walkBssid = walk.bssid && walk.bssid !== '—' ? walk.bssid : (wf.connected_bssid || '—');
+  const walkSsid = walk.ssid && walk.ssid !== '—' ? walk.ssid : (wf.connected_ssid || 'No AP Selected');
+  document.getElementById('walk-ap-title').textContent = `Tracking: ${walkSsid} (${walkBssid})`;
+  document.getElementById('walk-ap-sub').textContent = walk.channel
+    ? `${walk.band} • Channel ${walk.channel} (${walk.freq_mhz || '?'} MHz) • Tap STOP to freeze`
+    : 'Tap any AP row in Networks or click Track Connected';
+
+  const btnWalk = document.getElementById('btn-walk-toggle');
+  btnWalk.textContent = walk.running ? '⏹ STOP WALK' : '▶ START WALK';
+  btnWalk.classList.toggle('running', Boolean(walk.running));
+
+  const curEl = document.getElementById('walk-stat-cur');
+  if (walk.current_dbm !== null && walk.current_dbm !== undefined) {
+    curEl.textContent = `${walk.current_dbm} dBm • ${signalQualityLabel(walk.current_dbm)}`;
+    curEl.style.color = signalColor(walk.current_dbm);
+  } else {
+    curEl.textContent = '—';
+    curEl.style.color = '#f8fafc';
+  }
+  document.getElementById('walk-stat-minmax').textContent = (walk.min_dbm !== null && walk.min_dbm !== undefined)
+    ? `${walk.min_dbm} / ${walk.max_dbm} dBm`
+    : '—';
+  document.getElementById('walk-stat-avg').textContent = (walk.avg_dbm !== null && walk.avg_dbm !== undefined)
+    ? `${walk.avg_dbm} dBm`
+    : '—';
+  document.getElementById('walk-stat-rate').textContent = (walk.rx_mbps || walk.tx_mbps)
+    ? `${walk.rx_mbps || '?'} / ${walk.tx_mbps || '?'} M`
+    : '—';
+
+  document.getElementById('walk-hdr-right').textContent = walk.running
+    ? `● TRACKING (${(walk.samples || []).length} pts)`
+    : ((walk.samples || []).length ? `Paused (${walk.samples.length} pts)` : 'Idle');
+
+  if (S.currentView === 'wifi') {
+    if (S.wifiTab === 'graph') renderWifiChanCanvas(wf);
+    else if (S.wifiTab === 'walk') renderWifiWalkCanvas(walk);
+  }
+}
+
+export function toggleHighlightWifiAp(bssid) {
+  S.highlightedWifiBssid = (S.highlightedWifiBssid === bssid) ? '' : bssid;
+  if (S.latestSnap && S.latestSnap.wifi) {
+    renderWifiView(S.latestSnap.wifi);
+  }
+}
+
+export function renderWifiChanCanvas(wf) {
+  const canvas = document.getElementById('wifi-chan-canvas');
+  if (!canvas) return;
+  const { ctx, w, h } = sizeCanvasForDpr(canvas);
+  ctx.clearRect(0, 0, w, h);
+
+  const is24 = S.wifiGraphBand === '2.4 GHz';
+  const is6 = S.wifiGraphBand === '6 GHz';
+  const aps = (wf.networks || []).filter(n => n.band === S.wifiGraphBand);
+  document.getElementById('wifi-graph-hdr-left').textContent = `${S.wifiGraphBand} CHANNEL OVERLAP & DENSITY`;
+  document.getElementById('wifi-graph-hdr-right').textContent = `${aps.length} APs Visible`;
+
+  const sideEl = document.getElementById('wifi-graph-ap-list');
+  if (sideEl) {
+    const sideHtml = aps.length
+      ? aps.slice(0, 14).map((ap, i) => {
+          const sel = S.highlightedWifiBssid && S.highlightedWifiBssid === ap.bssid;
+          const col = WIFI_PALETTE[i % WIFI_PALETTE.length];
+          return `<div class="wifi-side-item ${sel ? 'selected' : ''}" onclick="toggleHighlightWifiAp('${esc(ap.bssid)}')">
+            <div style="min-width:0;">
+              <div style="font-weight:800;font-size:10.5px;color:${col};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ap.ssid)}</div>
+              <div style="font-size:9px;color:#9ca3af;">Ch ${ap.channel} · ${esc(ap.security)}</div>
+            </div>
+            <span style="font-weight:800;font-size:10.5px;color:${signalColor(ap.signal_dbm)}">${ap.signal_dbm}dBm</span>
+          </div>`;
+        }).join('')
+      : '<div style="font-size:10px;color:#71717a;padding:8px;">No APs in band</div>';
+    if (hasChanged('wifi-graph-ap-list', sideHtml)) sideEl.innerHTML = sideHtml;
+  }
+
+  const padL = 46, padR = 16, padT = 20, padB = 26;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const minDbm = -100, maxDbm = -30;
+
+  const chMin = is24 ? -1 : (is6 ? -5 : 30);
+  const chMax = is24 ? 15 : (is6 ? 240 : 171);
+  const xForCh = (ch) => padL + ((ch - chMin) / (chMax - chMin)) * plotW;
+  const yForDbm = (dbm) => padT + plotH - ((Math.max(minDbm, Math.min(maxDbm, dbm)) - minDbm) / (maxDbm - minDbm)) * plotH;
+
+  if (is24 && wf.best_24g_channel) {
+    const bx = xForCh(wf.best_24g_channel);
+    const bw = (xForCh(wf.best_24g_channel + 2) - xForCh(wf.best_24g_channel - 2));
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+    ctx.fillRect(bx - bw / 2, padT, bw, plotH);
+  }
+
+  ctx.strokeStyle = '#252830';
+  ctx.lineWidth = 1;
+  ctx.font = '10px Consolas, monospace';
+  ctx.fillStyle = '#71717a';
+  [-40, -60, -80, -100].forEach(db => {
+    const y = yForDbm(db);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillText(`${db}dB`, 4, y + 3);
+  });
+
+  const ticks = is24
+    ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    : (is6 ? [1, 33, 65, 97, 129, 161, 193, 229] : [36, 48, 52, 64, 100, 116, 132, 149, 165]);
+  ctx.textAlign = 'center';
+  ticks.forEach(ch => {
+    const x = xForCh(ch);
+    ctx.strokeStyle = '#1c1f26';
+    ctx.beginPath();
+    ctx.moveTo(x, padT);
+    ctx.lineTo(x, padT + plotH);
+    ctx.stroke();
+    ctx.fillStyle = (is24 && ch === wf.best_24g_channel) ? '#4ade80' : '#8b909a';
+    ctx.fillText(String(ch), x, h - 8);
+  });
+  ctx.textAlign = 'left';
+
+  if (!aps.length) {
+    ctx.fillStyle = '#71717a';
+    ctx.font = '12px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`No ${S.wifiGraphBand} APs detected — tap RE-SCAN`, w / 2, h / 2);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  const baseY = yForDbm(minDbm);
+  const peakLabels = [];
+  aps.forEach((ap, idx) => {
+    const col = WIFI_PALETTE[idx % WIFI_PALETTE.length];
+    const halfSpan = is24
+      ? (ap.width_mhz >= 40 ? 4.0 : 2.0)
+      : (ap.width_mhz >= 160 ? 15.0 : (ap.width_mhz >= 80 ? 7.5 : (ap.width_mhz >= 40 ? 3.8 : 2.0)));
+    const cx = ap.center_channel || ap.channel;
+    const xL = xForCh(cx - halfSpan);
+    const xTL = xForCh(cx - halfSpan * 0.52);
+    const xTR = xForCh(cx + halfSpan * 0.52);
+    const xR = xForCh(cx + halfSpan);
+    const yPeak = yForDbm(ap.signal_dbm);
+    const isSel = S.highlightedWifiBssid && S.highlightedWifiBssid === ap.bssid;
+    const isDim = S.highlightedWifiBssid && S.highlightedWifiBssid !== ap.bssid;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(xL, baseY);
+    ctx.quadraticCurveTo(xL + (xTL - xL) * 0.25, yPeak, xTL, yPeak);
+    ctx.lineTo(xTR, yPeak);
+    ctx.quadraticCurveTo(xR - (xR - xTR) * 0.25, yPeak, xR, baseY);
+    ctx.closePath();
+
+    ctx.globalAlpha = isSel ? 0.34 : (isDim ? 0.06 : (ap.associated ? 0.28 : 0.14));
+    ctx.fillStyle = col;
+    ctx.fill();
+
+    ctx.globalAlpha = isSel ? 1.0 : (isDim ? 0.3 : (ap.associated ? 1.0 : 0.85));
+    ctx.strokeStyle = isSel ? '#ffffff' : (ap.associated ? '#ffffff' : col);
+    ctx.lineWidth = isSel ? 2.8 : (ap.associated ? 2.4 : 1.7);
+    ctx.stroke();
+    ctx.restore();
+
+    if (idx < 7 || isSel) {
+      const shortSsid = ap.ssid.length > 16 ? ap.ssid.slice(0, 15) + '…' : ap.ssid;
+      peakLabels.push({
+        txt: `${shortSsid} ${ap.signal_dbm}`,
+        px: xForCh(cx),
+        py: yPeak,
+        col: ap.associated ? '#4ade80' : col
+      });
+    }
+  });
+
+  ctx.font = 'bold 9.5px Consolas, monospace';
+  const placedBoxes = [];
+  peakLabels.sort((a, b) => a.py - b.py).forEach(lb => {
+    const tw = Math.ceil(ctx.measureText(lb.txt).width) + 10;
+    const bh = 16;
+    let bx = Math.max(padL, Math.min(w - padR - tw, lb.px - tw / 2));
+    let by = Math.max(padT + 2, lb.py - bh - 5);
+    let tries = 0;
+    while (tries < 6 && placedBoxes.some(o => !(bx + tw + 3 < o.x || bx - 3 > o.x + o.w || by + bh + 2 < o.y || by - 2 > o.y + o.h))) {
+      by += bh + 4;
+      if (by + bh > baseY - 6) {
+        by = Math.max(padT + 2, lb.py - bh - 5 - tries * (bh + 3));
+      }
+      tries += 1;
+    }
+    by = Math.max(padT + 2, Math.min(baseY - bh - 4, by));
+    placedBoxes.push({ x: bx, y: by, w: tw, h: bh });
+
+    if (Math.abs((by + bh / 2) - lb.py) > 10) {
+      ctx.save();
+      ctx.strokeStyle = lb.col;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(lb.px, lb.py);
+      ctx.lineTo(bx + tw / 2, by + bh);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#14171d';
+    ctx.strokeStyle = lb.col;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw, bh, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = lb.col;
+    ctx.textAlign = 'center';
+    ctx.fillText(lb.txt, bx + tw / 2, by + 11.5);
+  });
+  ctx.textAlign = 'left';
+}
+
+export function renderWifiWalkCanvas(walk) {
+  const canvas = document.getElementById('wifi-walk-canvas');
+  if (!canvas) return;
+  const { ctx, w, h } = sizeCanvasForDpr(canvas);
+  ctx.clearRect(0, 0, w, h);
+
+  const samples = (walk && walk.samples) || [];
+  const padL = 46, padR = 16, padT = 14, padB = 22;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const minDbm = -95, maxDbm = -30;
+  const yForDbm = (dbm) => padT + plotH - ((Math.max(minDbm, Math.min(maxDbm, dbm)) - minDbm) / (maxDbm - minDbm)) * plotH;
+
+  const zones = [
+    { db: -50, col: '#16a34a', lbl: '-50 EXCELLENT' },
+    { db: -67, col: '#ca8a04', lbl: '-67 GOOD' },
+    { db: -80, col: '#dc2626', lbl: '-80 WEAK' }
+  ];
+  ctx.font = '9.5px Consolas, monospace';
+  zones.forEach(z => {
+    const y = yForDbm(z.db);
+    ctx.strokeStyle = z.col;
+    ctx.globalAlpha = 0.45;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(`${z.db}dB`, 4, y + 3);
+    ctx.fillText(z.lbl, w - padR - 86, y - 3);
+  });
+  ctx.globalAlpha = 1.0;
+
+  if (!samples.length) {
+    ctx.fillStyle = '#64748b';
+    ctx.font = '12px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Tap ▶ START WALK and walk the floor to map dBm signal strength', w / 2, h / 2);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  const maxSlots = Math.max(samples.length, 60);
+  const stepX = plotW / Math.max(1, maxSlots - 1);
+  const offset = maxSlots - samples.length;
+
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  let drawing = false;
+  samples.forEach((pt, i) => {
+    const x = padL + (offset + i) * stepX;
+    if (pt.signal_dbm === null || pt.signal_dbm === undefined) {
+      drawing = false;
+      return;
+    }
+    const y = yForDbm(pt.signal_dbm);
+    if (!drawing) {
+      ctx.moveTo(x, y);
+      drawing = true;
+    } else {
+      ctx.lineTo(x, y);
+    }
+  });
+  ctx.stroke();
+
+  samples.forEach((pt, i) => {
+    const x = padL + (offset + i) * stepX;
+    if (pt.signal_dbm === null || pt.signal_dbm === undefined) {
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+    } else {
+      const y = yForDbm(pt.signal_dbm);
+      ctx.fillStyle = signalColor(pt.signal_dbm);
+      ctx.beginPath();
+      ctx.arc(x, y, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}

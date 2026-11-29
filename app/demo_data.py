@@ -162,12 +162,19 @@ def build_demo_snapshot(
             ipv4_address="172.24.10.85",
             subnet_cidr="172.24.10.85/24",
             dhcp_status="Bound (Dynamic)",
+            dhcp_dora_ms=164.2,
             gateway_ip="172.24.10.1",
             gateway_ping_ms=0.9,
             dns_server="172.24.10.5",
             dns_resolve_ms=3.8,
             internet_ok=True,
             http_probe_ms=16.2,
+            ipv6_global="2001:db8:10::85/64",
+            ipv6_gateway="fe80::1",
+            ipv6_slaac_ok=True,
+            ntp_ok=True,
+            ntp_rtt_ms=13.5,
+            ntp_server="pool.ntp.org",
         )
         offers = [
             DhcpOfferInfo(
@@ -333,28 +340,30 @@ def build_demo_snapshot(
             port_descr="WW-FL2-DESK-19",
             panel=panel,
         )
+        poe_fault = PoeTelemetry(
+            supported=True,
+            enabled=True,
+            standard="802.3af PoE",
+            power_class="class-3",
+            allocated_watts=15.4,
+            requested_watts=12.9,
+            power_pairs="signal",
+            source_protocol="LLDP MDI-Power TLV",
+        )
         autotest = evaluate_autotest(
             link, sw, vlan, l3, tdr, sec,
             profile=autotest_profile, auto_log=autotest_auto_log, duration_s=3.4,
+            poe=poe_fault, job_profile=audit.profile,
         )
         return TesterSnapshot(
             timestamp=now_str,
             mode="demo",
             demo_scenario=scenario,
-            autotest_verdict="WARN",
+            autotest_verdict=autotest.verdict,
             autotest_duration_s=3.4,
             port_session_id=session_id,
             link=link,
-            poe=PoeTelemetry(
-                supported=True,
-                enabled=True,
-                standard="802.3af PoE",
-                power_class="class-3",
-                allocated_watts=15.4,
-                requested_watts=12.9,
-                power_pairs="signal",
-                source_protocol="LLDP MDI-Power TLV",
-            ),
+            poe=poe_fault,
             switch=sw,
             vlan=vlan,
             l3=l3,
@@ -434,28 +443,30 @@ def build_demo_snapshot(
             port_descr="CONF-ROOM-B04",
             panel=panel,
         )
+        poe_nac = PoeTelemetry(
+            supported=True,
+            enabled=True,
+            standard="802.3at PoE+",
+            power_class="class-4",
+            allocated_watts=25.5,
+            requested_watts=13.0,
+            power_pairs="signal",
+            source_protocol="LLDP MDI-Power TLV",
+        )
         autotest = evaluate_autotest(
             link, sw, vlan, l3, tdr, sec,
             profile=autotest_profile, auto_log=autotest_auto_log, duration_s=4.2,
+            poe=poe_nac, job_profile=audit.profile,
         )
         return TesterSnapshot(
             timestamp=now_str,
             mode="demo",
             demo_scenario=scenario,
-            autotest_verdict="WARN",
+            autotest_verdict=autotest.verdict,
             autotest_duration_s=4.2,
             port_session_id=session_id,
             link=link,
-            poe=PoeTelemetry(
-                supported=True,
-                enabled=True,
-                standard="802.3at PoE+",
-                power_class="class-4",
-                allocated_watts=25.5,
-                requested_watts=13.0,
-                power_pairs="signal",
-                source_protocol="LLDP MDI-Power TLV",
-            ),
+            poe=poe_nac,
             switch=sw,
             vlan=vlan,
             l3=l3,
@@ -502,6 +513,7 @@ def build_demo_snapshot(
         autotest = evaluate_autotest(
             link, sw, vlan, l3, tdr, sec,
             profile=autotest_profile, auto_log=autotest_auto_log, duration_s=0.5,
+            poe=PoeTelemetry(), job_profile=audit.profile,
         )
         return TesterSnapshot(
             timestamp=now_str,
@@ -548,12 +560,19 @@ def build_demo_snapshot(
         ipv4_address="172.24.10.84",
         subnet_cidr="172.24.10.84/24",
         dhcp_status="Bound (Dynamic)",
+        dhcp_dora_ms=138.4,
         gateway_ip="172.24.10.1",
         gateway_ping_ms=0.6,
         dns_server="172.24.10.5",
         dns_resolve_ms=3.1,
         internet_ok=True,
         http_probe_ms=12.8,
+        ipv6_global="2001:db8:10::42/64",
+        ipv6_gateway="fe80::1",
+        ipv6_slaac_ok=True,
+        ntp_ok=True,
+        ntp_rtt_ms=11.4,
+        ntp_server="pool.ntp.org",
     )
     offers = [
         DhcpOfferInfo(
@@ -648,29 +667,31 @@ def build_demo_snapshot(
         port_descr="WW-FL2-STUDIO-04",
         panel=panel,
     )
+    poe_healthy = PoeTelemetry(
+        supported=True,
+        enabled=True,
+        standard="802.3at PoE+",
+        power_class="class-4",
+        allocated_watts=25.5,
+        requested_watts=13.0,
+        power_pairs="signal",
+        source_protocol="LLDP-MED + CDP Power TLV",
+    )
     autotest = evaluate_autotest(
         link, sw, vlan, l3, tdr, sec,
         profile=autotest_profile, auto_log=autotest_auto_log, duration_s=2.6,
+        poe=poe_healthy, job_profile=audit.profile,
     )
 
     return TesterSnapshot(
         timestamp=now_str,
         mode="demo",
         demo_scenario="healthy_1g",
-        autotest_verdict="PASS",
+        autotest_verdict=autotest.verdict,
         autotest_duration_s=2.6,
         port_session_id=session_id,
         link=link,
-        poe=PoeTelemetry(
-            supported=True,
-            enabled=True,
-            standard="802.3at PoE+",
-            power_class="class-4",
-            allocated_watts=25.5,
-            requested_watts=13.0,
-            power_pairs="signal",
-            source_protocol="LLDP-MED + CDP Power TLV",
-        ),
+        poe=poe_healthy,
         switch=sw,
         vlan=vlan,
         l3=l3,

@@ -6,6 +6,7 @@ import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 from .pentest_sniffer import PassiveExposureMonitor
@@ -15,6 +16,111 @@ PACKET_AUXDATA = 8
 TP_STATUS_VLAN_VALID = 1 << 4
 TP_STATUS_VLAN_TPID_VALID = 1 << 6
 MAX_CONTINUOUS_PCAP_BYTES = 100 * 1024 * 1024
+
+PCAP_FILTER_PRESETS: Dict[str, str] = {
+    "all": "Full Capture",
+    "l2_control": "L2 Control",
+    "dhcp_arp_dns": "DHCP / ARP / DNS",
+    "icmp_tcp_syn": "ICMP / TCP SYN",
+}
+
+
+def matches_pcap_filter(frame: bytes, preset: str) -> bool:
+    """Evaluate a pure-Python BPF-equivalent preset filter on an Ethernet frame."""
+    norm = preset if preset in PCAP_FILTER_PRESETS else "all"
+    if norm == "all":
+        return True
+    if len(frame) < 14:
+        return False
+
+    dst_mac = frame[0:6]
+    eth_type = struct.unpack("!H", frame[12:14])[0]
+    offset = 14
+    while eth_type in (0x8100, 0x88A8, 0x9100) and len(frame) >= offset + 4:
+        _tci, eth_type = struct.unpack("!HH", frame[offset : offset + 4])
+        offset += 4
+
+    if norm == "l2_control":
+        if eth_type in (0x88CC, 0x888E, 0x0806):
+            return True
+        if dst_mac in (
+            b"\x01\x80\xc2\x00\x00\x00",
+            b"\x01\x00\x0c\xcc\xcc\xcd",
+            b"\x01\x00\x0c\xcc\xcc\xcc",
+        ):
+            return True
+        return False
+
+    # Unwrap IPv4 / IPv6 transport info
+    l4_proto: Optional[int] = None
+    l4_offset = offset
+    if eth_type == 0x0800 and len(frame) >= offset + 20:
+        ihl = (frame[offset] & 0x0F) * 4
+        if ihl >= 20 and len(frame) >= offset + ihl:
+            l4_proto = frame[offset + 9]
+            l4_offset = offset + ihl
+    elif eth_type == 0x86DD and len(frame) >= offset + 40:
+        l4_proto = frame[offset + 6]
+        l4_offset = offset + 40
+
+    if norm == "dhcp_arp_dns":
+        if eth_type == 0x0806:
+            return True
+        if l4_proto in (6, 17) and len(frame) >= l4_offset + 4:
+            sport, dport = struct.unpack("!HH", frame[l4_offset : l4_offset + 4])
+            if l4_proto == 17 and ({sport, dport} & {53, 67, 68, 546, 547}):
+                return True
+            if l4_proto == 6 and (sport == 53 or dport == 53):
+                return True
+        return False
+
+    if norm == "icmp_tcp_syn":
+        if l4_proto in (1, 58):
+            return True
+        if l4_proto == 6 and len(frame) >= l4_offset + 14:
+            tcp_flags = frame[l4_offset + 13]
+            if tcp_flags & 0x02:
+                return True
+        return False
+
+    return True
+
+
+def prune_pcap_directory(
+    directory: Path,
+    max_files: int = 20,
+    max_total_bytes: int = 150 * 1024 * 1024,
+    keep_path: Optional[str] = None,
+) -> int:
+    """Prune oldest jacktrace_*.pcap files to keep directory within count & byte caps."""
+    if not directory.is_dir():
+        return 0
+    keep_resolved = str(Path(keep_path).resolve()) if keep_path else ""
+    entries: List[Tuple[float, int, Path]] = []
+    for p in directory.glob("jacktrace_*.pcap"):
+        try:
+            if keep_resolved and str(p.resolve()) == keep_resolved:
+                continue
+            st = p.stat()
+            entries.append((st.st_mtime, st.st_size, p))
+        except OSError:
+            continue
+
+    entries.sort(key=lambda item: item[0])  # oldest first
+    total_bytes = sum(item[1] for item in entries)
+    count = len(entries)
+    removed = 0
+    for _mtime, sz, p in entries:
+        if count <= max_files and total_bytes <= max_total_bytes:
+            break
+        try:
+            p.unlink()
+            count -= 1
+            total_bytes -= sz
+            removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def extract_auxdata_vlan(ancdata: Any) -> Optional[Tuple[int, int]]:
@@ -73,6 +179,7 @@ class PassiveL2Sniffer:
         self._pcap_packets: int = 0
         self._pcap_bytes: int = 0
         self._pcap_completed_at: Optional[str] = None
+        self._pcap_filter_preset: str = "all"
         self._pcap_fh = None
 
     def start(self) -> None:
@@ -108,8 +215,16 @@ class PassiveL2Sniffer:
     def clear_exposure(self) -> None:
         self._exposure.reset()
 
-    def start_pcap_capture(self, out_path: str, duration_sec: float = 15.0) -> None:
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    def start_pcap_capture(
+        self,
+        out_path: str,
+        duration_sec: float = 15.0,
+        filter_preset: str = "all",
+    ) -> None:
+        out_dir = Path(out_path).parent
+        out_dir.mkdir(parents=True, exist_ok=True)
+        prune_pcap_directory(out_dir, keep_path=out_path)
+        norm_preset = filter_preset if filter_preset in PCAP_FILTER_PRESETS else "all"
         with self._lock:
             self._close_pcap_locked()
             fh = open(out_path, "wb")
@@ -121,6 +236,7 @@ class PassiveL2Sniffer:
             self._pcap_packets = 0
             self._pcap_bytes = 24
             self._pcap_completed_at = None
+            self._pcap_filter_preset = norm_preset
             self._pcap_continuous = duration_sec <= 0
             self._pcap_end_mono = float("inf") if self._pcap_continuous else (time.monotonic() + duration_sec)
 
@@ -155,6 +271,8 @@ class PassiveL2Sniffer:
                 "packets_captured": self._pcap_packets,
                 "size_bytes": self._pcap_bytes,
                 "completed_at": self._pcap_completed_at,
+                "filter_preset": self._pcap_filter_preset,
+                "filter_label": PCAP_FILTER_PRESETS.get(self._pcap_filter_preset, "Full Capture"),
             }
 
     def snapshot(self) -> dict:
@@ -238,6 +356,8 @@ class PassiveL2Sniffer:
     def _record_pcap_frame(self, frame: bytes) -> None:
         with self._lock:
             if self._pcap_fh is None:
+                return
+            if not matches_pcap_filter(frame, self._pcap_filter_preset):
                 return
             if (not self._pcap_continuous and time.monotonic() >= self._pcap_end_mono) or (
                 self._pcap_bytes >= MAX_CONTINUOUS_PCAP_BYTES

@@ -1,0 +1,357 @@
+// Touch Keyboard (QWERTY, Symbols, IP Numpad, Hex MAC Keypad) & Ctrl+K Command Palette.
+
+import { S, H, esc, closeConfirmModal } from './state.js?v=6.3';
+
+export function applyKbVirtualKeysState() {
+  const modal = document.getElementById('kb-modal');
+  const toggleBtn = document.getElementById('btn-kb-keys-toggle');
+  const hint = document.getElementById('kb-hw-hint');
+  if (modal) modal.classList.toggle('kb-compact', !S.kbShowVirtualKeys);
+  if (toggleBtn) toggleBtn.textContent = S.kbShowVirtualKeys ? 'Hide Keys' : 'Show Keys';
+  if (hint) hint.classList.toggle('hidden', S.kbShowVirtualKeys);
+}
+
+export function toggleKbVirtualKeys() {
+  S.kbShowVirtualKeys = !S.kbShowVirtualKeys;
+  try {
+    localStorage.setItem('jacktrace_kb_virtual', S.kbShowVirtualKeys ? '1' : '0');
+  } catch (_) {}
+  applyKbVirtualKeysState();
+}
+
+export function openTouchKeyboard({ title, initialValue, mode, secret, onDone }) {
+  S.kbValue = String(initialValue ?? '');
+  S.kbMode = (mode === 'ip' || mode === 'hex') ? mode : 'text';
+  S.kbShift = false;
+  S.kbSymbols = false;
+  S.kbSecret = Boolean(secret);
+  S.kbReveal = false;
+  S.kbCallback = onDone;
+  document.getElementById('kb-title').textContent = title || 'TOUCH INPUT';
+  const eyeBtn = document.getElementById('btn-kb-eye');
+  if (eyeBtn) {
+    eyeBtn.classList.toggle('hidden', !S.kbSecret);
+    eyeBtn.textContent = '👁 Show';
+  }
+  document.getElementById('kb-modal').classList.remove('hidden');
+  applyKbVirtualKeysState();
+  renderTouchKeyboard();
+}
+
+export function isTouchKeyboardOpen() {
+  const m = document.getElementById('kb-modal');
+  return Boolean(m && !m.classList.contains('hidden'));
+}
+
+export function closeTouchKeyboard() {
+  document.getElementById('kb-modal').classList.add('hidden');
+  S.kbSecret = false;
+  S.kbReveal = false;
+  S.kbCallback = null;
+}
+
+export function toggleKbLayoutMode() {
+  if (S.kbMode === 'text') S.kbMode = 'ip';
+  else if (S.kbMode === 'ip') S.kbMode = 'hex';
+  else S.kbMode = 'text';
+  S.kbSymbols = false;
+  renderTouchKeyboard();
+}
+
+export function kbToggleSymbols() {
+  S.kbSymbols = !S.kbSymbols;
+  S.kbShift = false;
+  renderTouchKeyboard();
+}
+
+export function kbToggleReveal() {
+  S.kbReveal = !S.kbReveal;
+  const eyeBtn = document.getElementById('btn-kb-eye');
+  if (eyeBtn) eyeBtn.textContent = S.kbReveal ? '🙈 Hide' : '👁 Show';
+  renderKbDisplay();
+}
+
+export function kbType(ch) {
+  S.kbValue += ch;
+  renderKbDisplay();
+}
+
+export function kbTypeIdx(idx) {
+  if (idx >= 0 && idx < S.kbKeyChars.length) {
+    S.kbValue += S.kbKeyChars[idx];
+    renderKbDisplay();
+  }
+}
+
+export function kbBackspace() {
+  S.kbValue = S.kbValue.slice(0, -1);
+  renderKbDisplay();
+}
+
+export function kbClear() {
+  S.kbValue = '';
+  renderKbDisplay();
+}
+
+export function kbToggleShift() {
+  S.kbShift = !S.kbShift;
+  renderTouchKeyboard();
+}
+
+export function kbSubmit() {
+  const cb = S.kbCallback;
+  const out = S.kbValue;
+  closeTouchKeyboard();
+  if (cb) cb(out);
+}
+
+export function renderKbDisplay() {
+  const shown = (S.kbSecret && !S.kbReveal) ? '•'.repeat(S.kbValue.length) : S.kbValue;
+  document.getElementById('kb-display').innerHTML = `${esc(shown)}<span class="kb-cursor"></span>`;
+}
+
+export function renderTouchKeyboard() {
+  renderKbDisplay();
+  const modeLbl = S.kbMode === 'ip'
+    ? 'Mode: 123 IP'
+    : (S.kbMode === 'hex' ? 'Mode: HEX MAC' : (S.kbSymbols ? 'Mode: !@# SYM' : 'Mode: QWERTY'));
+  document.getElementById('btn-kb-mode').textContent = modeLbl;
+  const container = document.getElementById('kb-keys');
+
+  if (S.kbMode === 'ip') {
+    const keys = [
+      { lbl: '1', fn: "kbType('1')" },
+      { lbl: '2', fn: "kbType('2')" },
+      { lbl: '3', fn: "kbType('3')" },
+      { lbl: '/', fn: "kbType('/')" },
+      { lbl: '4', fn: "kbType('4')" },
+      { lbl: '5', fn: "kbType('5')" },
+      { lbl: '6', fn: "kbType('6')" },
+      { lbl: ':', fn: "kbType(':')" },
+      { lbl: '7', fn: "kbType('7')" },
+      { lbl: '8', fn: "kbType('8')" },
+      { lbl: '9', fn: "kbType('9')" },
+      { lbl: 'HEX', cls: 'kb-key-alt', fn: 'toggleKbLayoutMode()' },
+      { lbl: '.', fn: "kbType('.')" },
+      { lbl: '0', fn: "kbType('0')" },
+      { lbl: '⌫', cls: 'kb-key-alt', fn: 'kbBackspace()' },
+      { lbl: '✓ DONE', cls: 'kb-key-alt', fn: 'kbSubmit()' }
+    ];
+    container.innerHTML = `<div class="kb-numpad">${
+      keys.map(k => `<button class="kb-key ${k.cls || ''}" onclick="${k.fn}">${k.lbl}</button>`).join('')
+    }</div>`;
+    return;
+  }
+
+  if (S.kbMode === 'hex') {
+    const hexKeys = [
+      { lbl: '0', fn: "kbType('0')" },
+      { lbl: '1', fn: "kbType('1')" },
+      { lbl: '2', fn: "kbType('2')" },
+      { lbl: 'A', fn: "kbType('A')" },
+      { lbl: '3', fn: "kbType('3')" },
+      { lbl: '4', fn: "kbType('4')" },
+      { lbl: '5', fn: "kbType('5')" },
+      { lbl: 'B', fn: "kbType('B')" },
+      { lbl: '6', fn: "kbType('6')" },
+      { lbl: '7', fn: "kbType('7')" },
+      { lbl: '8', fn: "kbType('8')" },
+      { lbl: 'C', fn: "kbType('C')" },
+      { lbl: '9', fn: "kbType('9')" },
+      { lbl: ':', fn: "kbType(':')" },
+      { lbl: '-', fn: "kbType('-')" },
+      { lbl: 'D', fn: "kbType('D')" },
+      { lbl: 'E', fn: "kbType('E')" },
+      { lbl: 'F', fn: "kbType('F')" },
+      { lbl: '⌫', cls: 'kb-key-alt', fn: 'kbBackspace()' },
+      { lbl: '✓ DONE', cls: 'kb-key-alt', fn: 'kbSubmit()' },
+      { lbl: 'CLR', cls: 'kb-key-alt', fn: 'kbClear()' },
+      { lbl: 'ABC', cls: 'kb-key-alt', fn: 'toggleKbLayoutMode()' }
+    ];
+    container.innerHTML = `<div class="kb-hexpad">${
+      hexKeys.map(k => `<button class="kb-key ${k.cls || ''}" onclick="${k.fn}">${k.lbl}</button>`).join('')
+    }</div>`;
+    return;
+  }
+
+  S.kbKeyChars = [];
+  const renderRow = (arr) => arr.map(ch => {
+    const idx = S.kbKeyChars.push(ch) - 1;
+    return `<button class="kb-key" onclick="kbTypeIdx(${idx})">${esc(ch)}</button>`;
+  }).join('');
+
+  if (S.kbSymbols) {
+    const s1 = ['!', '@', '#', '$', '%', '^', '&', '*', '(', ')'];
+    const s2 = ['-', '_', '=', '+', '[', ']', '{', '}', ';', ':'];
+    const s3 = ["'", '"', ',', '.', '/', '?', '\\', '|', '<', '>'];
+    const s4 = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+    container.innerHTML = `
+      <div class="kb-row">${renderRow(s1)}</div>
+      <div class="kb-row">${renderRow(s2)}</div>
+      <div class="kb-row">${renderRow(s3)}</div>
+      <div class="kb-row">${renderRow(s4)}</div>
+      <div class="kb-row">
+        <button class="kb-key kb-key-alt" onclick="kbToggleSymbols()">ABC</button>
+        <button class="kb-key kb-key-alt" onclick="kbClear()">CLR</button>
+        <button class="kb-key kb-key-space" onclick="kbType(' ')">SPACE</button>
+        <button class="kb-key kb-key-alt" onclick="kbBackspace()">⌫</button>
+        <button class="kb-key kb-key-alt" style="background:#16a34a;color:#fff;" onclick="kbSubmit()">✓ DONE</button>
+      </div>
+    `;
+    return;
+  }
+
+  const row1 = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+  const row2 = 'qwertyuiop'.split('').map(c => S.kbShift ? c.toUpperCase() : c);
+  const row3 = [...'asdfghjkl'.split('').map(c => S.kbShift ? c.toUpperCase() : c), '-'];
+  const row4Chars = [...'zxcvbnm'.split('').map(c => S.kbShift ? c.toUpperCase() : c), '_', '.', '/', ':'];
+
+  container.innerHTML = `
+    <div class="kb-row">${renderRow(row1)}</div>
+    <div class="kb-row">${renderRow(row2)}</div>
+    <div class="kb-row">${renderRow(row3)}</div>
+    <div class="kb-row">
+      <button class="kb-key kb-key-alt" style="${S.kbShift ? 'background:#f59e0b;color:#111214;' : ''}" onclick="kbToggleShift()">⇧</button>
+      ${renderRow(row4Chars)}
+    </div>
+    <div class="kb-row">
+      <button class="kb-key kb-key-alt" onclick="kbToggleSymbols()">!@#</button>
+      <button class="kb-key kb-key-alt" onclick="kbClear()">CLR</button>
+      <button class="kb-key kb-key-space" onclick="kbType(' ')">SPACE</button>
+      <button class="kb-key kb-key-alt" onclick="kbBackspace()">⌫</button>
+      <button class="kb-key kb-key-alt" style="background:#16a34a;color:#fff;" onclick="kbSubmit()">✓ DONE</button>
+    </div>
+  `;
+}
+
+export function openCmdPalette() {
+  const modal = document.getElementById('cmd-palette-modal');
+  const inp = document.getElementById('cmd-palette-input');
+  if (!modal) return;
+  S.cmdPaletteActiveIdx = 0;
+  modal.classList.remove('hidden');
+  if (inp) {
+    inp.value = '';
+    setTimeout(() => inp.focus(), 30);
+  }
+  renderCmdPaletteResults();
+}
+
+export function closeCmdPalette() {
+  const modal = document.getElementById('cmd-palette-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+export function renderCmdPaletteResults() {
+  const listEl = document.getElementById('cmd-palette-list');
+  const inp = document.getElementById('cmd-palette-input');
+  if (!listEl) return;
+  const q = (inp ? inp.value : '').trim().toLowerCase();
+  const baseItems = [
+    { label: '⚡ Pulse Hardware Cable TDR', cat: 'Action', run: () => { H.nav('link'); H.setLinkTab('tdr'); H.runTdrPulse(); } },
+    { label: '🔄 Re-Run AutoTest Checklist', cat: 'Action', run: () => { H.nav('autotest'); H.runAutotestNow(); } },
+    { label: '⚡ Blink Switch Port LED', cat: 'Action', run: () => H.toggleBlink() },
+    { label: '💾 Quick Save Active Drop', cat: 'Action', run: () => H.quickSavePort() },
+    { label: '▶ Run WAN Speed Test', cat: 'Action', run: () => { H.nav('diag'); H.setDiagTab('speed'); H.runSpeedTestNow(); } },
+    { label: '⊞ LIVE Workbench', cat: 'View', run: () => H.nav('home') },
+    { label: '▦ Switch & Port Faceplate', cat: 'View', run: () => H.nav('sw') },
+    { label: '∿ Cable TDR & Wiremap', cat: 'View', run: () => H.nav('link') },
+    { label: '◔ Speed & Path Diagnostics', cat: 'View', run: () => H.nav('diag') },
+    { label: '◎ Subnet Host Scanner', cat: 'View', run: () => H.nav('scan') },
+    { label: '◉ Wi-Fi Spectrum & Survey', cat: 'View', run: () => H.nav('wifi') },
+    { label: '⛨ Security Grade & PCAP/Tap', cat: 'View', run: () => H.nav('sec') },
+    { label: '▤ Audit Log & Reports', cat: 'View', run: () => H.nav('audit') },
+    { label: '>_ Serial Switch Console', cat: 'View', run: () => H.nav('serial') }
+  ];
+  const hosts = ((S.latestSnap && S.latestSnap.scan && S.latestSnap.scan.hosts) || []).slice(0, 20).map(h => ({
+    label: `Host ${h.ip} · ${h.hostname || h.vendor}`,
+    cat: 'Host',
+    run: () => { H.nav('scan'); H.openHostModal(h.ip); }
+  }));
+  const drops = ((S.latestSnap && S.latestSnap.audit && S.latestSnap.audit.recent_ports) || []).slice(0, 15).map(r => ({
+    label: `Drop ${r.drop_label} · ${r.switch_name} ${r.port_id}`,
+    cat: r.verdict,
+    run: () => H.nav('audit')
+  }));
+  S.cmdPaletteItems = [...baseItems, ...hosts, ...drops]
+    .filter(it => !q || it.label.toLowerCase().includes(q) || it.cat.toLowerCase().includes(q))
+    .slice(0, 12);
+  if (S.cmdPaletteActiveIdx >= S.cmdPaletteItems.length) S.cmdPaletteActiveIdx = 0;
+
+  listEl.innerHTML = S.cmdPaletteItems.length
+    ? S.cmdPaletteItems.map((it, idx) => `<div class="cmdp-item ${idx === S.cmdPaletteActiveIdx ? 'active' : ''}" onclick="runCmdPaletteIdx(${idx})">
+        <span>${esc(it.label)}</span><span class="cmdp-cat">${esc(it.cat)}</span>
+      </div>`).join('')
+    : '<div style="font-size:11px;color:#71717a;padding:12px;text-align:center;">No matching views, hosts, or drops</div>';
+}
+
+export function runCmdPaletteIdx(idx) {
+  const item = S.cmdPaletteItems[idx];
+  closeCmdPalette();
+  if (item && item.run) item.run();
+}
+
+export function onCmdPaletteKey(ev) {
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    closeCmdPalette();
+  } else if (ev.key === 'ArrowDown') {
+    ev.preventDefault();
+    if (S.cmdPaletteItems.length) {
+      S.cmdPaletteActiveIdx = (S.cmdPaletteActiveIdx + 1) % S.cmdPaletteItems.length;
+      renderCmdPaletteResults();
+    }
+  } else if (ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    if (S.cmdPaletteItems.length) {
+      S.cmdPaletteActiveIdx = (S.cmdPaletteActiveIdx - 1 + S.cmdPaletteItems.length) % S.cmdPaletteItems.length;
+      renderCmdPaletteResults();
+    }
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    runCmdPaletteIdx(S.cmdPaletteActiveIdx);
+  }
+}
+
+document.addEventListener('keydown', (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+    ev.preventDefault();
+    const modal = document.getElementById('cmd-palette-modal');
+    if (modal && !modal.classList.contains('hidden')) closeCmdPalette();
+    else openCmdPalette();
+    return;
+  }
+  if (ev.key === 'Escape') {
+    const cm = document.getElementById('confirm-modal');
+    if (cm && !cm.classList.contains('hidden')) {
+      ev.preventDefault();
+      closeConfirmModal();
+      return;
+    }
+  }
+  if (!isTouchKeyboardOpen()) return;
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    kbSubmit();
+  } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    closeTouchKeyboard();
+  } else if (ev.key === 'Backspace' || ev.key === 'Delete') {
+    ev.preventDefault();
+    kbBackspace();
+  } else if (ev.key.length === 1) {
+    ev.preventDefault();
+    kbType(ev.key);
+  }
+});
+
+document.addEventListener('paste', (ev) => {
+  if (!isTouchKeyboardOpen()) return;
+  const txt = ev.clipboardData ? ev.clipboardData.getData('text') : '';
+  if (txt) {
+    ev.preventDefault();
+    S.kbValue += txt.replace(/[\r\n]+/g, '');
+    renderKbDisplay();
+  }
+});

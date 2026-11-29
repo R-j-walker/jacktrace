@@ -74,7 +74,12 @@ def test_phase3_css_classes_and_rules():
 
 
 def test_phase3_js_helpers_present():
-    app_js = (BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")
+    js_parts = [(BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")]
+    js_dir = BASE_DIR / "static" / "js"
+    if js_dir.is_dir():
+        for p in sorted(js_dir.glob("*.js")):
+            js_parts.append(p.read_text(encoding="utf-8"))
+    app_js = "\n".join(js_parts)
     for sym in (
         "sizeCanvasForDpr",
         "toggleToolsDrawer",
@@ -92,7 +97,7 @@ def test_index_route_serves_phase3_assets():
     with TestClient(app) as client:
         res = client.get("/")
         assert res.status_code == 200
-        assert "style.css?v=6.2" in res.text
-        assert "app.js?v=6.2" in res.text
+        assert "style.css?v=6.3" in res.text
+        assert 'type="module" src="/static/app.js?v=6.3"' in res.text
         for must_have in ('id="brand-badge"', 'id="cmd-palette-modal"', 'id="rail-group-pt"'):
             assert must_have in res.text

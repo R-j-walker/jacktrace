@@ -1,0 +1,300 @@
+// Shared reactive client state, DOM utilities, and API helpers for JackTrace.
+
+export const S = {
+  latestSnap: null,
+  currentView: 'home',
+  scanPage: 0,
+  ws: null,
+
+  // Active sub-tabs & selectors
+  diagTab: 'ping',
+  selectedPingTarget: 'gw',
+  customPingTarget: '',
+  selectedTraceTarget: '1.1.1.1',
+  customTraceTarget: '',
+  selectedIperfTarget: '',
+  speedIfaceMode: 'auto',
+  staticIpDraft: { ip_cidr: '192.168.0.50/24', gateway: '', dns: '' },
+  dot1xDraft: { identity: '', password: '' },
+  wifiTab: 'list',
+  wifiBandFilter: 'ALL',
+  wifiGraphBand: '2.4 GHz',
+  selectedWalkBssid: '',
+  wifiAutoScannedOnce: false,
+  swTab: 'panel',
+  customSnmpTarget: '',
+  linkActiveTab: 'tdr',
+  secTab: 'grade',
+  auditTab: 'log',
+  sysTab: 'general',
+  ptSniffTab: 'exp',
+  ptReconTab: 'findings',
+  ptReconProfile: 'quick_banners',
+  ptReconTarget: '',
+  activeHostInspect: null,
+  pentestUiActive: false,
+  pcapFilterPreset: 'all',
+
+  // Touch keyboard state
+  kbValue: '',
+  kbMode: 'text', // 'text' | 'ip' | 'hex'
+  kbShift: false,
+  kbSymbols: false,
+  kbSecret: false,
+  kbReveal: false,
+  kbKeyChars: [],
+  kbCallback: null,
+  kbShowVirtualKeys: (() => {
+    try {
+      const stored = localStorage.getItem('jacktrace_kb_virtual');
+      if (stored === '0' || stored === '1') return stored === '1';
+    } catch (_) {}
+    return !document.body.classList.contains('app-mode');
+  })(),
+
+  // Cached table rows & modal callbacks
+  wifiSurveyRows: [],
+  wifiClientSavedRows: [],
+  wifiClientAvailRows: [],
+  auditRecentRows: [],
+  printerDevRows: [],
+  confirmCallback: null,
+  renderSigs: {},
+  highlightedWifiBssid: '',
+  cmdPaletteItems: [],
+  cmdPaletteActiveIdx: 0,
+  pdfActiveTab: 'sheet',
+
+  // Job profile modal draft
+  jobProfileDraft: {
+    min_speed_mbps: 0,
+    require_poe: false,
+    expected_native_vlan: null,
+    expected_voice_vlan: null,
+    max_gateway_rtt_ms: 50.0,
+    require_ipv6: false,
+    require_ntp: false,
+  },
+
+  // Speed history (persisted per session across tabs)
+  speedRunHistory: (() => {
+    try {
+      const raw = sessionStorage.getItem('jt_speed_history');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  })(),
+
+  // WebSocket & serial streaming state
+  wsRetryDelayMs: 1000,
+  wsReconnectTimer: null,
+  serialWs: null,
+  serialTextBuf: '',
+  serialFlushScheduled: false,
+};
+
+// Cross-module coordinator hooks wired by static/app.js
+export const H = {
+  nav: () => {},
+  renderActiveView: () => {},
+  renderSnapshot: () => {},
+  connectWs: () => {},
+  checkAuthStatus: async () => ({ authenticated: true }),
+  openAuthPinModal: () => {},
+  promptJoinSsid: () => {},
+  refreshNicsNow: () => {},
+  refreshWifiClientNow: () => {},
+  refreshSerialPorts: () => {},
+  renderSysNetCalPane: () => {},
+  applyPentestTheme: () => {},
+  openHostModal: () => {},
+  toggleBlink: () => {},
+  quickSavePort: () => {},
+  runTdrPulse: () => {},
+  runAutotestNow: () => {},
+  runSpeedTestNow: () => {},
+  setDiagTab: () => {},
+  setLinkTab: () => {},
+  setSecTab: () => {},
+  setSwTab: () => {},
+};
+
+const params = new URLSearchParams(window.location.search);
+if (params.get('kiosk') === '1') {
+  document.body.classList.add('kiosk-mode');
+} else if (params.get('mode') === 'app' || params.get('mode') === 'fluid') {
+  document.body.classList.add('app-mode');
+}
+
+export const WIFI_PALETTE = ['#f59e0b', '#4ade80', '#fb7185', '#a78bfa', '#38bdf8', '#fb923c', '#e879f9', '#2dd4bf'];
+
+export function signalColor(dbm) {
+  if (dbm >= -60) return '#4ade80';
+  if (dbm >= -72) return '#facc15';
+  return '#f87171';
+}
+
+export function signalQualityLabel(dbm) {
+  if (dbm === null || dbm === undefined) return '—';
+  if (dbm >= -55) return 'EXCELLENT';
+  if (dbm >= -67) return 'GOOD';
+  if (dbm >= -78) return 'FAIR';
+  return 'WEAK';
+}
+
+export function getScanPageSize() {
+  return (document.body.classList.contains('app-mode') && window.innerHeight >= 650) ? 12 : 6;
+}
+
+export function sizeCanvasForDpr(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(200, Math.round(rect.width || canvas.clientWidth || parseInt(canvas.getAttribute('width') || '692', 10)));
+  const h = Math.max(110, Math.round(rect.height || canvas.clientHeight || parseInt(canvas.getAttribute('height') || '190', 10)));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const bw = Math.round(w * dpr);
+  const bh = Math.round(h * dpr);
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+export function copyToClipboard(text, label = 'Copied') {
+  const val = String(text || '').trim();
+  if (!val || val === '—') {
+    showToast('Nothing to copy yet', 'warn');
+    return;
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(val).then(
+      () => showToast(`${label}: ${val}`, 'ok', 2000),
+      () => showToast(`${label}: ${val}`, 'info', 2200)
+    );
+  } else {
+    showToast(`${label}: ${val}`, 'info', 2200);
+  }
+}
+
+export function hasChanged(key, obj) {
+  const sig = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  if (S.renderSigs[key] === sig) return false;
+  S.renderSigs[key] = sig;
+  return true;
+}
+
+export function setQrSrc(imgEl, uri) {
+  if (!imgEl || !uri) return;
+  if (imgEl.dataset.qr !== uri) {
+    imgEl.dataset.qr = uri;
+    imgEl.src = uri;
+  }
+}
+
+export function showToast(message, type = 'info', durationMs = 2800) {
+  const host = document.getElementById('toast-host');
+  if (!host || !message) return;
+  const el = document.createElement('div');
+  const cls = type === 'ok' ? 'toast-ok' : (type === 'warn' ? 'toast-warn' : (type === 'err' ? 'toast-err' : ''));
+  el.className = `jt-toast ${cls}`;
+  el.textContent = String(message);
+  host.appendChild(el);
+  while (host.children.length > 3) {
+    host.removeChild(host.firstChild);
+  }
+  setTimeout(() => {
+    if (el.parentNode) el.parentNode.removeChild(el);
+  }, durationMs);
+}
+
+export function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function setVerdictClass(el, verdict) {
+  if (!el) return;
+  el.classList.remove('verdict-pass', 'verdict-warn', 'verdict-fail');
+  if (verdict === 'PASS') el.classList.add('verdict-pass');
+  else if (verdict === 'WARN' || verdict === 'UNPATCHED' || verdict === 'TESTING' || verdict === 'NOT_RUN' || verdict === 'WAIT' || verdict === 'WAITING') el.classList.add('verdict-warn');
+  else el.classList.add('verdict-fail');
+}
+
+export function openConfirmModal({ title, message, confirmText = 'Confirm', danger = true, onConfirm }) {
+  S.confirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
+  const titleEl = document.getElementById('confirm-title');
+  const msgEl = document.getElementById('confirm-msg');
+  const okBtn = document.getElementById('confirm-ok-btn');
+  const dlg = document.getElementById('confirm-dialog');
+  if (titleEl) titleEl.textContent = title || 'CONFIRM ACTION';
+  if (msgEl) msgEl.textContent = message || '';
+  if (okBtn) {
+    okBtn.textContent = confirmText;
+    okBtn.className = 'sys-btn confirm-btn ' + (danger ? 'sys-danger' : 'active');
+  }
+  if (dlg) dlg.classList.toggle('pt-gate-dialog', Boolean(danger));
+  const modal = document.getElementById('confirm-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+export function closeConfirmModal() {
+  S.confirmCallback = null;
+  const modal = document.getElementById('confirm-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+export function acceptConfirmModal() {
+  const cb = S.confirmCallback;
+  closeConfirmModal();
+  if (cb) cb();
+}
+
+export function recordSpeedRunHistory(spd) {
+  if (!spd || spd.running || !spd.download_mbps || !spd.completed_at) return;
+  const iface = spd.egress_iface || 'auto';
+  const key = `${spd.completed_at}|${iface}|${spd.download_mbps}`;
+  if (!S.speedRunHistory.some(r => r.key === key)) {
+    S.speedRunHistory.unshift({
+      key,
+      iface,
+      time: spd.completed_at,
+      dl: spd.download_mbps,
+      ul: spd.upload_mbps ?? '?',
+      grade: spd.bufferbloat_grade || '—'
+    });
+    S.speedRunHistory = S.speedRunHistory.slice(0, 4);
+    try { sessionStorage.setItem('jt_speed_history', JSON.stringify(S.speedRunHistory)); } catch (_) {}
+  }
+}
+
+export async function apiPost(path, body = {}) {
+  try {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (res.status === 401) {
+      H.openAuthPinModal('Session locked — enter PIN to continue');
+      return null;
+    }
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.link) H.renderSnapshot(data);
+      return data;
+    }
+    const errPayload = await res.json().catch(() => ({}));
+    showToast(errPayload.detail || `Request failed (${res.status})`, 'err');
+  } catch (_) {
+    showToast('Connection error — check network link', 'err');
+  }
+  return null;
+}

@@ -187,7 +187,12 @@ def test_broadcast_drops_stalled_ws_without_blocking_healthy_clients():
 
 
 def test_frontend_phase2_optimizations_present():
-    app_js = (BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")
+    js_parts = [(BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")]
+    js_dir = BASE_DIR / "static" / "js"
+    if js_dir.is_dir():
+        for p in sorted(js_dir.glob("*.js")):
+            js_parts.append(p.read_text(encoding="utf-8"))
+    app_js = "\n".join(js_parts)
     index_html = (BASE_DIR / "static" / "index.html").read_text(encoding="utf-8")
     style_css = (BASE_DIR / "static" / "style.css").read_text(encoding="utf-8")
 

@@ -28,6 +28,20 @@ class PhyWiringState(BaseModel):
     summary: str = "Waiting for link or TDR pulse"
 
 
+class SfpDomState(BaseModel):
+    supported: bool = False
+    present: bool = False
+    vendor: str = "—"
+    part_number: str = "—"
+    transceiver_type: str = "—"
+    wavelength_nm: Optional[float] = None
+    temp_c: Optional[float] = None
+    voltage_v: Optional[float] = None
+    tx_power_dbm: Optional[float] = None
+    rx_power_dbm: Optional[float] = None
+    status: str = "N/A"  # "OK" | "WARN" | "ALARM" | "N/A"
+
+
 class LinkTelemetry(BaseModel):
     iface: str = "eth0"
     carrier_up: bool = False
@@ -44,6 +58,7 @@ class LinkTelemetry(BaseModel):
     rx_packets: int = 0
     tx_packets: int = 0
     phy_wiring: PhyWiringState = Field(default_factory=PhyWiringState)
+    sfp_dom: SfpDomState = Field(default_factory=SfpDomState)
 
 
 class PoeTelemetry(BaseModel):
@@ -85,6 +100,7 @@ class L3Connectivity(BaseModel):
     ipv4_address: str = "—"
     subnet_cidr: str = "—"
     dhcp_status: str = "Waiting"
+    dhcp_dora_ms: Optional[float] = None
     gateway_ip: str = "—"
     gateway_ping_ms: Optional[float] = None
     dns_server: str = "—"
@@ -92,6 +108,12 @@ class L3Connectivity(BaseModel):
     internet_ok: bool = False
     http_probe_ms: Optional[float] = None
     captive_portal: bool = False
+    ipv6_global: str = "—"
+    ipv6_gateway: str = "—"
+    ipv6_slaac_ok: bool = False
+    ntp_ok: bool = False
+    ntp_rtt_ms: Optional[float] = None
+    ntp_server: str = "—"
 
 
 class BlinkState(BaseModel):
@@ -331,6 +353,18 @@ class PcapCaptureState(BaseModel):
     packets_captured: int = 0
     size_bytes: int = 0
     completed_at: Optional[str] = None
+    filter_preset: str = "all"
+    filter_label: str = "Full Capture"
+
+
+class AutoTestJobProfile(BaseModel):
+    min_speed_mbps: int = 0
+    require_poe: bool = False
+    expected_native_vlan: Optional[int] = None
+    expected_voice_vlan: Optional[int] = None
+    max_gateway_rtt_ms: float = 50.0
+    require_ipv6: bool = False
+    require_ntp: bool = False
 
 
 class AuditJobSummary(BaseModel):
@@ -338,6 +372,7 @@ class AuditJobSummary(BaseModel):
     count: int = 0
     prefix: str = "W"
     next_drop: int = 1
+    profile: AutoTestJobProfile = Field(default_factory=AutoTestJobProfile)
 
 
 class AuditPortalState(BaseModel):
@@ -358,6 +393,7 @@ class AuditPortalState(BaseModel):
     pcap: PcapCaptureState = Field(default_factory=PcapCaptureState)
     recent_ports: List[SavedWallPort] = Field(default_factory=list)
     jobs: List[AuditJobSummary] = Field(default_factory=list)
+    profile: AutoTestJobProfile = Field(default_factory=AutoTestJobProfile)
 
 
 # ==========================================
@@ -384,6 +420,7 @@ class AutoTestState(BaseModel):
     duration_s: float = 0.0
     last_run_at: Optional[str] = None
     steps: List[AutoTestStep] = Field(default_factory=list)
+    job_profile: AutoTestJobProfile = Field(default_factory=AutoTestJobProfile)
 
 
 class PingSample(BaseModel):
@@ -627,6 +664,7 @@ class SnmpSwitchState(BaseModel):
     if_out_errors: Optional[int] = None
     poe_budget_w: Optional[float] = None
     poe_draw_w: Optional[float] = None
+    walk_method: str = "GETBULK"
     error: str = ""
 
 

@@ -2,6 +2,7 @@ import ipaddress
 import os
 import re
 import subprocess
+import time
 from typing import Callable, Optional, Tuple
 
 from .models import StaticIpState
@@ -139,6 +140,7 @@ class StaticIpv4Manager:
     def __init__(self, on_change: Optional[Callable[[], None]] = None) -> None:
         self._on_change = on_change or (lambda: None)
         self.state = StaticIpState()
+        self.last_dora_ms: Optional[float] = None
 
     def snapshot(self) -> StaticIpState:
         return self.state.model_copy(deep=True)
@@ -283,3 +285,52 @@ class StaticIpv4Manager:
         )
         self._on_change()
         return self.snapshot()
+
+    def renew_dhcp(self, iface: str, demo_mode: bool = False) -> Tuple[StaticIpState, float]:
+        """Trigger a DHCP lease renewal on `iface` and measure DORA turnaround in ms."""
+        clean_if = validate_wired_iface(iface)
+        if demo_mode or os.name == "nt":
+            dora_ms = 142.4
+            self.last_dora_ms = dora_ms
+            self.state = StaticIpState(
+                iface=clean_if,
+                mode="dhcp",
+                ip_cidr="",
+                gateway="",
+                dns="",
+                status=f"DHCP Renewed ({dora_ms} ms)",
+                error="",
+            )
+            self._on_change()
+            return self.snapshot(), dora_ms
+
+        t0 = time.perf_counter()
+        rc, msg = _run_nmcli(["nmcli", "dev", "reapply", clean_if], timeout=10.0)
+        if rc != 0 and _is_nm_unmanaged_error(msg):
+            ok_fb, msg_fb = _revert_dhcp_iproute2(clean_if)
+            if not ok_fb:
+                self.state = self.state.model_copy(
+                    update={"iface": clean_if, "error": msg_fb or msg or f"DHCP renew failed ({rc})"}
+                )
+                self._on_change()
+                raise RuntimeError(self.state.error)
+        elif rc != 0:
+            self.state = self.state.model_copy(
+                update={"iface": clean_if, "error": msg or f"DHCP renew failed ({rc})"}
+            )
+            self._on_change()
+            raise RuntimeError(self.state.error)
+
+        dora_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        self.last_dora_ms = dora_ms
+        self.state = StaticIpState(
+            iface=clean_if,
+            mode="dhcp",
+            ip_cidr="",
+            gateway="",
+            dns="",
+            status=f"DHCP Renewed ({dora_ms} ms)",
+            error="",
+        )
+        self._on_change()
+        return self.snapshot(), dora_ms

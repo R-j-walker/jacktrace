@@ -15,6 +15,7 @@ from .models import (
     L3Connectivity,
     LinkTelemetry,
     PoeTelemetry,
+    SfpDomState,
     StressTestResult,
     SwitchNeighbor,
     VlanAndNacTelemetry,
@@ -55,6 +56,89 @@ def _read_sysfs_int(iface: str, leaf: str, default: int = 0) -> int:
         return int(raw)
     except ValueError:
         return default
+
+
+_SFP_DOM_CACHE: Dict[str, Tuple[float, SfpDomState]] = {}
+_NTP_CACHE: Dict[Tuple[str, str], Tuple[float, Tuple[bool, Optional[float], str]]] = {}
+
+
+def invalidate_sfp_dom_cache() -> None:
+    _SFP_DOM_CACHE.clear()
+
+
+def parse_ethtool_module_dom(text: str) -> SfpDomState:
+    """Parse `ethtool -m <iface>` SFP/SFP+ DOM output into SfpDomState."""
+    if not text or "not supported" in text.lower() or "no such device" in text.lower():
+        return SfpDomState()
+
+    def _m_str(pat: str) -> str:
+        m = re.search(pat, text, re.IGNORECASE | re.MULTILINE)
+        return m.group(1).strip() if m else "—"
+
+    def _m_float(pat: str) -> Optional[float]:
+        m = re.search(pat, text, re.IGNORECASE | re.MULTILINE)
+        if not m:
+            return None
+        try:
+            return round(float(m.group(1)), 2)
+        except ValueError:
+            return None
+
+    vendor = _m_str(r"^\s*Vendor name\s*:\s*(.+)$")
+    part_no = _m_str(r"^\s*Vendor PN\s*:\s*(.+)$")
+    xcvr = _m_str(r"^\s*Transceiver type\s*:\s*(.+)$")
+    wl_nm = _m_float(r"^\s*Laser wavelength\s*:\s*([\d.]+)\s*nm")
+    temp_c = _m_float(r"^\s*Module temperature\s*:\s*([+-]?[\d.]+)\s*degrees C")
+    volt_v = _m_float(r"^\s*Module voltage\s*:\s*([\d.]+)\s*V")
+    tx_dbm = _m_float(r"^\s*Laser output power\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
+    rx_dbm = _m_float(r"^\s*Receiver signal average optical power\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
+
+    has_data = (
+        vendor != "—"
+        or part_no != "—"
+        or tx_dbm is not None
+        or rx_dbm is not None
+        or temp_c is not None
+    )
+    if not has_data:
+        return SfpDomState()
+
+    status = "OK"
+    if (rx_dbm is not None and rx_dbm < -24.0) or (temp_c is not None and temp_c > 75.0):
+        status = "ALARM"
+    elif (rx_dbm is not None and rx_dbm < -18.0) or (temp_c is not None and temp_c > 65.0):
+        status = "WARN"
+
+    return SfpDomState(
+        supported=True,
+        present=True,
+        vendor=vendor,
+        part_number=part_no,
+        transceiver_type=xcvr,
+        wavelength_nm=wl_nm,
+        temp_c=temp_c,
+        voltage_v=volt_v,
+        tx_power_dbm=tx_dbm,
+        rx_power_dbm=rx_dbm,
+        status=status,
+    )
+
+
+def read_sfp_dom(iface: str, force: bool = False) -> SfpDomState:
+    """Read SFP/SFP+ DOM optics telemetry with 10s per-interface caching."""
+    if os.name == "nt" or not iface:
+        return SfpDomState()
+    now_m = time.monotonic()
+    cached = _SFP_DOM_CACHE.get(iface)
+    if not force and cached and (now_m - cached[0]) < 10.0:
+        return cached[1].model_copy(deep=True)
+
+    rc, out = _run_cmd(["ethtool", "-m", iface], timeout=2.0)
+    if rc != 0 and not out:
+        rc, out = _run_cmd(["sudo", "-n", "ethtool", "-m", iface], timeout=2.0)
+    dom = parse_ethtool_module_dom(out) if rc == 0 else SfpDomState()
+    _SFP_DOM_CACHE[iface] = (now_m, dom)
+    return dom.model_copy(deep=True)
 
 
 def parse_ethtool_output(text: str) -> dict:
@@ -188,6 +272,7 @@ def read_link_telemetry(iface: str) -> LinkTelemetry:
         ethtool_mdix=parsed.get("mdix_state", "Unknown"),
         ethtool_ms=parsed.get("master_slave", "Unknown"),
     )
+    sfp_dom = read_sfp_dom(iface) if carrier_up else SfpDomState()
 
     return LinkTelemetry(
         iface=iface,
@@ -205,6 +290,7 @@ def read_link_telemetry(iface: str) -> LinkTelemetry:
         rx_packets=rx_pkts,
         tx_packets=tx_pkts,
         phy_wiring=phy_wiring,
+        sfp_dom=sfp_dom,
     )
 
 
@@ -703,6 +789,83 @@ def _probe_http_204_via_iface(
         return False, None, False
 
 
+def _probe_ipv6_slaac(iface: str) -> Tuple[str, str, bool]:
+    """Query global IPv6 address (SLAAC/DHCPv6) and default IPv6 router on `iface`."""
+    if os.name == "nt" or not iface:
+        return "—", "—", False
+
+    ipv6_global = "—"
+    ipv6_gw = "—"
+
+    rc, out = _run_cmd(["ip", "-j", "-6", "addr", "show", "dev", iface, "scope", "global"], timeout=1.5)
+    if rc == 0 and out:
+        try:
+            arr = json.loads(out)
+            for item in arr:
+                for ai in item.get("addr_info", []):
+                    local = ai.get("local", "")
+                    plen = ai.get("prefixlen", 64)
+                    if local and not local.lower().startswith("fe80:"):
+                        ipv6_global = f"{local}/{plen}"
+                        break
+                if ipv6_global != "—":
+                    break
+        except (json.JSONDecodeError, TypeError, ValueError):
+            pass
+
+    rc_r, rout = _run_cmd(["ip", "-j", "-6", "route", "show", "default", "dev", iface], timeout=1.5)
+    if rc_r == 0 and rout:
+        try:
+            routes = json.loads(rout)
+            for r in routes:
+                if r.get("gateway"):
+                    ipv6_gw = r["gateway"]
+                    break
+        except (json.JSONDecodeError, TypeError, ValueError):
+            pass
+
+    return ipv6_global, ipv6_gw, (ipv6_global != "—")
+
+
+def _probe_ntp_via_iface(
+    iface: str,
+    dns_server: str,
+    ntp_host: str = "pool.ntp.org",
+    timeout: float = 1.2,
+) -> Tuple[bool, Optional[float], str]:
+    """Send a minimal SNTPv3 UDP/123 probe bound to `iface` to verify NTP reachability."""
+    target_ip: Optional[str] = None
+    try:
+        ipaddress.IPv4Address(ntp_host)
+        target_ip = ntp_host
+    except ValueError:
+        _, target_ip = _resolve_dns_via_iface(ntp_host, dns_server, iface, timeout=min(1.0, timeout))
+        if not target_ip and os.name == "nt":
+            try:
+                target_ip = socket.gethostbyname(ntp_host)
+            except OSError:
+                target_ip = None
+
+    if not target_ip:
+        return False, None, ntp_host
+
+    pkt = b"\x1b" + b"\x00" * 47  # LI=0, VN=3, Mode=3 (Client)
+    t0 = time.perf_counter()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            if os.name != "nt" and not _bind_sock_to_iface(sock, iface):
+                return False, None, ntp_host
+            sock.sendto(pkt, (target_ip, 123))
+            resp, _ = sock.recvfrom(128)
+            if len(resp) >= 48 and (resp[0] & 0x07) == 4 and 1 <= resp[1] <= 15:
+                rtt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                return True, rtt_ms, ntp_host
+    except OSError:
+        pass
+    return False, None, ntp_host
+
+
 def probe_l3_connectivity(iface: str, carrier_up: bool) -> L3Connectivity:
     if not carrier_up:
         return L3Connectivity(dhcp_status="Link Down")
@@ -770,11 +933,23 @@ def probe_l3_connectivity(iface: str, carrier_up: bool) -> L3Connectivity:
     internet_ok = False
     http_ms: Optional[float] = None
     captive = False
+    ipv6_global, ipv6_gw, ipv6_slaac_ok = _probe_ipv6_slaac(iface)
+    ntp_ok = False
+    ntp_rtt_ms: Optional[float] = None
+    ntp_server = "—"
 
     if ipv4 != "—" and not ipv4.startswith("169.254."):
         if os.name != "nt":
             dns_ms, _ = _resolve_dns_via_iface("one.one.one.one", dns_srv, iface, timeout=1.5)
             internet_ok, http_ms, captive = _probe_http_204_via_iface(iface, dns_srv, timeout=1.8)
+            cache_k = (iface, ipv4)
+            now_m = time.monotonic()
+            cached_ntp = _NTP_CACHE.get(cache_k)
+            if cached_ntp and (now_m - cached_ntp[0]) < 30.0:
+                ntp_ok, ntp_rtt_ms, ntp_server = cached_ntp[1]
+            else:
+                ntp_ok, ntp_rtt_ms, ntp_server = _probe_ntp_via_iface(iface, dns_srv, timeout=1.2)
+                _NTP_CACHE[cache_k] = (now_m, (ntp_ok, ntp_rtt_ms, ntp_server))
         else:
             t0 = time.perf_counter()
             try:
@@ -809,6 +984,12 @@ def probe_l3_connectivity(iface: str, carrier_up: bool) -> L3Connectivity:
         internet_ok=internet_ok,
         http_probe_ms=http_ms,
         captive_portal=captive,
+        ipv6_global=ipv6_global,
+        ipv6_gateway=ipv6_gw,
+        ipv6_slaac_ok=ipv6_slaac_ok,
+        ntp_ok=ntp_ok,
+        ntp_rtt_ms=ntp_rtt_ms,
+        ntp_server=ntp_server,
     )
 
 

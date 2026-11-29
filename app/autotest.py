@@ -1,11 +1,13 @@
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 
 from .models import (
+    AutoTestJobProfile,
     AutoTestState,
     AutoTestStep,
     L3Connectivity,
     LinkTelemetry,
+    PoeTelemetry,
     SecurityReportState,
     SwitchNeighbor,
     TdrReportState,
@@ -23,9 +25,12 @@ def evaluate_autotest(
     profile: str = "standard",
     auto_log: bool = False,
     duration_s: float = 0.0,
+    poe: Optional[PoeTelemetry] = None,
+    job_profile: Optional[AutoTestJobProfile] = None,
 ) -> AutoTestState:
     """Evaluate all 7 AutoTest stages into a unified pass/warn/fail checklist."""
     norm_profile = "lan_only" if profile == "lan_only" else "standard"
+    jp = job_profile or AutoTestJobProfile()
     steps: List[AutoTestStep] = []
 
     # 1. Physical Link
@@ -37,6 +42,16 @@ def evaluate_autotest(
                 status="FAIL",
                 value="Link Down",
                 detail=link.pair_diagnostic_note,
+            )
+        )
+    elif jp.min_speed_mbps > 0 and (link.speed_mbps or 0) < jp.min_speed_mbps:
+        steps.append(
+            AutoTestStep(
+                key="link",
+                label="Physical Link",
+                status="FAIL",
+                value=f"{link.speed_mbps or 0} Mbps {link.duplex}",
+                detail=f"Speed {link.speed_mbps or 0} Mbps below job spec ({jp.min_speed_mbps} Mbps)",
             )
         )
     elif link.pair_downshift_suspected or tdr.overall_verdict == "FAIL":
@@ -72,7 +87,7 @@ def evaluate_autotest(
             )
         )
 
-    # 2. Switch ID (LLDP / CDP)
+    # 2. Switch ID (LLDP / CDP / PoE / VLAN Spec)
     if not link.carrier_up:
         steps.append(
             AutoTestStep(
@@ -81,6 +96,36 @@ def evaluate_autotest(
                 status="WAIT",
                 value="No Carrier",
                 detail="Plug into live switch port",
+            )
+        )
+    elif jp.require_poe and poe is not None and not poe.enabled:
+        steps.append(
+            AutoTestStep(
+                key="switch",
+                label="Switch ID (LLDP/CDP)",
+                status="FAIL",
+                value=f"{switch.switch_name} • {switch.port_id}" if switch.detected else "No PoE",
+                detail="Job spec requires PoE (none detected)",
+            )
+        )
+    elif jp.expected_native_vlan is not None and vlan.native_vlan != jp.expected_native_vlan:
+        steps.append(
+            AutoTestStep(
+                key="switch",
+                label="Switch ID (LLDP/CDP)",
+                status="FAIL",
+                value=f"VLAN {vlan.native_vlan if vlan.native_vlan is not None else '—'}",
+                detail=f"Native VLAN {vlan.native_vlan if vlan.native_vlan is not None else 'none'} != expected {jp.expected_native_vlan}",
+            )
+        )
+    elif jp.expected_voice_vlan is not None and vlan.voice_vlan != jp.expected_voice_vlan:
+        steps.append(
+            AutoTestStep(
+                key="switch",
+                label="Switch ID (LLDP/CDP)",
+                status="WARN",
+                value=f"VoIP VLAN {vlan.voice_vlan if vlan.voice_vlan is not None else '—'}",
+                detail=f"Voice VLAN {vlan.voice_vlan if vlan.voice_vlan is not None else 'none'} != expected {jp.expected_voice_vlan}",
             )
         )
     elif switch.detected:
@@ -105,7 +150,7 @@ def evaluate_autotest(
             )
         )
 
-    # 3. IPv4 / DHCP
+    # 3. IPv4 / DHCP (+ IPv6 SLAAC check)
     if not link.carrier_up:
         steps.append(
             AutoTestStep(
@@ -126,18 +171,31 @@ def evaluate_autotest(
                 detail=l3.dhcp_status or "No DHCP lease acquired",
             )
         )
+    elif jp.require_ipv6 and not l3.ipv6_slaac_ok:
+        steps.append(
+            AutoTestStep(
+                key="dhcp",
+                label="IPv4 / DHCP",
+                status="WARN",
+                value=l3.subnet_cidr if l3.subnet_cidr != "—" else l3.ipv4_address,
+                detail="Job spec requires IPv6 SLAAC (not detected)",
+            )
+        )
     else:
+        dora_txt = f" • DORA {l3.dhcp_dora_ms}ms" if l3.dhcp_dora_ms is not None else ""
+        v6_txt = f" • IPv6 SLAAC" if l3.ipv6_slaac_ok else ""
         steps.append(
             AutoTestStep(
                 key="dhcp",
                 label="IPv4 / DHCP",
                 status="PASS",
                 value=l3.subnet_cidr if l3.subnet_cidr != "—" else l3.ipv4_address,
-                detail=l3.dhcp_status,
+                detail=f"{l3.dhcp_status}{dora_txt}{v6_txt}",
             )
         )
 
     # 4. Default Gateway
+    max_gw_ms = max(1.0, float(jp.max_gateway_rtt_ms or 50.0))
     if not link.carrier_up:
         steps.append(
             AutoTestStep(
@@ -158,14 +216,14 @@ def evaluate_autotest(
                 detail="Gateway did not respond to ICMP ping",
             )
         )
-    elif l3.gateway_ping_ms > 50.0:
+    elif l3.gateway_ping_ms > max_gw_ms:
         steps.append(
             AutoTestStep(
                 key="gateway",
                 label="Default Gateway",
                 status="WARN",
                 value=f"{l3.gateway_ip} ({l3.gateway_ping_ms}ms)",
-                detail="High local gateway latency (> 50ms)",
+                detail=f"High local gateway latency (> {max_gw_ms:g}ms)",
             )
         )
     else:
@@ -262,14 +320,25 @@ def evaluate_autotest(
                 detail="WAN HTTP 204 reachability check failed",
             )
         )
+    elif jp.require_ntp and not l3.ntp_ok:
+        steps.append(
+            AutoTestStep(
+                key="wan",
+                label="Internet & Portal",
+                status="WARN",
+                value=f"204 OK ({l3.http_probe_ms}ms)",
+                detail="Internet OK, but NTP (UDP/123) unreachable",
+            )
+        )
     else:
+        ntp_txt = f" • NTP {l3.ntp_rtt_ms}ms" if l3.ntp_ok and l3.ntp_rtt_ms is not None else ""
         steps.append(
             AutoTestStep(
                 key="wan",
                 label="Internet & Portal",
                 status="PASS",
                 value=f"204 OK ({l3.http_probe_ms}ms)",
-                detail="Clean Internet egress without portal",
+                detail=f"Clean Internet egress without portal{ntp_txt}",
             )
         )
 
@@ -353,4 +422,5 @@ def evaluate_autotest(
         duration_s=round(duration_s, 1),
         last_run_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
         steps=steps,
+        job_profile=jp,
     )

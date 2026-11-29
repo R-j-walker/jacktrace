@@ -212,7 +212,12 @@ def test_lan_auth_middleware_and_ws_origin_guard(tmp_path: Path):
 
 def test_frontend_phase1_fixes_present():
     root = Path(__file__).resolve().parent.parent
-    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    js_parts = [(root / "static" / "app.js").read_text(encoding="utf-8")]
+    js_dir = root / "static" / "js"
+    if js_dir.is_dir():
+        for p in sorted(js_dir.glob("*.js")):
+            js_parts.append(p.read_text(encoding="utf-8"))
+    app_js = "\n".join(js_parts)
     style_css = (root / "static" / "style.css").read_text(encoding="utf-8")
 
     assert ".replace(/'/g, '&#39;')" in app_js
