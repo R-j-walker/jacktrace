@@ -1,0 +1,2 @@
+# Enable Cisco CDP (-c), Extreme EDP (-e), Foundry FDP (-f), Nortel SONMP (-s)
+DAEMON_ARGS="-c -e -f -s"

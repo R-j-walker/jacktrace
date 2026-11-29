@@ -162,3 +162,30 @@ def test_tdr_unsupported_capability_sets_non_tdr_state(monkeypatch):
     assert caps.supports_tdr is False
     assert caps.supports_live_flip is True
     assert caps.has_battery is True
+
+
+def test_live_iso_build_config_and_github_workflow():
+    root = Path(__file__).resolve().parent.parent
+    lf_files = [
+        root / "os-image" / "build.sh",
+        root / "os-image" / "config" / "package-lists" / "jacktrace.list.chroot",
+        root / "os-image" / "config" / "hooks" / "live" / "01-jacktrace-setup.hook.chroot",
+        root / "os-image" / "config" / "hooks" / "live" / "90-jacktrace-grub.hook.binary",
+        root / "os-image" / "config" / "includes.chroot" / "usr" / "local" / "bin" / "jacktrace-kiosk-pre",
+        root / "os-image" / "config" / "includes.chroot" / "usr" / "local" / "bin" / "jacktrace-kiosk-launch",
+        root / ".github" / "workflows" / "build-iso.yml",
+    ]
+    for path in lf_files:
+        assert path.is_file(), f"Missing {path}"
+        assert b"\r\n" not in path.read_bytes(), f"CRLF found in {path}"
+
+    unit_txt = (
+        root / "os-image" / "config" / "includes.chroot" / "etc" / "systemd" / "system" / "pi-nettester.service"
+    ).read_text(encoding="utf-8")
+    assert "NETTESTER_IFACE=" not in unit_txt
+    assert "NETTESTER_WIFI_IFACE=" not in unit_txt
+
+    wf_txt = (root / ".github" / "workflows" / "build-iso.yml").read_text(encoding="utf-8")
+    assert "debian:trixie" in wf_txt
+    assert "workflow_dispatch:" in wf_txt
+    assert "gh release" in wf_txt

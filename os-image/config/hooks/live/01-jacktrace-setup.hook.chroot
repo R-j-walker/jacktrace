@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/sbin:/sbin:${PATH}"
+
+echo "jacktrace-live" >/etc/hostname
+if ! grep -q "jacktrace-live" /etc/hosts 2>/dev/null; then
+  printf '127.0.1.1\tjacktrace-live\n' >>/etc/hosts
+fi
+
+# Configure UTF-8 locale if missing
+if ! locale -a 2>/dev/null | grep -qi "en_US.utf8"; then
+  sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen 2>/dev/null || true
+  locale-gen 2>/dev/null || true
+fi
+
+# Create unprivileged kiosk/console user with passwordless sudo & hardware groups
+if ! id -u jacktrace >/dev/null 2>&1; then
+  useradd -m -s /bin/bash -G sudo,video,render,input,tty,dialout,netdev,bluetooth jacktrace
+  echo "jacktrace:jacktrace" | chpasswd
+fi
+echo 'jacktrace ALL=(ALL:ALL) NOPASSWD: ALL' >/etc/sudoers.d/jacktrace
+chmod 0440 /etc/sudoers.d/jacktrace
+
+# Build Python virtualenv for JackTrace
+python3 -m venv /opt/jacktrace/.venv
+/opt/jacktrace/.venv/bin/pip install --no-cache-dir --upgrade pip -q
+/opt/jacktrace/.venv/bin/pip install --no-cache-dir -r /opt/jacktrace/requirements.txt -q
+
+mkdir -p /opt/jacktrace/data
+chown -R root:jacktrace /opt/jacktrace/data
+chmod 0775 /opt/jacktrace/data
+
+# Optional tailcat binary (amd64)
+if ! command -v tailcat >/dev/null 2>&1; then
+  TC_URL="$(curl -fsSL --max-time 10 https://api.github.com/repos/tailscale/tailcat/releases/latest 2>/dev/null \
+    | grep -Eo 'https://[^"]+linux[_-]amd64[^"]*\.tar\.gz' | head -n1 || true)"
+  if [[ -n "${TC_URL}" ]]; then
+    TMP_TC="$(mktemp -d)"
+    if curl -fsSL --max-time 25 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz" && tar -xzf "${TMP_TC}/tailcat.tgz" -C "${TMP_TC}"; then
+      TC_BIN="$(find "${TMP_TC}" -type f -name tailcat | head -n1 || true)"
+      if [[ -n "${TC_BIN}" ]]; then
+        install -m 0755 "${TC_BIN}" /usr/local/bin/tailcat
+      fi
+    fi
+    rm -rf "${TMP_TC}"
+  fi
+fi
+
+# Install 1920x1200 Matte Graphite + Safety Amber Plymouth boot splash
+THEME_DIR="/usr/share/plymouth/themes/jacktrace-x86"
+mkdir -p "${THEME_DIR}"
+SPLASH_PNG="/opt/jacktrace/branding/logos/splash_800x480.png"
+if [[ -f "${SPLASH_PNG}" ]]; then
+  python3 - <<PY
+from PIL import Image
+src = Image.open("${SPLASH_PNG}").convert("RGB")
+w, h = src.size
+corners = [src.getpixel((4, 4)), src.getpixel((w - 5, 4)), src.getpixel((4, h - 5)), src.getpixel((w - 5, h - 5))]
+bg = tuple(round(sum(c[i] for c in corners) / 4) for i in range(3))
+tw, th = 1920, 1200
+canvas = Image.new("RGB", (tw, th), bg)
+scale = min(tw / w, th / h)
+nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+resized = src.resize((nw, nh), Image.Resampling.LANCZOS)
+canvas.paste(resized, ((tw - nw) // 2, (th - nh) // 2))
+canvas.save("${THEME_DIR}/splash.png", "PNG", optimize=True)
+PY
+fi
+
+cat >"${THEME_DIR}/jacktrace-x86.plymouth" <<'EOF'
+[Plymouth Theme]
+Name=JackTrace x86
+Description=JackTrace Network Analyzer Boot Splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/jacktrace-x86
+ScriptFile=/usr/share/plymouth/themes/jacktrace-x86/jacktrace-x86.script
+EOF
+
+cat >"${THEME_DIR}/jacktrace-x86.script" <<'EOF'
+Window.SetBackgroundTopColor(0.067, 0.071, 0.078);
+Window.SetBackgroundBottomColor(0.067, 0.071, 0.078);
+
+splash_img = Image("splash.png");
+ww = Window.GetWidth();
+wh = Window.GetHeight();
+iw = splash_img.GetWidth();
+ih = splash_img.GetHeight();
+
+scale = Math.Min(ww / iw, wh / ih);
+nw = Math.Int(iw * scale);
+nh = Math.Int(ih * scale);
+scaled_img = splash_img.Scale(nw, nh);
+splash_sprite = Sprite(scaled_img);
+splash_sprite.SetPosition(Math.Int((ww - nw) / 2), Math.Int((wh - nh) / 2), 100);
+EOF
+
+if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+  plymouth-set-default-theme -R jacktrace-x86 || true
+fi
+
+# Enable JackTrace & networking services, disable boot-blocking wait-online
+systemctl enable NetworkManager.service lldpd.service seatd.service \
+  pi-nettester.service jacktrace-splash-handoff.service jacktrace-kiosk.service || true
+systemctl disable NetworkManager-wait-online.service systemd-networkd-wait-online.service 2>/dev/null || true
+
+# Clean caches to keep SquashFS lean
+rm -rf /root/.cache /tmp/* /var/lib/apt/lists/*

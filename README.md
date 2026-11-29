@@ -131,7 +131,7 @@ cd ~/jacktrace
 sudo bash scripts/setup_x86.sh --profile gpd-pocket3 --mode desktop   # or --mode kiosk
 ```
 
-See [`docs/hardware-and-setup.md`](docs/hardware-and-setup.md) for x86_64/GPD Pocket 3 details and hardware TDR caveats.
+See [`docs/hardware-and-setup.md`](docs/hardware-and-setup.md) for x86_64/GPD Pocket 3 details and hardware TDR caveats, or [`os-image/README.md`](os-image/README.md) to build a bootable **JackTrace OS Live ISO** (`amd64`).
 
 ### 3. Stream Updates from Windows PowerShell to Pi
 

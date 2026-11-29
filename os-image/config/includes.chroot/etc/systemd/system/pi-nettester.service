@@ -1,0 +1,17 @@
+[Unit]
+Description=JackTrace Live Field Network Analyzer
+After=network.target lldpd.service NetworkManager.service
+Wants=lldpd.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/jacktrace
+Environment="NETTESTER_DEMO=0"
+Environment="NETTESTER_PORT=8080"
+ExecStart=/opt/jacktrace/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

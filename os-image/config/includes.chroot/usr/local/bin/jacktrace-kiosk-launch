@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -e
+
+for _ in $(seq 1 30); do
+  if curl -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:8080/ >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+
+# Auto-detect GPD Pocket 3 (DMI product G1621-02) to rotate portrait DSI-1 panel upright
+if grep -q "G1621-02" /sys/class/dmi/id/product_name 2>/dev/null; then
+  (sleep 2 && wlr-randr --output DSI-1 --transform 270 --scale 1.5 2>/dev/null || true) &
+fi
+
+CHROME_BIN="$(command -v chromium || command -v chromium-browser)"
+rm -rf /tmp/jacktrace-chromium
+exec "${CHROME_BIN}" \
+  --kiosk \
+  --ozone-platform=wayland \
+  --touch-events=enabled \
+  --overscroll-history-navigation=0 \
+  --noerrdialogs \
+  --disable-infobars \
+  --disable-session-crashed-bubble \
+  --no-first-run \
+  --check-for-update-interval=31536000 \
+  --user-data-dir=/tmp/jacktrace-chromium \
+  "http://127.0.0.1:8080/?mode=app"

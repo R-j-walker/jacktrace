@@ -103,6 +103,7 @@ JackTrace also supports **x86_64 Linux** laptops and UMPCs — especially the **
   - Rotates the portrait-native panel (`fbcon=rotate:1 video=DSI-1:panel_orientation=right_side_up` in `/etc/default/grub.d/90-jacktrace-gpd-pocket3.cfg`, plus `wlr-randr --output DSI-1 --transform 270 --scale 1.5` in Cage kiosk mode) and applies the Goodix `GXTP7380:00 27C6:0113*` `libinput` touch matrix (`0 1 0 -1 0 1`) via `/etc/udev/rules.d/99-gpd-pocket3-touch.rules`.
   - Uses **`?mode=app`** responsive fullscreen mode (normal cursor, battery gauge in top bar, `6 GHz` Wi-Fi survey support, and hardware keyboard input inside `#kb-modal` with toggleable virtual keys).
 - **Hardware TDR Caveat:** Onboard Realtek `RTL8125` (`r8169`) and common USB NICs (`r8152`, `ax88179_178a`) do not implement Linux `ethtool --cable-test` or Broadcom MDIO diagnostics; JackTrace safely detects non-Broadcom PHYs without issuing Broadcom register writes and hides Pi-only `DSI Flip` / `OverlayFS` toggles automatically.
+- **Bootable Live USB ISO (`amd64`):** See [`os-image/README.md`](../os-image/README.md) and [`.github/workflows/build-iso.yml`](../.github/workflows/build-iso.yml) to build a standalone Debian 13 Live ISO via GitHub Actions or Docker.
 
 ---
 
