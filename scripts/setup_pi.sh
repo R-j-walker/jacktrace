@@ -33,8 +33,16 @@ EOF
 systemctl enable lldpd
 systemctl restart lldpd
 
-echo "==> [3/6] Ensuring IP forwarding is off & unplugged eth0 never stalls boot..."
+echo "==> [3/6] Ensuring IP forwarding is off, preventing dual-NIC ARP flux, & avoiding eth0 boot stalls..."
 sysctl -w net.ipv4.ip_forward=0 >/dev/null || true
+cat >/etc/sysctl.d/99-jacktrace-arp.conf <<'EOF'
+# Prevent Linux ARP flux when wired and Wi-Fi interfaces share an L2 subnet
+net.ipv4.conf.all.arp_ignore = 1
+net.ipv4.conf.default.arp_ignore = 1
+net.ipv4.conf.all.arp_announce = 2
+net.ipv4.conf.default.arp_announce = 2
+EOF
+sysctl -p /etc/sysctl.d/99-jacktrace-arp.conf >/dev/null || true
 systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
 

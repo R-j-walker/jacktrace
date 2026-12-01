@@ -117,8 +117,16 @@ EOF
 systemctl enable lldpd
 systemctl restart lldpd
 
-echo "==> [3/6] Enforcing ip_forward=0, NetworkManager wired management & fast boot..."
+echo "==> [3/6] Enforcing ip_forward=0, anti-ARP-flux sysctls, NetworkManager wired management & fast boot..."
 sysctl -w net.ipv4.ip_forward=0 >/dev/null || true
+cat >/etc/sysctl.d/99-jacktrace-arp.conf <<'EOF'
+# Prevent Linux ARP flux when wired and Wi-Fi interfaces share an L2 subnet
+net.ipv4.conf.all.arp_ignore = 1
+net.ipv4.conf.default.arp_ignore = 1
+net.ipv4.conf.all.arp_announce = 2
+net.ipv4.conf.default.arp_announce = 2
+EOF
+sysctl -p /etc/sysctl.d/99-jacktrace-arp.conf >/dev/null || true
 mkdir -p /etc/NetworkManager/conf.d
 cat >/etc/NetworkManager/conf.d/99-jacktrace-managed.conf <<'EOF'
 [ifupdown]
