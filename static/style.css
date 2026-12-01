@@ -2661,7 +2661,45 @@ body.pentest-mode .sys-btn.active { background: #dc2626; border-color: #f87171; 
 }
 .pt-tile { border-color: #352025; }
 .pt-tile:hover { border-color: #ef4444; }
+.live-proto-meta {
+  font-size: 9.5px;
+  font-family: Consolas, 'Liberation Mono', monospace;
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.sub-cell-lbl {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.foot-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-soft);
+  font-size: 9.5px;
+  font-family: Consolas, 'Liberation Mono', monospace;
+  flex-shrink: 0;
+}
+
 .pt-foot-strip { border-color: #4c1d24; background: #191214; }
+body.sunlight-mode .pt-foot-strip {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #475569;
+}
 
 .tc-grid {
   display: grid;

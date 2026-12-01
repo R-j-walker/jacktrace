@@ -789,38 +789,78 @@ def _bind_sock_to_iface(sock: socket.socket, iface: str) -> bool:
     return True
 
 
+def _detect_iface_dns(iface: str) -> str:
+    """Resolve an interface-scoped routable IPv4 DNS server, skipping loopback resolvers (e.g. 127.0.0.53)."""
+    if os.name != "nt" and iface:
+        rc, nm_out = _run_cmd(["nmcli", "-t", "-f", "IP4.DNS", "dev", "show", iface], timeout=1.5)
+        if rc == 0 and nm_out:
+            for line in nm_out.splitlines():
+                if ":" in line:
+                    cand = line.split(":", 1)[1].strip()
+                else:
+                    cand = line.strip()
+                try:
+                    ip_obj = ipaddress.ip_address(cand)
+                    if ip_obj.version == 4 and not ip_obj.is_loopback and not ip_obj.is_unspecified:
+                        return str(ip_obj)
+                except ValueError:
+                    continue
+
+    if os.path.exists("/etc/resolv.conf"):
+        try:
+            with open("/etc/resolv.conf", "r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("nameserver"):
+                        parts = line.split()
+                        if len(parts) >= 2:
+                            try:
+                                ip_obj = ipaddress.ip_address(parts[1].strip())
+                                if not ip_obj.is_loopback and not ip_obj.is_unspecified:
+                                    return str(ip_obj)
+                            except ValueError:
+                                continue
+        except OSError:
+            pass
+    return "—"
+
+
 def _resolve_dns_via_iface(
     hostname: str,
     dns_server: str,
     iface: str,
     timeout: float = 1.5,
 ) -> Tuple[Optional[float], Optional[str]]:
-    """Resolve `hostname` over UDP/53 bound explicitly to `iface` so Wi-Fi never pollutes Ethernet tests."""
-    target_dns = "1.1.1.1"
+    """Resolve `hostname` over UDP/53 bound explicitly to `iface`, with 1.1.1.1 fallback."""
+    candidates: List[str] = []
     try:
         addr_obj = ipaddress.ip_address((dns_server or "").strip())
-        if addr_obj.version == 4:
-            target_dns = str(addr_obj)
+        if addr_obj.version == 4 and not addr_obj.is_loopback and not addr_obj.is_unspecified:
+            candidates.append(str(addr_obj))
     except ValueError:
         pass
+    if "1.1.1.1" not in candidates:
+        candidates.append("1.1.1.1")
 
-    txid = random.randint(1, 65534)
-    pkt = _build_dns_a_query(hostname, txid)
-    t0 = time.perf_counter()
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(timeout)
-            if not _bind_sock_to_iface(sock, iface):
-                # Non-root Linux fallback without SO_BINDTODEVICE
-                socket.getaddrinfo(hostname, 80, socket.AF_INET)
-                return round((time.perf_counter() - t0) * 1000.0, 1), None
-            sock.sendto(pkt, (target_dns, 53))
-            resp, _ = sock.recvfrom(1024)
-            ip_ans = _parse_dns_a_response(resp, txid)
-            if ip_ans:
-                return round((time.perf_counter() - t0) * 1000.0, 1), ip_ans
-    except OSError:
-        pass
+    for idx, target_dns in enumerate(candidates):
+        per_timeout = timeout if idx == 0 else min(1.0, timeout)
+        txid = random.randint(1, 65534)
+        pkt = _build_dns_a_query(hostname, txid)
+        t0 = time.perf_counter()
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(per_timeout)
+                if not _bind_sock_to_iface(sock, iface):
+                    # Non-root Linux fallback without SO_BINDTODEVICE
+                    socket.getaddrinfo(hostname, 80, socket.AF_INET)
+                    return round((time.perf_counter() - t0) * 1000.0, 1), None
+                sock.sendto(pkt, (target_dns, 53))
+                resp, _ = sock.recvfrom(1024)
+                ip_ans = _parse_dns_a_response(resp, txid)
+                if ip_ans:
+                    return round((time.perf_counter() - t0) * 1000.0, 1), ip_ans
+        except OSError:
+            continue
     return None, None
 
 
@@ -997,20 +1037,8 @@ def probe_l3_connectivity(iface: str, carrier_up: bool) -> L3Connectivity:
             except json.JSONDecodeError:
                 pass
 
-    # DNS server from /etc/resolv.conf
-    dns_srv = "—"
-    if os.path.exists("/etc/resolv.conf"):
-        try:
-            with open("/etc/resolv.conf", "r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if line.startswith("nameserver"):
-                        parts = line.split()
-                        if len(parts) >= 2:
-                            dns_srv = parts[1]
-                            break
-        except OSError:
-            pass
+    # DNS server scoped to `iface` (skipping systemd-resolved 127.0.0.53 / loopback)
+    dns_srv = _detect_iface_dns(iface)
 
     gw_ms = _ping_single_ms(gw_ip, iface) if gw_ip != "—" else None
 

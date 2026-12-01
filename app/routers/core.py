@@ -116,9 +116,10 @@ async def api_mobile_summary(rt=Depends(get_runtime)):
 
 @router.get("/api/auth/status")
 async def api_auth_status(request: Request, rt=Depends(get_runtime)):
-    client_host = request.client.host if request.client else None
-    is_local = rt.auth_mgr.is_local_host(client_host)
-    is_auth = rt.auth_mgr.is_request_authorized(request)
+    tc_pid = rt.active_tailcat_web_pid()
+    web_port = rt.tailcat_mgr.web_port
+    is_local = rt.auth_mgr.is_trusted_local(request, tailcat_pid=tc_pid, web_port=web_port)
+    is_auth = rt.auth_mgr.is_request_authorized(request, tailcat_pid=tc_pid, web_port=web_port)
     pin_required = (not rt.auth_mgr.allow_unauth_lan) and (not is_local)
     return {
         "authenticated": is_auth,
@@ -247,9 +248,19 @@ async def trigger_stress(req: StressRequest, rt=Depends(get_runtime)):
     rt.trigger_push()
 
     async def _real_stress():
-        res = await asyncio.to_thread(run_line_stress_test, rt.iface, target, count)
-        rt.stress_state = res
-        rt.trigger_push()
+        try:
+            rt.stress_state = await asyncio.to_thread(run_line_stress_test, rt.iface, target, count)
+        except Exception as exc:
+            rt.stress_state = StressTestResult(
+                running=False,
+                completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+                target_ip=target,
+                packets_sent=count,
+                verdict=f"Error: {str(exc)[:60]}",
+            )
+        finally:
+            rt.stress_state.running = False
+            rt.trigger_push()
 
     asyncio.create_task(_real_stress())
     return await rt.collect_snapshot()
@@ -350,7 +361,11 @@ async def set_mode(req: ModeRequest, rt=Depends(get_runtime)):
 
 @router.websocket("/ws")
 async def websocket_stream(ws: WebSocket, rt=Depends(get_runtime)):
-    if not rt.auth_mgr.validate_ws_origin(ws) or not rt.auth_mgr.is_ws_authorized(ws):
+    tc_pid = rt.active_tailcat_web_pid()
+    web_port = rt.tailcat_mgr.web_port
+    if not rt.auth_mgr.validate_ws_origin(ws) or not rt.auth_mgr.is_ws_authorized(
+        ws, tailcat_pid=tc_pid, web_port=web_port
+    ):
         await ws.close(code=1008)
         return
     await ws.accept()

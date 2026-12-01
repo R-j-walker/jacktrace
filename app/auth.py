@@ -13,6 +13,44 @@ LOCAL_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
 SESSION_COOKIE_NAME = "jt_session"
 _MAX_FAILS_PER_MIN = 10
 _FAIL_WINDOW_SEC = 60.0
+_MAX_TRACKED_IPS = 256
+
+
+def _is_tailcat_loopback_peer(tailcat_pid: int, client_port: int, web_port: int) -> bool:
+    """Return True on Linux if loopback client_port belongs to a socket owned by `tailcat_pid`."""
+    if os.name == "nt" or not tailcat_pid or not client_port or not web_port:
+        return False
+    cli_hex = f":{client_port:04X}"
+    web_hex = f":{web_port:04X}"
+    inodes = set()
+    for proc_file in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(proc_file, "r", encoding="ascii", errors="ignore") as fh:
+                next(fh, None)
+                for line in fh:
+                    cols = line.split()
+                    if len(cols) < 10:
+                        continue
+                    local_addr, rem_addr, state = cols[1].upper(), cols[2].upper(), cols[3]
+                    if state == "01" and local_addr.endswith(cli_hex) and rem_addr.endswith(web_hex):
+                        inode = cols[9]
+                        if inode and inode != "0":
+                            inodes.add(f"socket:[{inode}]")
+        except OSError:
+            continue
+    if not inodes:
+        return False
+    fd_dir = f"/proc/{tailcat_pid}/fd"
+    try:
+        for fd_name in os.listdir(fd_dir):
+            try:
+                if os.readlink(os.path.join(fd_dir, fd_name)) in inodes:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        return False
+    return False
 
 
 class LanAuthManager:
@@ -37,9 +75,58 @@ class LanAuthManager:
             clean = clean[7:]
         return clean in LOCAL_HOSTS
 
+    @staticmethod
+    def is_forwarded_loopback(
+        request_or_ws,
+        tailcat_pid: Optional[int] = None,
+        web_port: int = 8080,
+    ) -> bool:
+        """Detect reverse-proxied or tunnel-forwarded loopback traffic (such as Tailcat serve)."""
+        headers = getattr(request_or_ws, "headers", None)
+        if headers:
+            if headers.get("x-forwarded-for") or headers.get("forwarded"):
+                return True
+            host_hdr = (headers.get("host") or "").strip()
+            if host_hdr:
+                if host_hdr.startswith("["):
+                    if "]:" in host_hdr:
+                        port_str = host_hdr.rsplit("]:", 1)[1]
+                        if port_str.isdigit() and int(port_str) != int(web_port):
+                            return True
+                elif ":" in host_hdr:
+                    port_str = host_hdr.rsplit(":", 1)[1]
+                    if port_str.isdigit() and int(port_str) != int(web_port):
+                        return True
+        client = getattr(request_or_ws, "client", None)
+        client_port = getattr(client, "port", None)
+        if tailcat_pid and client_port:
+            return _is_tailcat_loopback_peer(int(tailcat_pid), int(client_port), int(web_port))
+        return False
+
+    def is_trusted_local(
+        self,
+        request_or_ws,
+        tailcat_pid: Optional[int] = None,
+        web_port: int = 8080,
+    ) -> bool:
+        client = getattr(request_or_ws, "client", None)
+        client_host = getattr(client, "host", None)
+        if not self.is_local_host(client_host):
+            return False
+        return not self.is_forwarded_loopback(request_or_ws, tailcat_pid=tailcat_pid, web_port=web_port)
+
     def _prune_failures(self, client_ip: str, now_m: float) -> Deque[float]:
-        dq = self._fail_timestamps[client_ip]
         cutoff = now_m - _FAIL_WINDOW_SEC
+        if len(self._fail_timestamps) > _MAX_TRACKED_IPS:
+            stale_keys = []
+            for key, hist in self._fail_timestamps.items():
+                while hist and hist[0] < cutoff:
+                    hist.popleft()
+                if not hist and key != client_ip:
+                    stale_keys.append(key)
+            for key in stale_keys:
+                self._fail_timestamps.pop(key, None)
+        dq = self._fail_timestamps[client_ip]
         while dq and dq[0] < cutoff:
             dq.popleft()
         return dq
@@ -74,26 +161,38 @@ class LanAuthManager:
         return secrets.compare_digest(sig, expected)
 
     def _has_valid_pin_header_or_query(self, request: Request) -> bool:
-        hdr_pin = (request.headers.get("X-JackTrace-Pin") or "").strip()
-        if hdr_pin and secrets.compare_digest(hdr_pin, self.pin):
-            return True
-        qry_pin = (request.query_params.get("pin") or "").strip()
-        if qry_pin and secrets.compare_digest(qry_pin, self.pin):
-            return True
-        return False
+        client_ip = request.client.host if request.client else "unknown"
+        candidate = (request.headers.get("X-JackTrace-Pin") or "").strip() or (
+            request.query_params.get("pin") or ""
+        ).strip()
+        if not candidate:
+            return False
+        try:
+            return self.verify_pin(candidate, client_ip)
+        except PermissionError:
+            return False
 
-    def is_request_authorized(self, request: Request) -> bool:
+    def is_request_authorized(
+        self,
+        request: Request,
+        tailcat_pid: Optional[int] = None,
+        web_port: int = 8080,
+    ) -> bool:
         if self.allow_unauth_lan:
             return True
-        client_host = request.client.host if request.client else None
-        if self.is_local_host(client_host):
+        if self.is_trusted_local(request, tailcat_pid=tailcat_pid, web_port=web_port):
             return True
         if self.verify_session_cookie(request.cookies.get(SESSION_COOKIE_NAME)):
             return True
         return self._has_valid_pin_header_or_query(request)
 
-    def is_portal_authorized(self, request: Request) -> bool:
-        if self.is_request_authorized(request):
+    def is_portal_authorized(
+        self,
+        request: Request,
+        tailcat_pid: Optional[int] = None,
+        web_port: int = 8080,
+    ) -> bool:
+        if self.is_request_authorized(request, tailcat_pid=tailcat_pid, web_port=web_port):
             return True
         tok = (request.query_params.get("token") or "").strip()
         return bool(tok and secrets.compare_digest(tok, self.portal_token))
@@ -131,13 +230,23 @@ class LanAuthManager:
             return origin_port in (80, 443)
         return False
 
-    def is_ws_authorized(self, ws: WebSocket) -> bool:
+    def is_ws_authorized(
+        self,
+        ws: WebSocket,
+        tailcat_pid: Optional[int] = None,
+        web_port: int = 8080,
+    ) -> bool:
         if self.allow_unauth_lan:
             return True
-        client_host = ws.client.host if ws.client else None
-        if self.is_local_host(client_host):
+        if self.is_trusted_local(ws, tailcat_pid=tailcat_pid, web_port=web_port):
             return True
         if self.verify_session_cookie(ws.cookies.get(SESSION_COOKIE_NAME)):
             return True
         qry_pin = (ws.query_params.get("pin") or "").strip()
-        return bool(qry_pin and secrets.compare_digest(qry_pin, self.pin))
+        if not qry_pin:
+            return False
+        client_host = ws.client.host if ws.client else "unknown"
+        try:
+            return self.verify_pin(qry_pin, client_host or "unknown")
+        except PermissionError:
+            return False

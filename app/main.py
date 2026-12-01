@@ -118,6 +118,7 @@ class TesterRuntime:
 
         self.clients: Set[WebSocket] = set()
         self._push_event = asyncio.Event()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._snapshot_locks: WeakKeyDictionary = WeakKeyDictionary()
         self.auth_mgr = LanAuthManager()
         self.diag = DiagnosticsManager(on_change=self.trigger_push)
@@ -257,7 +258,28 @@ class TesterRuntime:
     def trigger_push(self) -> None:
         self._last_sync_poll_ts = 0.0
         self._last_serial_poll_ts = 0.0
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            if running_loop is not loop:
+                try:
+                    loop.call_soon_threadsafe(self._push_event.set)
+                    return
+                except RuntimeError:
+                    pass
         self._push_event.set()
+
+    def active_tailcat_web_pid(self) -> Optional[int]:
+        if self.demo_mode:
+            return None
+        tc_state = self.tailcat_mgr.state
+        proc = self.tailcat_mgr._tailcat_proc
+        if tc_state.running and tc_state.mode == "web_ui" and proc is not None and proc.returncode is None:
+            return proc.pid
+        return None
 
     def reset_phy_error_counters(self) -> None:
         self._phy_err_iface = self.iface
@@ -833,7 +855,8 @@ register_runtime(runtime)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    runtime.serial_mgr.set_event_loop(asyncio.get_running_loop())
+    runtime._loop = asyncio.get_running_loop()
+    runtime.serial_mgr.set_event_loop(runtime._loop)
     if not runtime.demo_mode:
         runtime.sniffer.start()
 
@@ -881,6 +904,7 @@ async def lifespan(_app: FastAPI):
         stop_flag.set()
         worker_task.cancel()
         sync_task.cancel()
+        await asyncio.gather(worker_task, sync_task, return_exceptions=True)
         await runtime.blinker.stop(demo_mode=runtime.demo_mode)
         await runtime.dot1x_mgr.stop_test()
         await runtime.recon_mgr.stop()
@@ -893,6 +917,7 @@ async def lifespan(_app: FastAPI):
         runtime.wifi_mgr.shutdown()
         runtime.nic_tap.shutdown()
         runtime.serial_mgr.shutdown()
+        runtime._loop = None
 
 
 app = FastAPI(
@@ -926,8 +951,10 @@ async def lan_auth_middleware(request: Request, call_next):
     if path.startswith("/api/"):
         if path in _PUBLIC_API_PATHS:
             return await call_next(request)
+        tc_pid = runtime.active_tailcat_web_pid()
+        web_port = runtime.tailcat_mgr.web_port
         if path in _PORTAL_PATHS:
-            if not runtime.auth_mgr.is_portal_authorized(request):
+            if not runtime.auth_mgr.is_portal_authorized(request, tailcat_pid=tc_pid, web_port=web_port):
                 return JSONResponse(
                     status_code=401,
                     content={
@@ -936,7 +963,7 @@ async def lan_auth_middleware(request: Request, call_next):
                     },
                 )
             return await call_next(request)
-        if not runtime.auth_mgr.is_request_authorized(request):
+        if not runtime.auth_mgr.is_request_authorized(request, tailcat_pid=tc_pid, web_port=web_port):
             return JSONResponse(
                 status_code=401,
                 content={

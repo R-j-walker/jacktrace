@@ -453,18 +453,32 @@ class SnmpSwitchManager:
                 uptime_str = format_timeticks(uptime_raw if isinstance(uptime_raw, int) else None)
                 sys_name = str(vals.get("1.3.6.1.2.1.1.5.0") or "—")
 
-                # 2. Walk ifDescr (1.3.6.1.2.1.2.2.1.2) up to 64 interfaces via GETBULK
+                # 2. Walk ifDescr (1.3.6.1.2.1.2.2.1.2) up to 256 interfaces via GETBULK, falling back to ifName
                 raw_if_map, walk_method = _snmp_walk_table(
                     sock,
                     clean_ip,
                     comm,
                     "1.3.6.1.2.1.2.2.1.2",
-                    max_entries=64,
-                    max_repetitions=16,
+                    max_entries=256,
+                    max_repetitions=24,
                 )
                 if_map: Dict[int, str] = {idx: str(val) for idx, val in raw_if_map.items()}
 
                 matched_idx, matched_name = _match_if_descr(if_map, port_id, port_number)
+                if matched_idx is None:
+                    raw_ifname_map, name_walk_method = _snmp_walk_table(
+                        sock,
+                        clean_ip,
+                        comm,
+                        "1.3.6.1.2.1.31.1.1.1.1",
+                        max_entries=256,
+                        max_repetitions=24,
+                    )
+                    if raw_ifname_map:
+                        ifname_map: Dict[int, str] = {idx: str(val) for idx, val in raw_ifname_map.items()}
+                        matched_idx, matched_name = _match_if_descr(ifname_map, port_id, port_number)
+                        if matched_idx is not None:
+                            walk_method = name_walk_method
                 in_err: Optional[int] = None
                 out_err: Optional[int] = None
                 if matched_idx is not None:

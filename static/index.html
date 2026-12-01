@@ -1471,21 +1471,23 @@
           <!-- PENTEST VIEW 1: CRIMSON COMMAND HUB -->
           <section class="view" id="view-pt-hub">
             <div class="live-hero-card pt-hero-card">
-              <button class="live-port-box pt-port-box" data-action="openSysNicsTab" title="Inspect Active Interface">
-                <span class="live-port-lbl">IFACE</span>
-                <span class="live-port-num" id="pt-hub-iface" style="font-size:18px;">eth0</span>
-              </button>
-              <div class="live-hero-mid" data-action="nav" data-arg="pt-sniff">
-                <div class="live-hero-top">
-                  <span class="verdict-chip pt-chip-red" id="pt-hub-badge">PENTEST ACTIVE</span>
-                  <span class="live-proto-meta" id="pt-hub-meta">Authorized mode • Resets on reboot</span>
+              <div class="live-hero-top-row">
+                <button class="live-port-box pt-port-box" data-action="openSysNicsTab" title="Inspect Active Interface">
+                  <span class="live-port-lbl">IFACE</span>
+                  <span class="live-port-num" id="pt-hub-iface" style="font-size:18px;">eth0</span>
+                </button>
+                <div class="live-hero-mid" data-action="nav" data-arg="pt-sniff">
+                  <div class="live-hero-top">
+                    <span class="verdict-chip pt-chip-red" id="pt-hub-badge">PENTEST ACTIVE</span>
+                    <span class="live-proto-meta" id="pt-hub-meta">Authorized mode • Resets on reboot</span>
+                  </div>
+                  <div class="live-sw-model" id="pt-hub-mac">MAC —</div>
+                  <div class="live-sw-sub" id="pt-hub-sub">Switch — · Gateway —</div>
                 </div>
-                <div class="live-sw-model" id="pt-hub-mac">MAC —</div>
-                <div class="live-sw-sub" id="pt-hub-sub">Switch — · Gateway —</div>
-              </div>
-              <div class="live-hero-acts">
-                <button class="cmd-btn cmd-primary" data-action="openSysRemoteTab">📡 TAILCAT</button>
-                <button class="cmd-btn cmd-neutral" data-action="setPentestMode" data-arg="false" data-arg-type="bool">✕ EXIT PENTEST</button>
+                <div class="live-hero-acts">
+                  <button class="cmd-btn cmd-primary" data-action="openSysRemoteTab">📡 TAILCAT</button>
+                  <button class="cmd-btn cmd-neutral" data-action="setPentestMode" data-arg="false" data-arg-type="bool">✕ EXIT PENTEST</button>
+                </div>
               </div>
             </div>
 
@@ -1498,7 +1500,7 @@
                 <div class="bench-tile-metric v-red" id="pt-tile-recon-val">0 HOSTS</div>
                 <div class="bench-tile-foot">
                   <div class="bench-tile-sub" id="pt-tile-recon-sub">Subnet hosts &amp; exposed ports</div>
-                  <div class="bench-tile-meta">Phase 3: NSE · SMB · TLS · SNMP</div>
+                  <div class="bench-tile-meta">NSE · SMB · TLS · SNMP · HTTP</div>
                 </div>
               </button>
 
@@ -1522,7 +1524,7 @@
                 <div class="bench-tile-metric" id="pt-tile-nac-val">OPEN</div>
                 <div class="bench-tile-foot">
                   <div class="bench-tile-sub" id="pt-tile-nac-sub">802.1X EAPOL &amp; br0 Tap</div>
-                  <div class="bench-tile-meta">Phase 3: MAC Clone / Spoof</div>
+                  <div class="bench-tile-meta">MAC Clone / Spoof · 802.1X Bypass</div>
                 </div>
               </button>
 

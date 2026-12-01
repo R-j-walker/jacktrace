@@ -187,8 +187,11 @@ async def api_start_pcap(req: PcapRequest, rt=Depends(get_runtime)):
     continuous = req.duration_sec <= 0
     dur = 0.0 if continuous else max(3.0, min(req.duration_sec, 60.0))
     preset = req.filter_preset if req.filter_preset in PCAP_FILTER_PRESETS else "all"
-    ts = datetime.now(timezone.utc).strftime("%H%M%S")
+    now_utc = datetime.now(timezone.utc)
+    ts = now_utc.strftime("%Y%m%d_%H%M%S")
     out_file = data_dir / f"jacktrace_{ts}.pcap"
+    if out_file.exists():
+        out_file = data_dir / f"jacktrace_{ts}_{now_utc.microsecond // 1000:03d}.pcap"
 
     if rt.demo_mode:
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -209,11 +212,12 @@ async def api_start_pcap(req: PcapRequest, rt=Depends(get_runtime)):
             with open(out_file, "wb") as fh:
                 fh.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
                 fh.write(struct.pack("<IIII", now_t, 0, len(demo_eth), len(demo_eth)) + demo_eth)
-            rt.sniffer._pcap_path = str(out_file)
-            rt.sniffer._pcap_packets = 1
-            rt.sniffer._pcap_bytes = 24 + 16 + len(demo_eth)
-            rt.sniffer._pcap_filter_preset = preset
-            rt.sniffer._pcap_completed_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
+            with rt.sniffer._lock:
+                rt.sniffer._pcap_path = str(out_file)
+                rt.sniffer._pcap_packets = 1
+                rt.sniffer._pcap_bytes = 24 + 16 + len(demo_eth)
+                rt.sniffer._pcap_filter_preset = preset
+                rt.sniffer._pcap_completed_at = now_utc.strftime("%H:%M:%S UTC")
     else:
         rt.sniffer.start_pcap_capture(str(out_file), duration_sec=dur, filter_preset=preset)
 

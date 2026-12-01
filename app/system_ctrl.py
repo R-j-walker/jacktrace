@@ -457,30 +457,44 @@ def trigger_power_action(action: str) -> bool:
 
 
 _SECRET_KEY_TOKENS = ("token", "password", "secret", "pin", "community", "passphrase")
+_QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:token|pin|api_key|secret)=)[^&\s\"']+")
+_TAILCAT_ADDR_RE = re.compile(r"\btc[A-Za-z0-9]{16,}\b")
 
 
-def _redact_secrets(obj: Any) -> Any:
-    """Recursively mask credentials/tokens/PINs and oversized inline SVGs in exported JSON."""
+def _scrub_secret_string(text: str) -> str:
+    out = _QUERY_SECRET_RE.sub(r"\1***REDACTED***", text)
+    out = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._\-+/=]+", r"\1***REDACTED***", out)
+    return out
+
+
+def _redact_secrets(obj: Any, parent_key: str = "") -> Any:
+    """Recursively mask credentials/tokens/PINs, Tailcat tunnel keys, and URL query tokens in exported JSON."""
     if isinstance(obj, dict):
         cleaned: dict = {}
+        pk = parent_key.lower()
         for k, v in obj.items():
             kl = str(k).lower()
             if kl == "qr_svg_data_uri":
                 cleaned[k] = "[omitted]" if v else ""
+            elif (pk == "tailcat" and kl in ("address", "client_cmd")) or kl == "client_cmd":
+                cleaned[k] = "***REDACTED***" if v else v
             elif any(tok in kl for tok in _SECRET_KEY_TOKENS):
                 cleaned[k] = "***REDACTED***" if v else v
             else:
-                cleaned[k] = _redact_secrets(v)
+                cleaned[k] = _redact_secrets(v, parent_key=kl)
         return cleaned
     if isinstance(obj, list):
-        return [_redact_secrets(item) for item in obj]
+        return [_redact_secrets(item, parent_key=parent_key) for item in obj]
+    if isinstance(obj, str):
+        return _scrub_secret_string(obj)
     return obj
 
 
 def _redact_log_text(text: str) -> str:
-    """Scrub bearer tokens, PINs, and hotspot passphrases from journal/diagnostic text."""
-    out = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._\-+/=]+", r"\1***REDACTED***", text)
+    """Scrub bearer tokens, PINs, URL query tokens, and Tailcat addresses from journal/diagnostic text."""
+    out = _scrub_secret_string(text)
     out = re.sub(r"(?i)(\b(?:PIN|pass|password|token)\s*[:=]\s*)\S+", r"\1***REDACTED***", out)
+    out = _TAILCAT_ADDR_RE.sub("tc***REDACTED***", out)
     return out
 
 

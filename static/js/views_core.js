@@ -92,7 +92,7 @@ export function renderAutoTestView(s) {
 export function renderFaceplate(sw, blink) {
   const grid = document.getElementById('fp-grid');
   if (!grid) return;
-  const card = grid.closest('.faceplate-card');
+  const card = grid.closest('.faceplate-panel');
   const total = (sw.panel && sw.panel.total_ports) ? sw.panel.total_ports : 24;
   const target = sw.detected && sw.panel ? sw.panel.port_number : null;
   const peers = new Set((sw.panel && sw.panel.active_peer_ports) || []);
@@ -1060,6 +1060,8 @@ export function openLiveFaultAction() {
   } else if (act === 'link') {
     H.nav('link');
     setLinkTab('tdr');
+  } else if (act === 'audit') {
+    H.nav('audit');
   } else {
     H.nav('autotest');
   }
