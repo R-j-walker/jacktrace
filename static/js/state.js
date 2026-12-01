@@ -76,6 +76,23 @@ export const S = {
   cmdPaletteActiveIdx: 0,
   pdfActiveTab: 'sheet',
   liveFaultAction: '',
+  cableUnit: (() => {
+    try {
+      return localStorage.getItem('jacktrace_cable_unit') === 'ft' ? 'ft' : 'm';
+    } catch (_) {
+      return 'm';
+    }
+  })(),
+  selectedFpPort: null,
+  auditFilter: 'ALL',
+  auditSearch: '',
+  auditPage: 0,
+  auditActionPortId: null,
+  scanSearch: '',
+  scanRoleFilter: 'ALL',
+  scanSort: 'ip',
+  wifiSearch: '',
+  wifiSort: 'rssi',
   themeMode: (() => {
     try {
       return localStorage.getItem('jacktrace_theme') === 'sunlight' ? 'sunlight' : 'dark';
@@ -139,6 +156,13 @@ export const H = {
   setLinkTab: () => {},
   setSecTab: () => {},
   setSwTab: () => {},
+  closeToolsDrawer: () => {},
+  closeSysModal: () => {},
+  closeHostModal: () => {},
+  closePdfReport: () => {},
+  closePentestGate: () => {},
+  closeJobProfileModal: () => {},
+  closeAuditActionSheet: () => {},
 };
 
 const params = new URLSearchParams(window.location.search);
@@ -177,11 +201,87 @@ export function toggleThemeMode() {
 }
 
 export const WIFI_PALETTE = ['#f59e0b', '#4ade80', '#fb7185', '#a78bfa', '#38bdf8', '#fb923c', '#e879f9', '#2dd4bf'];
+export const WIFI_PALETTE_SUN = ['#b45309', '#15803d', '#be123c', '#6d28d9', '#0369a1', '#c2410c', '#a21caf', '#0f766e'];
+
+export function getChartTheme() {
+  const isSun = document.body.classList.contains('sunlight-mode');
+  const isPentest = document.body.classList.contains('pentest-mode');
+  if (isSun) {
+    return {
+      isSun: true,
+      isPentest,
+      bg: '#f8fafc',
+      grid: '#cbd5e1',
+      gridSub: '#e2e8f0',
+      axis: '#475569',
+      text: '#0f172a',
+      muted: '#475569',
+      trace: isPentest ? '#dc2626' : '#d97706',
+      traceAlt: '#0284c7',
+      good: '#15803d',
+      warn: '#b45309',
+      bad: '#dc2626',
+      labelBg: '#ffffff',
+      highlightStroke: '#0f172a',
+      wmBoxBg: '#ffffff',
+      wmBoxText: '#0f172a',
+      wmIdle: '#94a3b8',
+      wmNoiseBg: '#fef3c7',
+      wmOpenBg: '#fee2e2',
+      wmOpenUnpBg: '#fef3c7',
+      wmShortBg: '#fee2e2',
+      wifiPalette: WIFI_PALETTE_SUN,
+    };
+  }
+  return {
+    isSun: false,
+    isPentest,
+    bg: '#111214',
+    grid: '#252830',
+    gridSub: '#1c1f26',
+    axis: '#8b909a',
+    text: '#f4f4f5',
+    muted: '#71717a',
+    trace: isPentest ? '#ef4444' : '#f59e0b',
+    traceAlt: '#38bdf8',
+    good: '#4ade80',
+    warn: '#facc15',
+    bad: '#fda4af',
+    labelBg: '#14171d',
+    highlightStroke: '#ffffff',
+    wmBoxBg: '#111214',
+    wmBoxText: '#f4f4f5',
+    wmIdle: '#2b2e36',
+    wmNoiseBg: '#2a1f0a',
+    wmOpenBg: '#251318',
+    wmOpenUnpBg: '#261e0e',
+    wmShortBg: '#3b131a',
+    wifiPalette: WIFI_PALETTE,
+  };
+}
+
+export function fmtDistance(meters, decimals = 1) {
+  if (meters === null || meters === undefined || Number.isNaN(Number(meters))) return '—';
+  const m = Number(meters);
+  if (S.cableUnit === 'ft') {
+    return `${(m * 3.28084).toFixed(decimals)}ft`;
+  }
+  return `${m.toFixed(decimals)}m`;
+}
+
+export function toggleCableUnit() {
+  S.cableUnit = S.cableUnit === 'ft' ? 'm' : 'ft';
+  try {
+    localStorage.setItem('jacktrace_cable_unit', S.cableUnit);
+  } catch (_) {}
+  if (S.latestSnap) H.renderActiveView(S.latestSnap);
+}
 
 export function signalColor(dbm) {
-  if (dbm >= -60) return '#4ade80';
-  if (dbm >= -72) return '#facc15';
-  return '#f87171';
+  const isSun = document.body.classList.contains('sunlight-mode');
+  if (dbm >= -60) return isSun ? '#15803d' : '#4ade80';
+  if (dbm >= -72) return isSun ? '#b45309' : '#facc15';
+  return isSun ? '#dc2626' : '#f87171';
 }
 
 export function signalQualityLabel(dbm) {

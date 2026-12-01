@@ -12,6 +12,7 @@ import {
   getScanPageSize,
   isWideAppMode,
   showToast,
+  getChartTheme,
   WIFI_PALETTE,
   signalColor,
   signalQualityLabel,
@@ -54,8 +55,8 @@ export function renderPingCanvas(ping) {
   const cw = canvas.clientWidth || parseInt(canvas.getAttribute('width') || '0', 10);
   const ch = canvas.clientHeight || parseInt(canvas.getAttribute('height') || '0', 10);
   if (cw <= 0 || ch <= 0) return;
-  const isSun = document.body.classList.contains('sunlight-mode');
-  if (!hasChanged('canvas:ping-canvas', { w: cw, h: ch, sun: isSun, ping })) return;
+  const ct = getChartTheme();
+  if (!hasChanged('canvas:ping-canvas', { w: cw, h: ch, sun: ct.isSun, pt: ct.isPentest, ping })) return;
   const { ctx, w, h } = sizeCanvasForDpr(canvas);
   ctx.clearRect(0, 0, w, h);
 
@@ -67,10 +68,10 @@ export function renderPingCanvas(ping) {
   const rtts = samples.filter(p => p.ok && p.rtt_ms !== null).map(p => p.rtt_ms);
   const maxRtt = rtts.length ? Math.max(5, Math.ceil(Math.max(...rtts) * 1.25)) : 20;
 
-  ctx.strokeStyle = '#252830';
+  ctx.strokeStyle = ct.grid;
   ctx.lineWidth = 1;
   ctx.font = '10px Consolas, monospace';
-  ctx.fillStyle = '#71717a';
+  ctx.fillStyle = ct.axis;
   [0, 0.5, 1].forEach(frac => {
     const y = padT + plotH * (1 - frac);
     ctx.beginPath();
@@ -82,7 +83,7 @@ export function renderPingCanvas(ping) {
   });
 
   if (!samples.length) {
-    ctx.fillStyle = '#71717a';
+    ctx.fillStyle = ct.muted;
     ctx.font = '12px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Select a target above and tap ▶ START PING for 1 Hz rolling sparkline', w / 2, h / 2);
@@ -94,7 +95,7 @@ export function renderPingCanvas(ping) {
   const stepX = plotW / Math.max(1, maxSlots - 1);
   const offsetSlots = maxSlots - samples.length;
 
-  ctx.strokeStyle = '#f59e0b';
+  ctx.strokeStyle = ct.trace;
   ctx.lineWidth = 2;
   ctx.beginPath();
   let drawing = false;
@@ -117,7 +118,7 @@ export function renderPingCanvas(ping) {
   samples.forEach((pt, i) => {
     const x = padL + (offsetSlots + i) * stepX;
     if (!pt.ok || pt.rtt_ms === null) {
-      ctx.strokeStyle = '#ef4444';
+      ctx.strokeStyle = ct.bad;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x, padT);
@@ -125,7 +126,7 @@ export function renderPingCanvas(ping) {
       ctx.stroke();
     } else {
       const y = padT + plotH - (Math.min(pt.rtt_ms, maxRtt) / maxRtt) * plotH;
-      ctx.fillStyle = pt.rtt_ms > 50 ? '#facc15' : '#4ade80';
+      ctx.fillStyle = pt.rtt_ms > 50 ? ct.warn : ct.good;
       ctx.beginPath();
       ctx.arc(x, y, 2.7, 0, Math.PI * 2);
       ctx.fill();
@@ -234,10 +235,10 @@ export function renderDiagnosticsView(s) {
             : (trace.error ? `Error: ${trace.error}` : `Select target and tap TRACEROUTE or CHECK MTU above.`)
         )}</td></tr>`
       : hops.map(h => `<tr>
-        <td style="font-weight:800;color:#a1a1aa">${h.hop}</td>
-        <td style="font-weight:700;color:${h.loss ? '#71717a' : '#fbbf24'}">${esc(h.ip)}</td>
+        <td class="v-muted" style="font-weight:800;">${h.hop}</td>
+        <td class="${h.loss ? 'v-muted' : 'v-amber'}" style="font-weight:700;">${esc(h.ip)}</td>
         <td>${esc(h.host)}</td>
-        <td style="color:${h.loss ? '#fbbf24' : '#4ade80'}">${h.rtt_ms !== null && h.rtt_ms !== undefined ? h.rtt_ms + ' ms' : '*'}</td>
+        <td class="${h.loss ? 'v-warn' : 'v-good'}">${h.rtt_ms !== null && h.rtt_ms !== undefined ? h.rtt_ms + ' ms' : '*'}</td>
         <td>${h.loss ? '<span class="v-warn">Timeout *</span>' : '<span class="v-good">OK</span>'}</td>
       </tr>`).join('');
     if (hasChanged('trace-tbody', traceHtml)) tBody.innerHTML = traceHtml;
@@ -406,8 +407,8 @@ export function renderBurnInCanvas(bi) {
   const cw = canvas.clientWidth || parseInt(canvas.getAttribute('width') || '0', 10);
   const ch = canvas.clientHeight || parseInt(canvas.getAttribute('height') || '0', 10);
   if (cw <= 0 || ch <= 0) return;
-  const isSun = document.body.classList.contains('sunlight-mode');
-  if (!hasChanged('canvas:burnin-canvas', { w: cw, h: ch, sun: isSun, bi })) return;
+  const ct = getChartTheme();
+  if (!hasChanged('canvas:burnin-canvas', { w: cw, h: ch, sun: ct.isSun, pt: ct.isPentest, bi })) return;
   const { ctx, w, h } = sizeCanvasForDpr(canvas);
   ctx.clearRect(0, 0, w, h);
 
@@ -419,10 +420,10 @@ export function renderBurnInCanvas(bi) {
   const rtts = samples.filter(p => p.ping_ok && p.ping_ms !== null).map(p => p.ping_ms);
   const maxRtt = rtts.length ? Math.max(10, Math.ceil(Math.max(...rtts) * 1.25)) : 25;
 
-  ctx.strokeStyle = isSun ? '#cbd5e1' : '#252830';
+  ctx.strokeStyle = ct.grid;
   ctx.lineWidth = 1;
   ctx.font = '9.5px Consolas, monospace';
-  ctx.fillStyle = isSun ? '#475569' : '#71717a';
+  ctx.fillStyle = ct.axis;
   [0, 0.5, 1].forEach(frac => {
     const y = padT + plotH * (1 - frac);
     ctx.beginPath();
@@ -433,7 +434,7 @@ export function renderBurnInCanvas(bi) {
   });
 
   if (!samples.length) {
-    ctx.fillStyle = isSun ? '#475569' : '#71717a';
+    ctx.fillStyle = ct.muted;
     ctx.font = '11px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Select duration (15m–24h) and tap ▶ START for continuous fault logging', w / 2, h / 2);
@@ -449,7 +450,7 @@ export function renderBurnInCanvas(bi) {
   samples.forEach((pt, i) => {
     if (!pt.carrier_up || !pt.ping_ok || pt.ping_ms === null) {
       const x = padL + (offset + i) * stepX;
-      ctx.strokeStyle = !pt.carrier_up ? '#ef4444' : 'rgba(248, 113, 113, 0.72)';
+      ctx.strokeStyle = !pt.carrier_up ? ct.bad : 'rgba(220, 38, 38, 0.72)';
       ctx.lineWidth = !pt.carrier_up ? 2.2 : 1.4;
       ctx.beginPath();
       ctx.moveTo(x, padT);
@@ -459,7 +460,7 @@ export function renderBurnInCanvas(bi) {
   });
 
   // Pass 2: Draw continuous RTT trace across healthy segments
-  const traceColor = isSun ? '#0284c7' : '#38bdf8';
+  const traceColor = ct.traceAlt;
   ctx.strokeStyle = traceColor;
   ctx.lineWidth = 1.8;
   ctx.beginPath();
@@ -485,13 +486,13 @@ export function renderBurnInCanvas(bi) {
     const x = padL + (offset + i) * stepX;
     if (pt.carrier_up && pt.ping_ok && pt.ping_ms !== null) {
       const y = padT + plotH - (Math.min(pt.ping_ms, maxRtt) / maxRtt) * plotH;
-      ctx.fillStyle = pt.ping_ms > 50 ? '#facc15' : traceColor;
+      ctx.fillStyle = pt.ping_ms > 50 ? ct.warn : traceColor;
       ctx.beginPath();
       ctx.arc(x, y, 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
     if (pt.crc_delta > 0) {
-      ctx.fillStyle = '#f59e0b';
+      ctx.fillStyle = ct.trace;
       ctx.beginPath();
       ctx.arc(x, padT + 6, 3.2, 0, Math.PI * 2);
       ctx.fill();
@@ -564,13 +565,66 @@ export function renderBurnInPane(bi, snap) {
   }
 }
 
+function _ipTuple(ip) {
+  return String(ip || '').split('.').map(n => parseInt(n, 10) || 0);
+}
+
+function _filterSortScanHosts(hosts) {
+  const roleF = S.scanRoleFilter || 'ALL';
+  const q = (S.scanSearch || '').trim().toLowerCase();
+  let out = hosts.filter(h => {
+    const roleL = String(h.role || '').toLowerCase();
+    if (roleF === 'GW' && !(roleL.includes('gateway') || roleL.includes('router'))) return false;
+    if (roleF === 'SW' && !(roleL.includes('switch') || roleL.includes('ap'))) return false;
+    if (roleF === 'END' && (roleL.includes('gateway') || roleL.includes('router') || roleL.includes('switch') || roleL.includes('ap'))) return false;
+    if (q) {
+      const hay = `${h.ip} ${h.hostname || ''} ${h.vendor || ''} ${h.role || ''} ${(h.open_ports || []).join(',')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const sortMode = S.scanSort || 'ip';
+  out = out.slice().sort((a, b) => {
+    if (sortMode === 'rtt') {
+      return (a.rtt_ms ?? 99999) - (b.rtt_ms ?? 99999);
+    }
+    if (sortMode === 'name') {
+      return String(a.hostname || a.ip).localeCompare(String(b.hostname || b.ip));
+    }
+    const ta = _ipTuple(a.ip);
+    const tb = _ipTuple(b.ip);
+    for (let i = 0; i < 4; i++) {
+      if ((ta[i] || 0) !== (tb[i] || 0)) return (ta[i] || 0) - (tb[i] || 0);
+    }
+    return 0;
+  });
+  return out;
+}
+
 export function renderScanView(scan) {
   const pageSize = getScanPageSize();
-  const hosts = scan.hosts || [];
-  if (S.selectedScanHostIp && !hosts.some(h => h.ip === S.selectedScanHostIp)) {
+  const allHosts = scan.hosts || [];
+  if (S.selectedScanHostIp && !allHosts.some(h => h.ip === S.selectedScanHostIp)) {
     S.selectedScanHostIp = '';
     _populateHostDetailPane(null, '');
   }
+  document.querySelectorAll('#scan-role-chips .target-chip').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-sr') === (S.scanRoleFilter || 'ALL'));
+  });
+  const sortBtn = document.getElementById('btn-scan-sort');
+  if (sortBtn) {
+    const sLbl = S.scanSort === 'rtt' ? 'RTT' : (S.scanSort === 'name' ? 'Name' : 'IP');
+    sortBtn.textContent = `Sort: ${sLbl}`;
+  }
+  const sBtn = document.getElementById('btn-scan-search');
+  const sClr = document.getElementById('btn-scan-search-clr');
+  if (sBtn) {
+    sBtn.textContent = S.scanSearch ? `🔍 "${S.scanSearch}"` : '🔍 Search';
+    sBtn.classList.toggle('active', Boolean(S.scanSearch));
+  }
+  if (sClr) sClr.classList.toggle('hidden', !S.scanSearch);
+
+  const hosts = _filterSortScanHosts(allHosts);
   const total = hosts.length;
   const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1);
   S.scanPage = Math.max(0, Math.min(S.scanPage, maxPage));
@@ -580,7 +634,7 @@ export function renderScanView(scan) {
 
   document.getElementById('scan-hdr-left').textContent = total > 0
     ? `SHOWING ${startIdx + 1}–${startIdx + slice.length} OF ${total} DEVICES • SUBNET: ${scan.subnet}`
-    : `0 DEVICES • SUBNET: ${scan.subnet}`;
+    : `${allHosts.length > 0 ? '0 MATCHED / ' + allHosts.length : '0'} DEVICES • SUBNET: ${scan.subnet}`;
   document.getElementById('scan-hdr-right').textContent = scan.scanning
     ? '⏳ Scanning...'
     : (scan.last_scan_at ? `Tap host: Ports & WoL • ${scan.duration_s}s` : 'Tap any host for Ports & WoL');
@@ -592,10 +646,11 @@ export function renderScanView(scan) {
 
   const tbody = document.getElementById('scan-tbody');
   if (!slice.length) {
-    if (hasChanged('scan-tbody', ['empty', Boolean(scan.scanning)])) {
-      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#71717a;padding:26px;">${
-        scan.scanning ? 'Sweeping local /24 subnet via ARP, rDNS, NetBIOS & TCP probes...' : 'Tap SWEEP /24 above to discover active hosts on this subnet.'
-      }</td></tr>`;
+    if (hasChanged('scan-tbody', ['empty', Boolean(scan.scanning), S.scanRoleFilter, S.scanSearch, allHosts.length])) {
+      const msg = scan.scanning
+        ? 'Sweeping local /24 subnet via ARP, rDNS, NetBIOS & TCP probes...'
+        : (allHosts.length ? 'No discovered hosts match current role/search filter.' : 'Tap SWEEP /24 above to discover active hosts on this subnet.');
+      tbody.innerHTML = `<tr><td colspan="4" class="v-muted" style="text-align:center;padding:26px;">${esc(msg)}</td></tr>`;
     }
     return;
   }
@@ -606,10 +661,10 @@ export function renderScanView(scan) {
       const isRogue = h.role.toLowerCase().includes('rogue');
       const selCls = (S.selectedScanHostIp && S.selectedScanHostIp === h.ip) ? 'row-selected' : '';
       return `<tr class="${selCls}" data-action="inspectScanHost" data-arg="${esc(h.ip)}" title="Tap for deep host inspection &amp; WoL">
-        <td style="font-weight:700;color:${isRogue ? '#fda4af' : '#fbbf24'}">${esc(h.ip)}</td>
+        <td class="${isRogue ? 'scan-ip-rogue' : 'scan-ip-ok'}">${esc(h.ip)}</td>
         <td>${esc(h.hostname)}</td>
-        <td style="color:#a1a1aa">${esc(h.vendor)}</td>
-        <td style="color:${isRogue ? '#fda4af' : '#4ade80'}">${esc(pStr + h.role)}</td>
+        <td class="v-muted">${esc(h.vendor)}</td>
+        <td class="${isRogue ? 'scan-ip-rogue' : 'scan-role-ok'}">${esc(pStr + h.role)}</td>
       </tr>`;
     }).join('');
   }
@@ -796,13 +851,13 @@ export function renderSecurityView(sec, scanCount) {
       ? '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:18px;">Tap Refresh Probe to inspect DHCP Options (Subnet Mask, NTP, PXE/TFTP Opt 66/150, Boot 67, Opt 43, WPAD 252).</td></tr>'
       : offers.map(o => {
           const lease = o.lease_time_s ? `${Math.round(o.lease_time_s / 3600)}h` : '—';
-          const wpadStyle = (o.wpad_url && o.wpad_url !== '—') ? 'color:#facc15;font-weight:700;' : 'color:#94a3b8;';
+          const wpadCls = (o.wpad_url && o.wpad_url !== '—') ? 'v-warn' : 'v-muted';
           return `<tr>
-            <td style="font-weight:700;color:${o.authorized ? '#4ade80' : '#fda4af'}">${esc(o.server_ip)}</td>
+            <td style="font-weight:700;" class="${o.authorized ? 'v-good' : 'v-bad'}">${esc(o.server_ip)}</td>
             <td>${esc(o.subnet_mask || '—')} • ${esc(lease)}</td>
             <td>${esc(o.domain_name || '—')} • ${esc(o.ntp_server || '—')}</td>
             <td>${esc(o.tftp_server || '—')} / ${esc(o.boot_file || '—')}</td>
-            <td style="${wpadStyle}">${esc(o.vendor_opt43 || '—')} • ${esc(o.wpad_url || '—')}</td>
+            <td class="${wpadCls}">${esc(o.vendor_opt43 || '—')} • ${esc(o.wpad_url || '—')}</td>
           </tr>`;
         }).join('');
     if (hasChanged('for-dhcp-tbody', dhcpHtml)) dBody.innerHTML = dhcpHtml;
@@ -856,7 +911,7 @@ export function renderVlanProbePane(s) {
         const srv = e.offered_ip && e.offered_ip !== '—' ? `${e.dhcp_server_ip} → ${e.offered_ip}` : e.dhcp_server_ip;
         const gw = e.router_ip && e.router_ip !== '—' ? `${e.router_ip} (${e.subnet_mask})` : '—';
         return `<tr>
-          <td style="font-weight:800;color:#fbbf24">VLAN ${e.vlan_id}</td>
+          <td class="v-amber" style="font-weight:800;">VLAN ${e.vlan_id}</td>
           <td>${esc(e.source)}</td>
           <td class="${col}" style="font-weight:700">${esc(e.status)}</td>
           <td>${esc(srv)}</td>
@@ -1162,11 +1217,55 @@ export function startSubnetScan() {
   apiPost('/api/scan/start', {});
 }
 
+export function prevScanPage() {
+  if (!S.latestSnap || !S.latestSnap.scan) return;
+  const filtered = _filterSortScanHosts(S.latestSnap.scan.hosts || []);
+  if (!filtered.length) return;
+  const maxPage = Math.max(0, Math.ceil(filtered.length / getScanPageSize()) - 1);
+  S.scanPage = (S.scanPage - 1) < 0 ? maxPage : (S.scanPage - 1);
+  renderScanView(S.latestSnap.scan);
+}
+
 export function nextScanPage() {
-  if (!S.latestSnap || !S.latestSnap.scan.hosts.length) return;
-  const maxPage = Math.max(0, Math.ceil(S.latestSnap.scan.hosts.length / getScanPageSize()) - 1);
+  if (!S.latestSnap || !S.latestSnap.scan) return;
+  const filtered = _filterSortScanHosts(S.latestSnap.scan.hosts || []);
+  if (!filtered.length) return;
+  const maxPage = Math.max(0, Math.ceil(filtered.length / getScanPageSize()) - 1);
   S.scanPage = (S.scanPage + 1) > maxPage ? 0 : (S.scanPage + 1);
   renderScanView(S.latestSnap.scan);
+}
+
+export function setScanRoleFilter(role) {
+  S.scanRoleFilter = ['ALL', 'GW', 'SW', 'END'].includes(role) ? role : 'ALL';
+  S.scanPage = 0;
+  if (S.latestSnap && S.latestSnap.scan) renderScanView(S.latestSnap.scan);
+}
+
+export function cycleScanSort() {
+  const order = ['ip', 'rtt', 'name'];
+  const idx = order.indexOf(S.scanSort || 'ip');
+  S.scanSort = order[(idx + 1) % order.length];
+  S.scanPage = 0;
+  if (S.latestSnap && S.latestSnap.scan) renderScanView(S.latestSnap.scan);
+}
+
+export function openScanSearch() {
+  openTouchKeyboard({
+    title: 'Filter Hosts (IP, Hostname, Vendor, Port)',
+    initialValue: S.scanSearch || '',
+    mode: 'text',
+    onDone: (val) => {
+      S.scanSearch = val.trim();
+      S.scanPage = 0;
+      if (S.latestSnap && S.latestSnap.scan) renderScanView(S.latestSnap.scan);
+    }
+  });
+}
+
+export function clearScanSearch() {
+  S.scanSearch = '';
+  S.scanPage = 0;
+  if (S.latestSnap && S.latestSnap.scan) renderScanView(S.latestSnap.scan);
 }
 
 export function probeSecurity() {
@@ -1464,6 +1563,30 @@ export function joinSurveyWifiIdx(idx) {
   H.promptJoinSsid(n.ssid, n.security, Boolean(saved), saved ? saved.name : '');
 }
 
+export function openWifiSearch() {
+  openTouchKeyboard({
+    title: 'Filter Wi-Fi (SSID, BSSID, Vendor, Ch)',
+    initialValue: S.wifiSearch || '',
+    mode: 'text',
+    onDone: (val) => {
+      S.wifiSearch = val.trim();
+      if (S.latestSnap && S.latestSnap.wifi) renderWifiView(S.latestSnap.wifi);
+    }
+  });
+}
+
+export function clearWifiSearch() {
+  S.wifiSearch = '';
+  if (S.latestSnap && S.latestSnap.wifi) renderWifiView(S.latestSnap.wifi);
+}
+
+export function cycleWifiSort() {
+  const order = ['rssi', 'ch', 'ssid'];
+  const idx = order.indexOf(S.wifiSort || 'rssi');
+  S.wifiSort = order[(idx + 1) % order.length];
+  if (S.latestSnap && S.latestSnap.wifi) renderWifiView(S.latestSnap.wifi);
+}
+
 export function renderWifiView(wf) {
   const nets = wf.networks || [];
   const apWarn = document.getElementById('wifi-ap-warn');
@@ -1484,6 +1607,19 @@ export function renderWifiView(wf) {
   const btnGraph6 = document.getElementById('btn-wgraph-6g');
   if (btnGraph6) btnGraph6.classList.toggle('hidden', !show6);
 
+  const wSortBtn = document.getElementById('btn-wifi-sort');
+  if (wSortBtn) {
+    const sl = S.wifiSort === 'ch' ? 'Ch' : (S.wifiSort === 'ssid' ? 'SSID' : 'RSSI');
+    wSortBtn.textContent = `Sort: ${sl}`;
+  }
+  const wSearchBtn = document.getElementById('btn-wifi-search');
+  const wClrBtn = document.getElementById('btn-wifi-search-clr');
+  if (wSearchBtn) {
+    wSearchBtn.textContent = S.wifiSearch ? `🔍 ${S.wifiSearch}` : '🔍';
+    wSearchBtn.classList.toggle('active', Boolean(S.wifiSearch));
+  }
+  if (wClrBtn) wClrBtn.classList.toggle('hidden', !S.wifiSearch);
+
   const bestChTxt = wf.best_24g_channel ? `Best 2.4G: Ch ${wf.best_24g_channel}` : 'Best 2.4G: Ch —';
   document.getElementById('wifi-best-ch').textContent = bestChTxt;
   document.getElementById('wifi-graph-best-ch').textContent = bestChTxt;
@@ -1495,24 +1631,34 @@ export function renderWifiView(wf) {
   btnRescan.textContent = wf.scanning ? 'SCANNING...' : 'RE-SCAN';
   btnRescan.classList.toggle('running', Boolean(wf.scanning));
 
-  const filtered = S.wifiBandFilter === 'ALL'
+  const qW = (S.wifiSearch || '').trim().toLowerCase();
+  let filtered = S.wifiBandFilter === 'ALL'
     ? nets
     : nets.filter(n => n.band === S.wifiBandFilter);
+  if (qW) {
+    filtered = filtered.filter(n => `${n.ssid} ${n.bssid} ${n.vendor} ch ${n.channel}`.toLowerCase().includes(qW));
+  }
+  filtered = filtered.slice().sort((a, b) => {
+    if (S.wifiSort === 'ch') return (a.channel || 0) - (b.channel || 0);
+    if (S.wifiSort === 'ssid') return String(a.ssid || '').localeCompare(String(b.ssid || ''));
+    return (b.signal_dbm ?? -100) - (a.signal_dbm ?? -100);
+  });
   S.wifiSurveyRows = filtered;
 
+  const isSunRow = document.body.classList.contains('sunlight-mode');
   const tbody = document.getElementById('wifi-tbody');
   if (!filtered.length) {
     const wifiIfLbl = wf.iface || 'wlan0';
     const msg = wf.scanning
       ? `Scanning RF channels via ${wifiIfLbl}...`
-      : (wf.error || 'No networks in this filter. Tap SCAN WI-FI above.');
+      : (wf.error || (qW ? 'No Wi-Fi networks match filter.' : 'No networks in this filter. Tap SCAN WI-FI above.'));
     if (hasChanged('wifi-tbody', ['empty', msg])) {
-      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${esc(msg)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="v-muted" style="text-align:center;padding:24px;">${esc(msg)}</td></tr>`;
     }
-  } else if (hasChanged('wifi-tbody', filtered)) {
+  } else if (hasChanged('wifi-tbody', { sun: isSunRow, filtered })) {
     tbody.innerHTML = filtered.map((n, idx) => {
       const col = signalColor(n.signal_dbm);
-      const assocDot = n.associated ? `<span style="color:#4ade80">● </span>` : '';
+      const assocDot = n.associated ? `<span class="v-good">● </span>` : '';
       const bndShort = n.band === '2.4 GHz' ? '2.4G' : (n.band === '5 GHz' ? '5G' : (n.band === '6 GHz' ? '6G' : n.band));
       const joinBtn = (!n.associated && n.ssid && n.ssid !== '<Hidden>')
         ? `<button class="mini-btn" style="padding:1px 5px;font-size:9px;margin-left:5px;" onclick="event.stopPropagation(); joinSurveyWifiIdx(${idx})">Join</button>`
@@ -1520,16 +1666,16 @@ export function renderWifiView(wf) {
       return `<tr onclick="walkWifiAp('${esc(n.bssid)}')" title="Tap to track live dBm in Walk Meter">
         <td>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
-            <span style="font-weight:800;color:${n.associated ? '#4ade80' : '#f4f4f5'};min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${assocDot}${esc(n.ssid)}</span>${joinBtn}
+            <span class="wifi-ssid-txt ${n.associated ? 'assoc' : ''}">${assocDot}${esc(n.ssid)}</span>${joinBtn}
           </div>
-          <div style="font-size:9px;color:#71717a;">${esc(n.bssid)} • ${esc(bndShort)}</div>
+          <div class="wifi-sub-txt">${esc(n.bssid)} • ${esc(bndShort)}</div>
         </td>
-        <td style="color:#fbbf24;font-weight:700;">Ch ${n.channel} <span style="color:#71717a;font-weight:400;">(${n.width_mhz}MHz)</span></td>
+        <td class="v-amber" style="font-weight:700;">Ch ${n.channel} <span class="v-muted" style="font-weight:400;">(${n.width_mhz}MHz)</span></td>
         <td>
-          <div style="font-weight:700;color:#e4e4e7;">${esc(n.security)}</div>
-          <div style="font-size:9px;color:#8b909a;">${esc(n.wifi_gen)}</div>
+          <div class="wifi-sec-txt">${esc(n.security)}</div>
+          <div class="wifi-sub-txt">${esc(n.wifi_gen)}</div>
         </td>
-        <td style="color:#a1a1aa;">${esc(n.vendor)}</td>
+        <td class="v-muted">${esc(n.vendor)}</td>
         <td>
           <div class="sig-wrap">
             <span style="font-weight:800;color:${col};min-width:46px;">${n.signal_dbm} dBm</span>
@@ -1558,7 +1704,7 @@ export function renderWifiView(wf) {
     curEl.style.color = signalColor(walk.current_dbm);
   } else {
     curEl.textContent = '—';
-    curEl.style.color = '#f8fafc';
+    curEl.style.color = '';
   }
   document.getElementById('walk-stat-minmax').textContent = (walk.min_dbm !== null && walk.min_dbm !== undefined)
     ? `${walk.min_dbm} / ${walk.max_dbm} dBm`
@@ -1590,6 +1736,8 @@ export function toggleHighlightWifiAp(bssid) {
 export function renderWifiChanCanvas(wf) {
   const canvas = document.getElementById('wifi-chan-canvas');
   if (!canvas) return;
+  const ct = getChartTheme();
+  const pal = ct.wifiPalette;
   const is24 = S.wifiGraphBand === '2.4 GHz';
   const is6 = S.wifiGraphBand === '6 GHz';
   const aps = (wf.networks || []).filter(n => n.band === S.wifiGraphBand);
@@ -1601,24 +1749,23 @@ export function renderWifiChanCanvas(wf) {
     const sideHtml = aps.length
       ? aps.slice(0, 14).map((ap, i) => {
           const sel = S.highlightedWifiBssid && S.highlightedWifiBssid === ap.bssid;
-          const col = WIFI_PALETTE[i % WIFI_PALETTE.length];
+          const col = pal[i % pal.length];
           return `<div class="wifi-side-item ${sel ? 'selected' : ''}" onclick="toggleHighlightWifiAp('${esc(ap.bssid)}')">
             <div style="min-width:0;">
               <div style="font-weight:800;font-size:10.5px;color:${col};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ap.ssid)}</div>
-              <div style="font-size:9px;color:#9ca3af;">Ch ${ap.channel} · ${esc(ap.security)}</div>
+              <div class="wifi-sub-txt">Ch ${ap.channel} · ${esc(ap.security)}</div>
             </div>
             <span style="font-weight:800;font-size:10.5px;color:${signalColor(ap.signal_dbm)}">${ap.signal_dbm}dBm</span>
           </div>`;
         }).join('')
-      : '<div style="font-size:10px;color:#71717a;padding:8px;">No APs in band</div>';
-    if (hasChanged('wifi-graph-ap-list', sideHtml)) sideEl.innerHTML = sideHtml;
+      : '<div class="v-muted" style="font-size:10px;padding:8px;">No APs in band</div>';
+    if (hasChanged('wifi-graph-ap-list', { sun: ct.isSun, html: sideHtml })) sideEl.innerHTML = sideHtml;
   }
 
   const cw = canvas.clientWidth || parseInt(canvas.getAttribute('width') || '0', 10);
   const ch = canvas.clientHeight || parseInt(canvas.getAttribute('height') || '0', 10);
   if (cw <= 0 || ch <= 0) return;
-  const isSun = document.body.classList.contains('sunlight-mode');
-  if (!hasChanged('canvas:wifi-chan-canvas', { w: cw, h: ch, sun: isSun, band: S.wifiGraphBand, hl: S.highlightedWifiBssid, aps })) return;
+  if (!hasChanged('canvas:wifi-chan-canvas', { w: cw, h: ch, sun: ct.isSun, pt: ct.isPentest, band: S.wifiGraphBand, hl: S.highlightedWifiBssid, aps })) return;
   const { ctx, w, h } = sizeCanvasForDpr(canvas);
   ctx.clearRect(0, 0, w, h);
 
@@ -1635,14 +1782,14 @@ export function renderWifiChanCanvas(wf) {
   if (is24 && wf.best_24g_channel) {
     const bx = xForCh(wf.best_24g_channel);
     const bw = (xForCh(wf.best_24g_channel + 2) - xForCh(wf.best_24g_channel - 2));
-    ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+    ctx.fillStyle = ct.isSun ? 'rgba(21, 128, 61, 0.12)' : 'rgba(34, 197, 94, 0.08)';
     ctx.fillRect(bx - bw / 2, padT, bw, plotH);
   }
 
-  ctx.strokeStyle = '#252830';
+  ctx.strokeStyle = ct.grid;
   ctx.lineWidth = 1;
   ctx.font = '10px Consolas, monospace';
-  ctx.fillStyle = '#71717a';
+  ctx.fillStyle = ct.axis;
   [-40, -60, -80, -100].forEach(db => {
     const y = yForDbm(db);
     ctx.beginPath();
@@ -1658,18 +1805,18 @@ export function renderWifiChanCanvas(wf) {
   ctx.textAlign = 'center';
   ticks.forEach(ch => {
     const x = xForCh(ch);
-    ctx.strokeStyle = '#1c1f26';
+    ctx.strokeStyle = ct.gridSub;
     ctx.beginPath();
     ctx.moveTo(x, padT);
     ctx.lineTo(x, padT + plotH);
     ctx.stroke();
-    ctx.fillStyle = (is24 && ch === wf.best_24g_channel) ? '#4ade80' : '#8b909a';
+    ctx.fillStyle = (is24 && ch === wf.best_24g_channel) ? ct.good : ct.axis;
     ctx.fillText(String(ch), x, h - 8);
   });
   ctx.textAlign = 'left';
 
   if (!aps.length) {
-    ctx.fillStyle = '#71717a';
+    ctx.fillStyle = ct.muted;
     ctx.font = '12px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`No ${S.wifiGraphBand} APs detected — tap RE-SCAN`, w / 2, h / 2);
@@ -1680,7 +1827,7 @@ export function renderWifiChanCanvas(wf) {
   const baseY = yForDbm(minDbm);
   const peakLabels = [];
   aps.forEach((ap, idx) => {
-    const col = WIFI_PALETTE[idx % WIFI_PALETTE.length];
+    const col = pal[idx % pal.length];
     const halfSpan = is24
       ? (ap.width_mhz >= 40 ? 4.0 : 2.0)
       : (ap.width_mhz >= 160 ? 15.0 : (ap.width_mhz >= 80 ? 7.5 : (ap.width_mhz >= 40 ? 3.8 : 2.0)));
@@ -1706,7 +1853,7 @@ export function renderWifiChanCanvas(wf) {
     ctx.fill();
 
     ctx.globalAlpha = isSel ? 1.0 : (isDim ? 0.3 : (ap.associated ? 1.0 : 0.85));
-    ctx.strokeStyle = isSel ? '#ffffff' : (ap.associated ? '#ffffff' : col);
+    ctx.strokeStyle = isSel ? ct.highlightStroke : (ap.associated ? ct.highlightStroke : col);
     ctx.lineWidth = isSel ? 2.8 : (ap.associated ? 2.4 : 1.7);
     ctx.stroke();
     ctx.restore();
@@ -1717,7 +1864,7 @@ export function renderWifiChanCanvas(wf) {
         txt: `${shortSsid} ${ap.signal_dbm}`,
         px: xForCh(cx),
         py: yPeak,
-        col: ap.associated ? '#4ade80' : col
+        col: ap.associated ? ct.good : col
       });
     }
   });
@@ -1751,7 +1898,7 @@ export function renderWifiChanCanvas(wf) {
       ctx.stroke();
       ctx.restore();
     }
-    ctx.fillStyle = '#14171d';
+    ctx.fillStyle = ct.labelBg;
     ctx.strokeStyle = lb.col;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -1772,8 +1919,8 @@ export function renderWifiWalkCanvas(walk) {
   const cw = canvas.clientWidth || parseInt(canvas.getAttribute('width') || '0', 10);
   const ch = canvas.clientHeight || parseInt(canvas.getAttribute('height') || '0', 10);
   if (cw <= 0 || ch <= 0) return;
-  const isSun = document.body.classList.contains('sunlight-mode');
-  if (!hasChanged('canvas:wifi-walk-canvas', { w: cw, h: ch, sun: isSun, walk })) return;
+  const ct = getChartTheme();
+  if (!hasChanged('canvas:wifi-walk-canvas', { w: cw, h: ch, sun: ct.isSun, pt: ct.isPentest, walk })) return;
   const { ctx, w, h } = sizeCanvasForDpr(canvas);
   ctx.clearRect(0, 0, w, h);
 
@@ -1785,30 +1932,30 @@ export function renderWifiWalkCanvas(walk) {
   const yForDbm = (dbm) => padT + plotH - ((Math.max(minDbm, Math.min(maxDbm, dbm)) - minDbm) / (maxDbm - minDbm)) * plotH;
 
   const zones = [
-    { db: -50, col: '#16a34a', lbl: '-50 EXCELLENT' },
-    { db: -67, col: '#ca8a04', lbl: '-67 GOOD' },
-    { db: -80, col: '#dc2626', lbl: '-80 WEAK' }
+    { db: -50, col: ct.good, lbl: '-50 EXCELLENT' },
+    { db: -67, col: ct.warn, lbl: '-67 GOOD' },
+    { db: -80, col: ct.bad, lbl: '-80 WEAK' }
   ];
   ctx.font = '9.5px Consolas, monospace';
   zones.forEach(z => {
     const y = yForDbm(z.db);
     ctx.strokeStyle = z.col;
-    ctx.globalAlpha = 0.45;
+    ctx.globalAlpha = 0.55;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(padL, y);
     ctx.lineTo(w - padR, y);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.globalAlpha = 0.85;
-    ctx.fillStyle = '#94a3b8';
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = ct.axis;
     ctx.fillText(`${z.db}dB`, 4, y + 3);
     ctx.fillText(z.lbl, w - padR - 86, y - 3);
   });
   ctx.globalAlpha = 1.0;
 
   if (!samples.length) {
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = ct.muted;
     ctx.font = '12px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Tap ▶ START WALK and walk the floor to map dBm signal strength', w / 2, h / 2);
@@ -1820,7 +1967,7 @@ export function renderWifiWalkCanvas(walk) {
   const stepX = plotW / Math.max(1, maxSlots - 1);
   const offset = maxSlots - samples.length;
 
-  ctx.strokeStyle = '#f59e0b';
+  ctx.strokeStyle = ct.trace;
   ctx.lineWidth = 2.2;
   ctx.beginPath();
   let drawing = false;
@@ -1843,7 +1990,7 @@ export function renderWifiWalkCanvas(walk) {
   samples.forEach((pt, i) => {
     const x = padL + (offset + i) * stepX;
     if (pt.signal_dbm === null || pt.signal_dbm === undefined) {
-      ctx.strokeStyle = '#ef4444';
+      ctx.strokeStyle = ct.bad;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(x, padT);

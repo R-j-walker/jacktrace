@@ -33,9 +33,23 @@ export function openTouchKeyboard({ title, initialValue, mode, secret, onDone })
     eyeBtn.classList.toggle('hidden', !S.kbSecret);
     eyeBtn.textContent = '👁 Show';
   }
+  const inp = document.getElementById('kb-display');
+  if (inp) {
+    inp.type = S.kbSecret ? 'password' : 'text';
+    inp.value = S.kbValue;
+  }
   document.getElementById('kb-modal').classList.remove('hidden');
   applyKbVirtualKeysState();
   renderTouchKeyboard();
+  if (inp) {
+    setTimeout(() => {
+      try {
+        inp.focus();
+        const len = inp.value.length;
+        inp.setSelectionRange(len, len);
+      } catch (_) {}
+    }, 20);
+  }
 }
 
 export function isTouchKeyboardOpen() {
@@ -68,29 +82,75 @@ export function kbToggleReveal() {
   S.kbReveal = !S.kbReveal;
   const eyeBtn = document.getElementById('btn-kb-eye');
   if (eyeBtn) eyeBtn.textContent = S.kbReveal ? '🙈 Hide' : '👁 Show';
+  const inp = document.getElementById('kb-display');
+  if (inp) {
+    const start = inp.selectionStart;
+    const end = inp.selectionEnd;
+    inp.type = (S.kbSecret && !S.kbReveal) ? 'password' : 'text';
+    try {
+      inp.focus();
+      if (start !== null && end !== null) inp.setSelectionRange(start, end);
+    } catch (_) {}
+  }
   renderKbDisplay();
 }
 
+function _kbSyncCaret(pos) {
+  const inp = document.getElementById('kb-display');
+  if (!inp) return;
+  inp.value = S.kbValue;
+  const clamped = Math.max(0, Math.min(S.kbValue.length, pos));
+  try {
+    inp.focus();
+    inp.setSelectionRange(clamped, clamped);
+  } catch (_) {}
+}
+
+export function kbMoveCursor(delta) {
+  const inp = document.getElementById('kb-display');
+  if (!inp) return;
+  const cur = (inp.selectionStart !== null && inp.selectionStart !== undefined) ? inp.selectionStart : S.kbValue.length;
+  const next = Math.max(0, Math.min(S.kbValue.length, cur + Number(delta || 0)));
+  try {
+    inp.focus();
+    inp.setSelectionRange(next, next);
+  } catch (_) {}
+}
+
 export function kbType(ch) {
-  S.kbValue += ch;
+  const inp = document.getElementById('kb-display');
+  const start = (inp && inp.selectionStart !== null) ? inp.selectionStart : S.kbValue.length;
+  const end = (inp && inp.selectionEnd !== null) ? inp.selectionEnd : start;
+  S.kbValue = S.kbValue.slice(0, start) + ch + S.kbValue.slice(end);
   renderKbDisplay();
+  _kbSyncCaret(start + ch.length);
 }
 
 export function kbTypeIdx(idx) {
   if (idx >= 0 && idx < S.kbKeyChars.length) {
-    S.kbValue += S.kbKeyChars[idx];
-    renderKbDisplay();
+    kbType(S.kbKeyChars[idx]);
   }
 }
 
 export function kbBackspace() {
-  S.kbValue = S.kbValue.slice(0, -1);
-  renderKbDisplay();
+  const inp = document.getElementById('kb-display');
+  const start = (inp && inp.selectionStart !== null) ? inp.selectionStart : S.kbValue.length;
+  const end = (inp && inp.selectionEnd !== null) ? inp.selectionEnd : start;
+  if (end > start) {
+    S.kbValue = S.kbValue.slice(0, start) + S.kbValue.slice(end);
+    renderKbDisplay();
+    _kbSyncCaret(start);
+  } else if (start > 0) {
+    S.kbValue = S.kbValue.slice(0, start - 1) + S.kbValue.slice(start);
+    renderKbDisplay();
+    _kbSyncCaret(start - 1);
+  }
 }
 
 export function kbClear() {
   S.kbValue = '';
   renderKbDisplay();
+  _kbSyncCaret(0);
 }
 
 export function kbToggleShift() {
@@ -99,6 +159,8 @@ export function kbToggleShift() {
 }
 
 export function kbSubmit() {
+  const inp = document.getElementById('kb-display');
+  if (inp) S.kbValue = inp.value;
   const cb = S.kbCallback;
   const out = S.kbValue;
   closeTouchKeyboard();
@@ -106,8 +168,18 @@ export function kbSubmit() {
 }
 
 export function renderKbDisplay() {
-  const shown = (S.kbSecret && !S.kbReveal) ? '•'.repeat(S.kbValue.length) : S.kbValue;
-  document.getElementById('kb-display').innerHTML = `${esc(shown)}<span class="kb-cursor"></span>`;
+  const inp = document.getElementById('kb-display');
+  if (!inp) return;
+  const wantType = (S.kbSecret && !S.kbReveal) ? 'password' : 'text';
+  if (inp.type !== wantType) inp.type = wantType;
+  if (inp.value !== S.kbValue) inp.value = S.kbValue;
+}
+
+const _kbInp = document.getElementById('kb-display');
+if (_kbInp) {
+  _kbInp.addEventListener('input', () => {
+    S.kbValue = _kbInp.value;
+  });
 }
 
 export function renderTouchKeyboard() {
@@ -313,45 +385,70 @@ export function onCmdPaletteKey(ev) {
   }
 }
 
+function _isOpen(id) {
+  const el = document.getElementById(id);
+  return Boolean(el && !el.classList.contains('hidden'));
+}
+
 document.addEventListener('keydown', (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
     ev.preventDefault();
-    const modal = document.getElementById('cmd-palette-modal');
-    if (modal && !modal.classList.contains('hidden')) closeCmdPalette();
+    if (_isOpen('cmd-palette-modal')) closeCmdPalette();
     else openCmdPalette();
     return;
   }
-  if (ev.key === 'Escape') {
-    const cm = document.getElementById('confirm-modal');
-    if (cm && !cm.classList.contains('hidden')) {
+  if (isTouchKeyboardOpen()) {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === 'Enter') {
       ev.preventDefault();
-      closeConfirmModal();
+      kbSubmit();
       return;
     }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeTouchKeyboard();
+      return;
+    }
+    const inp = document.getElementById('kb-display');
+    if (document.activeElement === inp) {
+      // Let native <input> handle cursor arrows, Backspace, Delete, and character typing without double insertion
+      return;
+    }
+    if (ev.key === 'Backspace') {
+      ev.preventDefault();
+      kbBackspace();
+    } else if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      kbMoveCursor(-1);
+    } else if (ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      kbMoveCursor(1);
+    } else if (ev.key.length === 1) {
+      ev.preventDefault();
+      kbType(ev.key);
+    }
+    return;
   }
-  if (!isTouchKeyboardOpen()) return;
-  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  if (ev.key === 'Enter') {
-    ev.preventDefault();
-    kbSubmit();
-  } else if (ev.key === 'Escape') {
-    ev.preventDefault();
-    closeTouchKeyboard();
-  } else if (ev.key === 'Backspace' || ev.key === 'Delete') {
-    ev.preventDefault();
-    kbBackspace();
-  } else if (ev.key.length === 1) {
-    ev.preventDefault();
-    kbType(ev.key);
+  if (ev.key === 'Escape') {
+    if (_isOpen('confirm-modal')) { ev.preventDefault(); closeConfirmModal(); return; }
+    if (_isOpen('cmd-palette-modal')) { ev.preventDefault(); closeCmdPalette(); return; }
+    if (_isOpen('audit-action-sheet')) { ev.preventDefault(); H.closeAuditActionSheet(); return; }
+    if (_isOpen('job-profile-modal')) { ev.preventDefault(); H.closeJobProfileModal(); return; }
+    if (_isOpen('pentest-gate-modal')) { ev.preventDefault(); H.closePentestGate(); return; }
+    if (_isOpen('pdf-modal')) { ev.preventDefault(); H.closePdfReport(); return; }
+    if (_isOpen('host-modal')) { ev.preventDefault(); H.closeHostModal(); return; }
+    if (_isOpen('sys-modal')) { ev.preventDefault(); H.closeSysModal(); return; }
+    if (_isOpen('tools-drawer')) { ev.preventDefault(); H.closeToolsDrawer(); return; }
   }
 });
 
 document.addEventListener('paste', (ev) => {
   if (!isTouchKeyboardOpen()) return;
+  const inp = document.getElementById('kb-display');
+  if (document.activeElement === inp) return;
   const txt = ev.clipboardData ? ev.clipboardData.getData('text') : '';
   if (txt) {
     ev.preventDefault();
-    S.kbValue += txt.replace(/[\r\n]+/g, '');
-    renderKbDisplay();
+    kbType(txt.replace(/[\r\n]+/g, ''));
   }
 });

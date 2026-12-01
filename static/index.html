@@ -42,6 +42,10 @@
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
             <span>LOG</span>
           </button>
+          <button class="rail-btn rail-overflow-item" id="rail-autotest" data-action="nav" data-arg="autotest" title="7-Step AutoTest Checklist">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            <span>AUTO</span>
+          </button>
           <button class="rail-btn rail-overflow-item" id="rail-scan" data-action="nav" data-arg="scan" title="Subnet Host Scanner &amp; WoL">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V13m0 0L6.8 17.2M12 13l5.2 4.2"/></svg>
             <span>SCAN</span>
@@ -399,8 +403,12 @@
                     </div>
                   </div>
                   <div class="fp-bezel">
-                    <div class="fp-grid cols-12" id="fp-grid"></div>
+                    <div class="fp-bezel-row">
+                      <div class="fp-grid cols-12" id="fp-grid"></div>
+                      <div class="fp-sfp-bank" id="fp-sfp-bank"></div>
+                    </div>
                   </div>
+                  <div class="fp-inspector" id="fp-inspector">Tap any RJ45 port or SFP+ bay to inspect live switch/port telemetry</div>
                   <div class="fp-footer">
                     <span id="sw-loc">Plug eth0 into a wall socket</span>
                     <span id="fp-footer">TOP: ODD • BOT: EVEN</span>
@@ -507,7 +515,7 @@
           <!-- VIEW: BROADCOM HARDWARE TDR, WIREMAP & LINE STRESS -->
           <section class="view" id="view-link">
             <div class="cmd-bar">
-              <div class="seg-tabs">
+              <div class="seg-tabs link-seg-tabs">
                 <button class="seg-tab active" id="ltab-tdr" data-action="setLinkTab" data-arg="tdr">📏 TDR</button>
                 <button class="seg-tab" id="ltab-wiremap" data-action="setLinkTab" data-arg="wiremap">🔌 WIREMAP</button>
               </div>
@@ -516,6 +524,7 @@
                 <button class="target-chip active" id="tdr-nvp-cat5e" data-action="setTdrPreset" data-arg="cat5e">Cat5e 69%</button>
                 <button class="target-chip" id="tdr-nvp-cat6" data-action="setTdrPreset" data-arg="cat6">Cat6 72%</button>
                 <button class="target-chip" id="tdr-nvp-cat6a" data-action="setTdrPreset" data-arg="cat6a">Cat6A 76%</button>
+                <button class="mini-btn" id="btn-cable-unit" data-action="toggleCableUnit" title="Switch cable length units (meters / feet)">Units: m</button>
               </div>
               <div class="cmd-strip-acts" id="tdr-top-acts">
                 <button class="cmd-btn cmd-primary" id="btn-tdr" data-action="runTdrPulse">
@@ -530,102 +539,105 @@
               </div>
             </div>
 
-            <!-- SUB-TAB 1: 4-PAIR HARDWARE TDR -->
-            <div class="diag-pane" id="link-pane-tdr">
-              <div class="cmd-strip" id="pair-banner">
-                <div class="cmd-strip-info">
-                  <div style="display:flex;align-items:flex-start;gap:7px;">
-                    <span class="verdict-chip" id="pair-chip">—</span>
-                    <div class="banner-title" id="pair-banner-title">Checking Physical Layer...</div>
+            <div class="link-split-wrap" id="link-split-wrap">
+              <!-- SUB-TAB 1: 4-PAIR HARDWARE TDR -->
+              <div class="diag-pane" id="link-pane-tdr">
+                <div class="cmd-strip" id="pair-banner">
+                  <div class="cmd-strip-info">
+                    <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                      <span class="verdict-chip" id="pair-chip">—</span>
+                      <div class="banner-title" id="pair-banner-title">Checking Physical Layer...</div>
+                      <span class="tile-stat hidden" id="tdr-skew-badge">Skew: —</span>
+                    </div>
+                    <div class="banner-sub" id="pair-banner-sub">Broadcom BCM54213PE TDR • Tap PULSE TDR to measure cable length &amp; faults</div>
                   </div>
-                  <div class="banner-sub" id="pair-banner-sub">Broadcom BCM54213PE TDR • Tap PULSE TDR to measure cable length &amp; faults</div>
                 </div>
-              </div>
 
-              <!-- 4-Pair TIA-568B TDR Reflectometry Panel with Distance Scale -->
-              <div class="tdr-panel">
-                <div class="tdr-scale-hdr">
-                  <span>TIA-568B PAIR</span>
-                  <div class="tdr-scale-ticks" id="tdr-scale-labels">
-                    <span>0m</span><span>10m</span><span>20m</span><span>30m</span><span>40m SCALE</span>
+                <!-- 4-Pair TIA-568B TDR Reflectometry Panel with Distance Scale -->
+                <div class="tdr-panel">
+                  <div class="tdr-scale-hdr">
+                    <span>TIA-568B PAIR</span>
+                    <div class="tdr-scale-ticks" id="tdr-scale-labels">
+                      <span>0m</span><span>10m</span><span>20m</span><span>30m</span><span>40m SCALE</span>
+                    </div>
+                    <span style="text-align:right;">MEASUREMENT</span>
                   </div>
-                  <span style="text-align:right;">MEASUREMENT</span>
+                  <div class="tdr-rows-wrap" id="tdr-rows"></div>
                 </div>
-                <div class="tdr-rows-wrap" id="tdr-rows"></div>
-              </div>
 
-              <!-- Bottom 4-Metric Telemetry Strip -->
-              <div class="diag-stat-row">
-                <div class="pdf-stat-box">
-                  <div class="pdf-stat-lbl">NIC / LINK SPEED</div>
-                  <div class="pdf-stat-val" id="phy-nic-speed">—</div>
-                </div>
-                <div class="pdf-stat-box">
-                  <div class="pdf-stat-lbl">AUTONEG / PAIRS</div>
-                  <div class="pdf-stat-val" id="phy-autoneg">—</div>
-                  <div class="stat-micro" id="phy-frames">—</div>
-                </div>
-                <div class="pdf-stat-box">
-                  <div class="pdf-stat-lbl">BURST LINE STRESS</div>
-                  <div class="pdf-stat-val" id="st-verdict">Not Run</div>
-                  <div class="stat-micro" id="st-loss">—</div>
-                </div>
-                <div class="pdf-stat-box">
-                  <div class="pdf-stat-lbl">PHY RX CRC ERR</div>
-                  <div class="pdf-stat-val v-cyan" id="st-crc">0 total</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- SUB-TAB 2: SOFTWARE WIREMAP & PHY INTEGRITY -->
-            <div class="diag-pane hidden" id="link-pane-wiremap">
-              <div class="cmd-strip" id="wm-banner">
-                <div class="cmd-strip-info">
-                  <div style="display:flex;align-items:center;gap:7px;">
-                    <span class="verdict-chip" id="wm-chip">—</span>
-                    <div class="banner-title" id="wm-title">Inspecting PHY Wiring State...</div>
+                <!-- Bottom 4-Metric Telemetry Strip -->
+                <div class="diag-stat-row">
+                  <div class="pdf-stat-box">
+                    <div class="pdf-stat-lbl">NIC / LINK SPEED</div>
+                    <div class="pdf-stat-val" id="phy-nic-speed">—</div>
                   </div>
-                  <div class="banner-sub" id="wm-sub">IEEE 802.3 &amp; Broadcom BCM54213PE DSP Integrity</div>
-                </div>
-                <div class="cmd-strip-acts">
-                  <button class="cmd-btn cmd-primary" id="btn-wm-tdr" data-action="runTdrPulse">
-                    <span>PULSE TDR</span>
-                  </button>
-                  <button class="cmd-btn cmd-neutral" data-action="resetPhyErrors">
-                    <span>RESET ERR</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="wm-card">
-                <div class="wm-hdr">
-                  <span>LOCAL RJ45 (TIA-568B)</span>
-                  <span class="v-cyan" id="wm-hdr-role">4-PAIR SOFTWARE WIREMAP</span>
-                  <span>FAR END</span>
-                </div>
-                <svg id="wm-svg" class="wm-svg" viewBox="0 0 680 128" preserveAspectRatio="xMidYMid meet"></svg>
-              </div>
-
-              <div class="two-col compact-two-col">
-                <div class="info-card compact-card">
-                  <div class="card-hdr">PHY WIRING &amp; LOCK</div>
-                  <div class="kv"><span class="k">PHY Pin Role</span><span class="v" id="wm-mdix">—</span></div>
-                  <div class="kv"><span class="k">1000T Role</span><span class="v" id="wm-role">—</span></div>
-                  <div class="kv"><span class="k">RX Lock (Loc/Rem)</span><span class="v" id="wm-rxlock">—</span></div>
-                  <div class="kv"><span class="k">PHY Chip</span><span class="v v-cyan" id="wm-phy">—</span></div>
-                </div>
-
-                <div class="info-card compact-card">
-                  <div class="card-hdr">SIGNAL &amp; SPLIT-PAIR MONITORS</div>
-                  <div class="kv"><span class="k">1G Idle Errors</span><span class="v" id="wm-idle">0</span></div>
-                  <div class="kv"><span class="k">RX Symbol Err</span><span class="v" id="wm-sym">0</span></div>
-                  <div class="kv"><span class="k">False Carrier</span><span class="v" id="wm-fcs">0</span></div>
-                  <div class="kv"><span class="k">RX NOT_OK (L/R)</span><span class="v" id="wm-nok">0 / 0</span></div>
+                  <div class="pdf-stat-box">
+                    <div class="pdf-stat-lbl">AUTONEG / PAIRS</div>
+                    <div class="pdf-stat-val" id="phy-autoneg">—</div>
+                    <div class="stat-micro" id="phy-frames">—</div>
+                  </div>
+                  <div class="pdf-stat-box">
+                    <div class="pdf-stat-lbl">BURST LINE STRESS</div>
+                    <div class="pdf-stat-val" id="st-verdict">Not Run</div>
+                    <div class="stat-micro" id="st-loss">—</div>
+                  </div>
+                  <div class="pdf-stat-box">
+                    <div class="pdf-stat-lbl">PHY RX CRC ERR</div>
+                    <div class="pdf-stat-val v-cyan" id="st-crc">0 total</div>
+                  </div>
                 </div>
               </div>
 
-              <div class="wm-note">
-                Software PHY map detects opens, shorts, cross-shorts, 2-pair downshift, MDI-X &amp; split-pair noise. Pin reversals require a DC dongle.
+              <!-- SUB-TAB 2: SOFTWARE WIREMAP & PHY INTEGRITY -->
+              <div class="diag-pane hidden" id="link-pane-wiremap">
+                <div class="cmd-strip" id="wm-banner">
+                  <div class="cmd-strip-info">
+                    <div style="display:flex;align-items:center;gap:7px;">
+                      <span class="verdict-chip" id="wm-chip">—</span>
+                      <div class="banner-title" id="wm-title">Inspecting PHY Wiring State...</div>
+                    </div>
+                    <div class="banner-sub" id="wm-sub">IEEE 802.3 &amp; Broadcom BCM54213PE DSP Integrity</div>
+                  </div>
+                  <div class="cmd-strip-acts">
+                    <button class="cmd-btn cmd-primary" id="btn-wm-tdr" data-action="runTdrPulse">
+                      <span>PULSE TDR</span>
+                    </button>
+                    <button class="cmd-btn cmd-neutral" data-action="resetPhyErrors">
+                      <span>RESET ERR</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="wm-card">
+                  <div class="wm-hdr">
+                    <span>LOCAL RJ45 (TIA-568B PINS 1–8)</span>
+                    <span class="v-cyan" id="wm-hdr-role">8-PIN / 4-PAIR WIREMAP</span>
+                    <span>FAR END</span>
+                  </div>
+                  <svg id="wm-svg" class="wm-svg" viewBox="0 0 680 184" preserveAspectRatio="xMidYMid meet"></svg>
+                </div>
+
+                <div class="two-col compact-two-col">
+                  <div class="info-card compact-card">
+                    <div class="card-hdr">PHY WIRING &amp; LOCK</div>
+                    <div class="kv"><span class="k">PHY Pin Role</span><span class="v" id="wm-mdix">—</span></div>
+                    <div class="kv"><span class="k">1000T Role</span><span class="v" id="wm-role">—</span></div>
+                    <div class="kv"><span class="k">RX Lock (Loc/Rem)</span><span class="v" id="wm-rxlock">—</span></div>
+                    <div class="kv"><span class="k">PHY Chip</span><span class="v v-cyan" id="wm-phy">—</span></div>
+                  </div>
+
+                  <div class="info-card compact-card">
+                    <div class="card-hdr">SIGNAL &amp; SPLIT-PAIR MONITORS</div>
+                    <div class="kv"><span class="k">1G Idle Errors</span><span class="v" id="wm-idle">0</span></div>
+                    <div class="kv"><span class="k">RX Symbol Err</span><span class="v" id="wm-sym">0</span></div>
+                    <div class="kv"><span class="k">False Carrier</span><span class="v" id="wm-fcs">0</span></div>
+                    <div class="kv"><span class="k">RX NOT_OK (L/R)</span><span class="v" id="wm-nok">0 / 0</span></div>
+                  </div>
+                </div>
+
+                <div class="wm-note">
+                  Software PHY map detects opens, shorts, cross-shorts, 2-pair downshift, MDI-X &amp; split-pair noise. Pin reversals require a DC dongle.
+                </div>
               </div>
             </div>
           </section>
@@ -903,9 +915,9 @@
                 <button class="seg-tab" id="scantab-services" data-action="setScanTab" data-arg="services">SERVICES (mDNS/SSDP)</button>
               </div>
               <div class="cmd-strip-acts" id="scan-hosts-acts">
-                <button class="cmd-btn cmd-neutral" data-action="nextScanPage" title="Next Page">
-                  <span id="btn-scan-page-sub">PG 1/1</span> ▾
-                </button>
+                <button class="cmd-btn cmd-neutral" data-action="prevScanPage" title="Previous Page">◀</button>
+                <span class="scan-pg-lbl" id="btn-scan-page-sub">PG 1/1</span>
+                <button class="cmd-btn cmd-neutral" data-action="nextScanPage" title="Next Page">▶</button>
                 <button class="cmd-btn cmd-primary" data-action="startSubnetScan">
                   <span id="btn-scan-title">SWEEP /24</span>
                 </button>
@@ -922,6 +934,19 @@
                   <div class="card-hdr-flex" style="margin-bottom:3px;">
                     <span id="scan-hdr-left">0 DEVICES • SUBNET —</span>
                     <span class="stat-micro" id="scan-hdr-right">Tap any host for 17-port TCP inspect &amp; WoL</span>
+                  </div>
+                  <div class="scan-filter-bar" id="scan-filter-bar">
+                    <div class="chip-row" id="scan-role-chips">
+                      <button class="target-chip active" data-sr="ALL" data-action="setScanRoleFilter" data-arg="ALL">ALL</button>
+                      <button class="target-chip" data-sr="GW" data-action="setScanRoleFilter" data-arg="GW">GW</button>
+                      <button class="target-chip" data-sr="SW" data-action="setScanRoleFilter" data-arg="SW">SW/AP</button>
+                      <button class="target-chip" data-sr="END" data-action="setScanRoleFilter" data-arg="END">END</button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                      <button class="mini-btn" id="btn-scan-sort" data-action="cycleScanSort" title="Cycle Sort Order">Sort: IP</button>
+                      <button class="mini-btn" id="btn-scan-search" data-action="openScanSearch" title="Filter Hosts">🔍 Search</button>
+                      <button class="mini-btn hidden" id="btn-scan-search-clr" data-action="clearScanSearch" title="Clear Host Filter">✕</button>
+                    </div>
                   </div>
                   <div class="scan-table-wrap" id="scan-table-wrap">
                     <table class="data-table scan-table">
@@ -1025,7 +1050,10 @@
                   <button class="target-chip hidden" id="btn-wband-6g" data-b="6 GHz" data-action="setWifiBandFilter" data-arg="6 GHz">6G (<span id="wcnt-6">0</span>)</button>
                   <span class="pill tile-chip" id="wifi-best-ch">Best 2.4G: Ch —</span>
                 </div>
-                <div style="display:flex;gap:6px;flex-shrink:0;">
+                <div style="display:flex;gap:5px;flex-shrink:0;align-items:center;">
+                  <button class="mini-btn" id="btn-wifi-search" data-action="openWifiSearch" title="Filter SSID / BSSID / Vendor">🔍</button>
+                  <button class="mini-btn hidden" id="btn-wifi-search-clr" data-action="clearWifiSearch" title="Clear Wi-Fi Filter">✕</button>
+                  <button class="mini-btn" id="btn-wifi-sort" data-action="cycleWifiSort" title="Cycle Sort Order">Sort: RSSI</button>
                   <button class="mini-btn" data-action="openSysWifiTab">Switch Wi-Fi</button>
                   <button class="diag-go-btn" id="btn-wifi-scan" data-action="scanWifiNow">SCAN WI-FI</button>
                 </div>
@@ -1284,6 +1312,29 @@
                       <button class="mini-btn hidden" id="btn-clear-golden" data-action="clearGoldenBaselineNow" title="Clear Golden Port Baseline">✕</button>
                     </div>
                   </div>
+                  <div class="audit-filter-row">
+                    <div class="chip-row" id="audit-filter-bar">
+                      <button class="target-chip active" id="af-all" data-af="ALL" data-action="setAuditFilter" data-arg="ALL">ALL 0</button>
+                      <button class="target-chip" id="af-pass" data-af="PASS" data-action="setAuditFilter" data-arg="PASS">PASS 0</button>
+                      <button class="target-chip" id="af-drift" data-af="DRIFT" data-action="setAuditFilter" data-arg="DRIFT">DRIFT 0</button>
+                      <button class="target-chip" id="af-fail" data-af="FAIL" data-action="setAuditFilter" data-arg="FAIL">FAIL 0</button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                      <button class="mini-btn" id="btn-audit-search" data-action="openAuditSearch" title="Search Drops / Notes">🔍</button>
+                      <button class="mini-btn hidden" id="btn-audit-search-clr" data-action="clearAuditSearch" title="Clear Search">✕</button>
+                      <button class="mini-btn" data-action="prevAuditPage" title="Previous Audit Page">◀</button>
+                      <span class="scan-pg-lbl" id="audit-page-lbl">1/1</span>
+                      <button class="mini-btn" data-action="nextAuditPage" title="Next Audit Page">▶</button>
+                    </div>
+                  </div>
+                  <div class="audit-prog-wrap" id="audit-prog-wrap">
+                    <div class="audit-prog-track">
+                      <div class="audit-prog-seg pass" id="audit-prog-pass" style="width:0%"></div>
+                      <div class="audit-prog-seg drift" id="audit-prog-drift" style="width:0%"></div>
+                      <div class="audit-prog-seg fail" id="audit-prog-fail" style="width:0%"></div>
+                    </div>
+                    <span class="audit-prog-txt" id="audit-prog-txt">0✓ 0! 0✕</span>
+                  </div>
                   <div class="golden-drift-strip hidden" id="audit-golden-drift"></div>
 
                   <div class="audit-table-wrap">
@@ -1292,10 +1343,8 @@
                         <tr>
                           <th>DROP</th>
                           <th>SWITCH / PORT</th>
-                          <th>TDR / CABLE</th>
-                          <th>LINK</th>
-                          <th>STATUS</th>
-                          <th></th>
+                          <th>LINK &amp; NOTES</th>
+                          <th style="text-align:right;">VERDICT</th>
                         </tr>
                       </thead>
                       <tbody id="audit-tbody"></tbody>
@@ -2181,10 +2230,10 @@
             <span style="color:#f87171;font-weight:900;letter-spacing:0.8px;">⚠ AUTHORIZED PENTEST MODE</span>
             <button class="mini-btn" data-action="closePentestGate">✕ Close</button>
           </div>
-          <div style="font-size:11.5px;color:#e4e4e7;line-height:1.45;">
+          <div style="font-size:11.5px;color:var(--text-soft);line-height:1.45;">
             Pentest Mode switches JackTrace into its red security workbench and unlocks active auditing controls.
             <br><br>
-            <span style="color:#fca5a5;">Use only on networks you own or have explicit written authorization to test.</span> Pentest Mode always resets to Standard Mode on reboot.
+            <span style="color:var(--bad);">Use only on networks you own or have explicit written authorization to test.</span> Pentest Mode always resets to Standard Mode on reboot.
           </div>
           <div class="sys-btn-row" style="margin-top:4px;">
             <button class="sys-btn" data-action="closePentestGate">Cancel</button>
@@ -2196,11 +2245,11 @@
       <!-- TOUCH CONFIRMATION MODAL -->
       <div class="sys-modal hidden" id="confirm-modal" style="z-index:60;">
         <div class="sys-dialog confirm-dialog" id="confirm-dialog">
-          <div class="card-hdr-flex" style="border-bottom:1px solid #2b2e36;padding-bottom:6px;">
-            <span id="confirm-title" style="color:#fbbf24;font-weight:900;letter-spacing:0.6px;">CONFIRM ACTION</span>
+          <div class="card-hdr-flex" style="border-bottom:1px solid var(--border);padding-bottom:6px;">
+            <span id="confirm-title" style="color:var(--accent-bright);font-weight:900;letter-spacing:0.6px;">CONFIRM ACTION</span>
             <button class="mini-btn" data-action="closeConfirmModal">✕ Close</button>
           </div>
-          <div id="confirm-msg" style="font-size:11.5px;color:#e4e4e7;line-height:1.45;white-space:pre-line;"></div>
+          <div id="confirm-msg" style="font-size:11.5px;color:var(--text-soft);line-height:1.45;white-space:pre-line;"></div>
           <div class="sys-btn-row" style="margin-top:4px;">
             <button class="sys-btn confirm-btn" id="confirm-cancel-btn" data-action="closeConfirmModal">Cancel</button>
             <button class="sys-btn confirm-btn" id="confirm-ok-btn" data-action="acceptConfirmModal">Confirm</button>
@@ -2211,14 +2260,14 @@
       <!-- REMOTE LAN ACCESS PIN MODAL -->
       <div class="sys-modal hidden" id="auth-pin-modal" style="z-index:65;">
         <div class="sys-dialog confirm-dialog" style="width:390px;">
-          <div class="card-hdr-flex" style="border-bottom:1px solid #2b2e36;padding-bottom:6px;">
-            <span style="color:#fbbf24;font-weight:900;letter-spacing:0.6px;">🔒 REMOTE ACCESS PIN</span>
+          <div class="card-hdr-flex" style="border-bottom:1px solid var(--border);padding-bottom:6px;">
+            <span style="color:var(--accent-bright);font-weight:900;letter-spacing:0.6px;">🔒 REMOTE ACCESS PIN</span>
           </div>
-          <div style="font-size:11.5px;color:#d4d4d8;line-height:1.45;">
+          <div style="font-size:11.5px;color:var(--text-soft);line-height:1.45;">
             Enter the 6-digit PIN shown on the JackTrace screen (<span class="mono">SYS → REMOTE</span>) to unlock remote control over the LAN.
           </div>
           <input type="password" id="auth-pin-input" class="pin-input-box" inputmode="numeric" maxlength="16" placeholder="••••••" onkeydown="if(event.key==='Enter') submitAuthPin()">
-          <div id="auth-pin-err" style="font-size:10.5px;color:#fda4af;min-height:14px;"></div>
+          <div id="auth-pin-err" style="font-size:10.5px;color:var(--bad);min-height:14px;"></div>
           <div class="sys-btn-row">
             <button class="sys-btn confirm-btn active" data-action="submitAuthPin">Unlock Session</button>
           </div>
@@ -2243,6 +2292,31 @@
         <iframe class="pdf-iframe hidden" id="pdf-iframe" title="Audit PDF Preview" src="about:blank"></iframe>
       </div>
 
+      <!-- DROP ACTION SHEET MODAL (AUDIT ROW TAP) -->
+      <div class="action-sheet-overlay hidden" id="audit-action-sheet" data-action="closeAuditActionSheetBackdrop">
+        <div class="action-sheet-card" role="dialog" aria-modal="true" aria-labelledby="aas-title">
+          <div class="action-sheet-hdr">
+            <div style="min-width:0;">
+              <div class="action-sheet-title" id="aas-title">W-01</div>
+              <div class="action-sheet-sub" id="aas-sub">—</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <span class="verdict-chip" id="aas-verdict">PASS</span>
+              <button class="mini-btn" data-action="closeAuditActionSheet">✕ Close</button>
+            </div>
+          </div>
+          <div class="action-sheet-sub" id="aas-meta">—</div>
+          <div class="golden-drift-strip hidden" id="aas-drift"></div>
+          <div class="action-sheet-notes" id="aas-notes">No notes recorded for this drop.</div>
+          <div class="action-sheet-btns">
+            <button class="sys-btn action-sheet-btn" id="aas-btn-golden" data-action="auditSheetSetGolden">★ Set Golden</button>
+            <button class="sys-btn action-sheet-btn" data-action="auditSheetPrint">🖨 Print Label</button>
+            <button class="sys-btn action-sheet-btn" data-action="auditSheetEditNotes">✎ Edit Notes</button>
+            <button class="sys-btn sys-danger action-sheet-btn" data-action="auditSheetDelete">🗑 Delete</button>
+          </div>
+        </div>
+      </div>
+
       <!-- ON-SCREEN TOUCH KEYBOARD & IP NUMPAD MODAL -->
       <div class="kb-modal hidden" id="kb-modal">
         <div class="kb-topbar">
@@ -2255,7 +2329,9 @@
           </div>
         </div>
         <div class="kb-display-row">
-          <div class="kb-display" id="kb-display"></div>
+          <input type="text" class="kb-display" id="kb-display" autocomplete="off" spellcheck="false" aria-label="Touch keyboard input">
+          <button class="kb-action-btn kb-arrow-btn" data-action="kbMoveCursor" data-arg="-1" data-arg-type="num" title="Move cursor left">◀</button>
+          <button class="kb-action-btn kb-arrow-btn" data-action="kbMoveCursor" data-arg="1" data-arg-type="num" title="Move cursor right">▶</button>
           <button class="kb-action-btn" data-action="kbBackspace">⌫</button>
           <button class="kb-action-btn" data-action="kbClear">CLR</button>
           <button class="kb-done-btn" data-action="kbSubmit">✓ DONE</button>

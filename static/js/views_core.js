@@ -9,8 +9,17 @@ import {
   copyToClipboard,
   apiPost,
   recordSpeedRunHistory,
+  getChartTheme,
+  fmtDistance,
+  toggleCableUnit,
 } from './state.js?v=6.5';
 import { openTouchKeyboard } from './keyboard.js?v=6.5';
+
+export { toggleCableUnit };
+
+export function isWideLinkSplit() {
+  return document.body.classList.contains('app-mode') && window.innerWidth >= 1080 && window.innerHeight >= 580;
+}
 
 export function drillAutoTestStep(key) {
   if (key === 'link') { H.nav('link'); return; }
@@ -89,13 +98,65 @@ export function renderAutoTestView(s) {
   }
 }
 
-export function renderFaceplate(sw, blink) {
+export function selectFaceplatePort(portKey) {
+  S.selectedFpPort = String(portKey);
+  if (S.latestSnap && S.latestSnap.switch) {
+    renderFaceplate(S.latestSnap.switch, S.latestSnap.blink || {}, S.latestSnap);
+  }
+}
+
+function _buildFpInspectorText(sw, s, selKey, total, sfpBase, sfpCount, target) {
+  const link = (s && s.link) || {};
+  const poe = (s && s.poe) || {};
+  const vlan = (s && s.vlan) || {};
+  const peers = new Set((sw.panel && sw.panel.active_peer_ports) || []);
+  const sfpDom = link.sfp_dom || {};
+  if (String(selKey).startsWith('sfp-')) {
+    const idx = parseInt(String(selKey).slice(4), 10) || 0;
+    const sfpNum = sfpBase + idx;
+    if (sfpDom.present && idx === 0) {
+      const txS = sfpDom.tx_power_dbm != null ? `Tx ${sfpDom.tx_power_dbm}dBm` : '';
+      const rxS = sfpDom.rx_power_dbm != null ? `Rx ${sfpDom.rx_power_dbm}dBm` : '';
+      const tS = sfpDom.temp_c != null ? `${sfpDom.temp_c}°C` : '';
+      return `SFP+ Bay ${sfpNum} · Optics DOM Active (${[txS, rxS, tS].filter(Boolean).join(' · ') || sfpDom.vendor})`;
+    }
+    if (target === sfpNum) {
+      return `SFP+ Bay ${sfpNum} (${sw.port_id}) · Connected Uplink (${link.speed_mbps || '?'}M)`;
+    }
+    return `SFP+ Bay ${sfpNum} (${sw.switch_name || 'Switch'}) · Fiber Uplink Slot (${idx < sfpCount ? 'Ready' : '—'})`;
+  }
+  const p = parseInt(String(selKey), 10);
+  if (!Number.isFinite(p)) return 'Tap any RJ45 port or SFP+ bay to inspect live switch/port telemetry';
+  if (p === target) {
+    const spd = link.carrier_up ? `${link.speed_mbps >= 2500 ? (link.speed_mbps / 1000).toFixed(1) + 'GbE' : (link.speed_mbps || '?') + 'M'} ${link.duplex}` : 'No Carrier';
+    const poeTxt = poe.supported ? `${poe.standard}${poe.allocated_watts ? ' (' + poe.allocated_watts + 'W)' : ''}` : 'No PoE';
+    const vlanTxt = vlan.native_vlan ? `VLAN ${vlan.native_vlan}` : 'Untagged';
+    const snmpMatched = s && s.snmp && s.snmp.matched_port && s.snmp.matched_port !== '—'
+      ? ` · SNMP Err: RX ${s.snmp.if_in_errors ?? 0}/TX ${s.snmp.if_out_errors ?? 0}`
+      : '';
+    return `Port ${p} (${sw.port_id || 'This Port'}) · ${spd} · ${poeTxt} · ${vlanTxt} · ${link.rx_crc_errors || 0} CRC${snmpMatched}`;
+  }
+  if (peers.has(p)) {
+    return `Port ${p} · Active Peer Port on ${sw.switch_name || 'Switch'} (tap SNMPv2c tab for per-port counters)`;
+  }
+  return `Port ${p} · Down / Unpatched on ${sw.switch_name || 'Switch'}`;
+}
+
+export function renderFaceplate(sw, blink, fullSnap = null) {
   const grid = document.getElementById('fp-grid');
   if (!grid) return;
+  const s = fullSnap || S.latestSnap || {};
+  const poeSupported = Boolean(s.poe && s.poe.supported);
+  const sfpDom = (s.link && s.link.sfp_dom) || {};
   const card = grid.closest('.faceplate-panel');
   const total = (sw.panel && sw.panel.total_ports) ? sw.panel.total_ports : 24;
   const target = sw.detected && sw.panel ? sw.panel.port_number : null;
   const peers = new Set((sw.panel && sw.panel.active_peer_ports) || []);
+
+  if (!S.selectedFpPort && target) {
+    S.selectedFpPort = String(target);
+  }
+  const selKey = S.selectedFpPort || (target ? String(target) : '');
 
   const fpTitle = document.getElementById('fp-title');
   if (fpTitle) fpTitle.textContent = `${total}-PORT PANEL MAP`;
@@ -124,10 +185,13 @@ export function renderFaceplate(sw, blink) {
   let cells = [];
   if (total === 8) {
     grid.classList.add('cols-8');
-    if (fpFoot) fpFoot.textContent = 'Single Row (01–08)';
+    if (fpFoot) fpFoot.textContent = 'Single Row (01–08) + SFP+ Uplinks';
     for (let p = 1; p <= 8; p++) {
-      const cls = (p === target) ? targetCls : (peers.has(p) ? 'peer' : '');
-      cells.push(`<div class="rj-cell ${cls}">${p}</div>`);
+      const isTgt = p === target;
+      const cls = isTgt ? targetCls : (peers.has(p) ? 'peer' : '');
+      const selCls = selKey === String(p) ? 'selected' : '';
+      const poeMark = (isTgt && poeSupported) ? '<span class="rj-poe-mark">⚡</span>' : '';
+      cells.push(`<button type="button" class="rj-cell ${cls} ${selCls}" data-action="selectFaceplatePort" data-arg="${p}" title="Port ${p}">${poeMark}${p}</button>`);
     }
   } else {
     const cols = Math.min(24, Math.max(8, Math.floor(total / 2)));
@@ -136,15 +200,39 @@ export function renderFaceplate(sw, blink) {
     for (const start of [1, 2]) {
       for (let c = 0; c < cols; c++) {
         const p = start + c * 2;
-        const cls = (p === target) ? targetCls : (peers.has(p) ? 'peer' : '');
+        const isTgt = p === target;
+        const cls = isTgt ? targetCls : (peers.has(p) ? 'peer' : '');
+        const selCls = selKey === String(p) ? 'selected' : '';
+        const poeMark = (isTgt && poeSupported) ? '<span class="rj-poe-mark">⚡</span>' : '';
         const lbl = String(p).padStart(2, '0');
-        cells.push(`<div class="rj-cell ${cls}">${lbl}</div>`);
+        cells.push(`<button type="button" class="rj-cell ${cls} ${selCls}" data-action="selectFaceplatePort" data-arg="${p}" title="Port ${lbl}">${poeMark}${lbl}</button>`);
       }
     }
   }
   const fpHtml = cells.join('');
   if (hasChanged('fp-grid', fpHtml)) {
     grid.innerHTML = fpHtml;
+  }
+
+  const sfpBank = document.getElementById('fp-sfp-bank');
+  const sfpCount = total === 8 ? 2 : 4;
+  const sfpBase = total + 1;
+  if (sfpBank) {
+    let sfpHtml = '';
+    for (let i = 0; i < sfpCount; i++) {
+      const sfpNum = sfpBase + i;
+      const key = `sfp-${i}`;
+      const isActive = (target === sfpNum) || (i === 0 && Boolean(sfpDom.present));
+      const isSel = selKey === key ? 'selected' : '';
+      sfpHtml += `<button type="button" class="rj-cell sfp-bay ${isActive ? 'active' : ''} ${isSel}" data-action="selectFaceplatePort" data-arg="${key}" title="SFP+ Uplink ${sfpNum}">S${sfpNum}</button>`;
+    }
+    if (hasChanged('fp-sfp-bank', sfpHtml)) sfpBank.innerHTML = sfpHtml;
+  }
+
+  const inspEl = document.getElementById('fp-inspector');
+  if (inspEl) {
+    const txt = _buildFpInspectorText(sw, s, selKey, total, sfpBase, sfpCount, target);
+    if (hasChanged('fp-inspector', txt)) inspEl.textContent = txt;
   }
 }
 
@@ -197,6 +285,26 @@ export function renderTdrSection(s) {
     { pair_name: 'Pair D', pins: 'Pins 7–8', wire_colors: 'White/Brown' }
   ];
 
+  const unitBtn = document.getElementById('btn-cable-unit');
+  if (unitBtn) {
+    unitBtn.textContent = S.cableUnit === 'ft' ? 'Units: ft' : 'Units: m';
+    unitBtn.classList.toggle('active', S.cableUnit === 'ft');
+  }
+
+  const skewBadge = document.getElementById('tdr-skew-badge');
+  if (skewBadge) {
+    const validDists = hasTdr ? tdr.pairs.map(p => p.distance_m).filter(d => d !== null && d !== undefined && Number(d) > 0) : [];
+    if (validDists.length >= 2) {
+      const skewM = Math.max(...validDists) - Math.min(...validDists);
+      const isHigh = skewM > 1.5;
+      skewBadge.classList.remove('hidden', 'v-good', 'v-warn');
+      skewBadge.classList.add(isHigh ? 'v-warn' : 'v-good');
+      skewBadge.textContent = `Skew: Δ ${fmtDistance(skewM)} (${isHigh ? 'High' : 'Clean'})`;
+    } else {
+      skewBadge.classList.add('hidden');
+    }
+  }
+
   let maxScaleM = 40.0;
   if (hasTdr) {
     const dists = tdr.pairs.map(p => p.distance_m || 0);
@@ -206,7 +314,9 @@ export function renderTdrSection(s) {
   if (scaleEl) {
     const mMax = Math.ceil(maxScaleM / 4) * 4;
     maxScaleM = mMax;
-    const scaleHtml = `<span>0m</span><span>${mMax * 0.25}m</span><span>${mMax * 0.5}m</span><span>${mMax * 0.75}m</span><span>${mMax}m SCALE</span>`;
+    const fMult = S.cableUnit === 'ft' ? 3.28084 : 1;
+    const uSuffix = S.cableUnit === 'ft' ? 'ft' : 'm';
+    const scaleHtml = `<span>0${uSuffix}</span><span>${Math.round(mMax * 0.25 * fMult)}${uSuffix}</span><span>${Math.round(mMax * 0.5 * fMult)}${uSuffix}</span><span>${Math.round(mMax * 0.75 * fMult)}${uSuffix}</span><span>${Math.round(mMax * fMult)}${uSuffix} SCALE</span>`;
     if (hasChanged('tdr-scale-labels', scaleHtml)) scaleEl.innerHTML = scaleHtml;
   }
 
@@ -218,23 +328,24 @@ export function renderTdrSection(s) {
     let trackFault = false;
 
     if (hasTdr) {
+      const dLabel = (p.distance_m !== null && p.distance_m !== undefined) ? fmtDistance(p.distance_m) : null;
       if (p.status === 'OK') {
         fillCls = 'tdr-fill-ok';
         pct = p.distance_m ? Math.min(92, Math.max(20, Math.round((p.distance_m / maxScaleM) * 100))) : 88;
-        statTxt = p.distance_m !== null && p.distance_m !== undefined ? `PASS · ${p.distance_m}m` : 'PASS · 100Ω';
+        statTxt = dLabel ? `PASS · ${dLabel}` : 'PASS · 100Ω';
         pillCls = 'ok';
       } else if (p.status === 'OPEN') {
         const isFault = tdr.overall_verdict === 'FAIL';
         fillCls = isFault ? 'tdr-fill-bad' : 'tdr-fill-open';
         trackFault = isFault;
         pct = p.distance_m !== null ? Math.min(90, Math.max(8, Math.round((p.distance_m / maxScaleM) * 100))) : 45;
-        statTxt = p.distance_m !== null ? `OPEN · ${p.distance_m}m` : 'OPEN';
+        statTxt = dLabel ? `OPEN · ${dLabel}` : 'OPEN';
         pillCls = isFault ? 'bad' : 'warn';
       } else {
         fillCls = 'tdr-fill-bad';
         trackFault = true;
         pct = p.distance_m !== null ? Math.min(90, Math.max(12, Math.round((p.distance_m / maxScaleM) * 100))) : 40;
-        statTxt = p.distance_m !== null ? `${p.status} · ${p.distance_m}m` : p.status;
+        statTxt = dLabel ? `${p.status} · ${dLabel}` : p.status;
         pillCls = 'bad';
       }
     } else {
@@ -377,12 +488,23 @@ export function renderWiremapSection(s) {
 
   const svg = document.getElementById('wm-svg');
   if (!svg) return;
+  const ct = getChartTheme();
   const hasTdr = tdr.pairs && tdr.pairs.length === 4;
-  const ys = [20, 49, 78, 107];
+  // 8-pin TIA-568B mapping: Pins 1-2 Pair A, Pins 3&6 Pair B, Pins 4-5 Pair C, Pins 7-8 Pair D
+  const pinsSpec = [
+    { pin: 1, pairIdx: 0, wire: '1 W/O', col: '#fb923c', band: '#f8fafc' },
+    { pin: 2, pairIdx: 0, wire: '2 ORG', col: '#ea580c', band: '#ea580c' },
+    { pin: 3, pairIdx: 1, wire: '3 W/G', col: '#22c55e', band: '#f8fafc' },
+    { pin: 4, pairIdx: 2, wire: '4 BLU', col: '#3b82f6', band: '#2563eb' },
+    { pin: 5, pairIdx: 2, wire: '5 W/B', col: '#60a5fa', band: '#f8fafc' },
+    { pin: 6, pairIdx: 1, wire: '6 GRN', col: '#16a34a', band: '#16a34a' },
+    { pin: 7, pairIdx: 3, wire: '7 W/BR', col: '#d97706', band: '#f8fafc' },
+    { pin: 8, pairIdx: 3, wire: '8 BRN', col: '#92400e', band: '#92400e' },
+  ];
   const pairMeta = [
     { name: 'Pair A', pins: '1–2', col: '#fb923c' },
-    { name: 'Pair B', pins: '3–6', col: '#4ade80' },
-    { name: 'Pair C', pins: '4–5', col: '#60a5fa' },
+    { name: 'Pair B', pins: '3–6', col: '#22c55e' },
+    { name: 'Pair C', pins: '4–5', col: '#3b82f6' },
     { name: 'Pair D', pins: '7–8', col: '#b45309' },
   ];
 
@@ -392,7 +514,7 @@ export function renderWiremapSection(s) {
     let lbl = 'UNPROBED';
     if (tp && tp.status && tp.status !== 'UNKNOWN') {
       st = tp.status;
-      lbl = tp.distance_m !== null && tp.distance_m !== undefined ? `${st} ${tp.distance_m}m` : st;
+      lbl = tp.distance_m !== null && tp.distance_m !== undefined ? `${st} ${fmtDistance(tp.distance_m)}` : st;
     } else if (carrier) {
       if (link.speed_mbps >= 1000) {
         st = 'OK';
@@ -413,64 +535,70 @@ export function renderWiremapSection(s) {
 
   const hasNoise = verdict === 'WARN';
   let parts = [];
+  const pinY = (pinNum) => 12 + (pinNum - 1) * 22;
 
-  for (let i = 0; i < 4; i++) {
-    const y = ys[i];
-    const m = pairMeta[i];
-    const { st, lbl } = statuses[i];
+  for (let i = 0; i < 8; i++) {
+    const ps = pinsSpec[i];
+    const y = pinY(ps.pin);
+    const { st, lbl } = statuses[ps.pairIdx];
+    parts.push(`<rect x="8" y="${y - 9}" width="92" height="18" rx="3" fill="${ct.wmBoxBg}" stroke="${ps.col}" stroke-width="1.4"/>`);
+    parts.push(`<rect x="12" y="${y - 5}" width="6" height="10" rx="1" fill="${ps.band}" stroke="${ps.col}" stroke-width="0.9"/>`);
+    parts.push(`<text x="23" y="${y + 3.5}" fill="${ct.wmBoxText}" font-size="10" font-family="Consolas, monospace" font-weight="700">${ps.wire}</text>`);
 
-    parts.push(`<rect x="8" y="${y - 10}" width="106" height="20" rx="3" fill="#111214" stroke="${m.col}" stroke-width="1.5"/>`);
-    parts.push(`<rect x="12" y="${y - 6}" width="6" height="12" rx="1" fill="${m.col}"/>`);
-    parts.push(`<text x="24" y="${y + 4}" fill="#f4f4f5" font-size="10.5" font-family="Consolas, monospace" font-weight="700">${m.name} (${m.pins})</text>`);
+    let farStCol = ct.muted;
+    if (st === 'OK') farStCol = hasNoise ? ct.warn : ct.good;
+    else if (st === 'OPEN') farStCol = tdr.overall_verdict === 'UNPATCHED' ? ct.warn : ct.bad;
+    else if (st === 'SHORT' || st === 'CROSS_SHORT') farStCol = ct.bad;
 
-    let rStroke = '#353944';
-    let rFill = '#111214';
-    let rTxtCol = '#8b909a';
+    parts.push(`<rect x="572" y="${y - 9}" width="100" height="18" rx="3" fill="${ct.wmBoxBg}" stroke="${ps.col}" stroke-width="1.3"/>`);
+    parts.push(`<text x="582" y="${y + 3.5}" fill="${ct.wmBoxText}" font-size="9.5" font-family="Consolas, monospace" font-weight="700">Pin ${ps.pin}</text>`);
+    parts.push(`<text x="665" y="${y + 3.5}" text-anchor="end" fill="${farStCol}" font-size="9" font-family="Consolas, monospace" font-weight="800">${esc(lbl)}</text>`);
+
+    const x0 = 100;
+    const x1 = 572;
     if (st === 'OK') {
-      rStroke = hasNoise ? '#f59e0b' : '#22c55e';
-      rTxtCol = hasNoise ? '#fbbf24' : '#4ade80';
+      parts.push(`<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${hasNoise ? ct.warn : ct.good}" stroke-width="2.2" ${hasNoise ? 'stroke-dasharray="7 4"' : ''}/>`);
     } else if (st === 'OPEN') {
-      rStroke = tdr.overall_verdict === 'UNPATCHED' ? '#f59e0b' : '#e11d48';
-      rTxtCol = tdr.overall_verdict === 'UNPATCHED' ? '#fbbf24' : '#fda4af';
-    } else if (st === 'SHORT' || st === 'CROSS_SHORT') {
-      rStroke = '#e11d48';
-      rFill = '#2a1215';
-      rTxtCol = '#fda4af';
-    }
-    parts.push(`<rect x="556" y="${y - 10}" width="116" height="20" rx="3" fill="${rFill}" stroke="${rStroke}" stroke-width="1.4"/>`);
-    parts.push(`<text x="614" y="${y + 4}" text-anchor="middle" fill="${rTxtCol}" font-size="10" font-family="Consolas, monospace" font-weight="700">${esc(lbl)}</text>`);
-
-    const x0 = 114;
-    const x1 = 556;
-    if (st === 'OK') {
-      parts.push(`<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${hasNoise ? '#f59e0b' : '#22c55e'}" stroke-width="2.4" ${hasNoise ? 'stroke-dasharray="7 4"' : ''}/>`);
-      if (hasNoise) {
-        parts.push(`<rect x="305" y="${y - 8}" width="60" height="16" rx="3" fill="#2a1f0a" stroke="#f59e0b" stroke-width="1"/>`);
-        parts.push(`<text x="335" y="${y + 3}" text-anchor="middle" fill="#fbbf24" font-size="9" font-family="Consolas, monospace" font-weight="700">NOISE</text>`);
-      }
-    } else if (st === 'OPEN') {
-      const col = tdr.overall_verdict === 'UNPATCHED' ? '#f59e0b' : '#e11d48';
-      parts.push(`<line x1="${x0}" y1="${y}" x2="310" y2="${y}" stroke="${col}" stroke-width="2.2" stroke-dasharray="5 4"/>`);
-      parts.push(`<line x1="360" y1="${y}" x2="${x1}" y2="${y}" stroke="#2b2e36" stroke-width="1.5" stroke-dasharray="3 4"/>`);
-      parts.push(`<rect x="310" y="${y - 8}" width="50" height="16" rx="3" fill="#251318" stroke="${col}" stroke-width="1"/>`);
-      parts.push(`<text x="335" y="${y + 3}" text-anchor="middle" fill="${col}" font-size="9" font-family="Consolas, monospace" font-weight="700">OPEN</text>`);
+      const col = tdr.overall_verdict === 'UNPATCHED' ? ct.warn : ct.bad;
+      parts.push(`<line x1="${x0}" y1="${y}" x2="310" y2="${y}" stroke="${col}" stroke-width="2" stroke-dasharray="5 4"/>`);
+      parts.push(`<line x1="362" y1="${y}" x2="${x1}" y2="${y}" stroke="${ct.wmIdle}" stroke-width="1.3" stroke-dasharray="3 4"/>`);
     } else if (st === 'SHORT') {
-      parts.push(`<line x1="${x0}" y1="${y}" x2="310" y2="${y}" stroke="#e11d48" stroke-width="2.4"/>`);
-      parts.push(`<rect x="310" y="${y - 8}" width="52" height="16" rx="3" fill="#3b131a" stroke="#e11d48" stroke-width="1.2"/>`);
-      parts.push(`<text x="336" y="${y + 3}" text-anchor="middle" fill="#fda4af" font-size="9" font-family="Consolas, monospace" font-weight="700">SHORT</text>`);
+      parts.push(`<line x1="${x0}" y1="${y}" x2="310" y2="${y}" stroke="${ct.bad}" stroke-width="2.2"/>`);
     } else if (st === 'CROSS_SHORT') {
-      const yNext = ys[Math.min(3, i + 1)];
-      parts.push(`<line x1="${x0}" y1="${y}" x2="305" y2="${y}" stroke="#e11d48" stroke-width="2.4"/>`);
-      parts.push(`<line x1="305" y1="${y}" x2="365" y2="${yNext}" stroke="#fb7185" stroke-width="2.2" stroke-dasharray="3 2"/>`);
-      parts.push(`<rect x="303" y="${y - 8}" width="64" height="16" rx="3" fill="#3b131a" stroke="#e11d48" stroke-width="1.2"/>`);
-      parts.push(`<text x="335" y="${y + 3}" text-anchor="middle" fill="#fda4af" font-size="9" font-family="Consolas, monospace" font-weight="700">X-SHORT</text>`);
+      const targetPin = Math.min(8, ps.pin + 1);
+      const yNext = pinY(targetPin);
+      parts.push(`<line x1="${x0}" y1="${y}" x2="305" y2="${y}" stroke="${ct.bad}" stroke-width="2.2"/>`);
+      parts.push(`<line x1="305" y1="${y}" x2="365" y2="${yNext}" stroke="${ct.bad}" stroke-width="2" stroke-dasharray="3 2"/>`);
     } else {
-      parts.push(`<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="#2b2e36" stroke-width="1.5" stroke-dasharray="3 4"/>`);
+      parts.push(`<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${ct.wmIdle}" stroke-width="1.4" stroke-dasharray="3 4"/>`);
     }
   }
 
+  // Pair badges at midpoint for NOISE / OPEN / SHORT / CROSS_SHORT clarity
+  [
+    { pIdx: 0, yMid: (pinY(1) + pinY(2)) / 2 },
+    { pIdx: 1, yMid: (pinY(3) + pinY(6)) / 2 },
+    { pIdx: 2, yMid: (pinY(4) + pinY(5)) / 2 },
+    { pIdx: 3, yMid: (pinY(7) + pinY(8)) / 2 },
+  ].forEach(({ pIdx, yMid }) => {
+    const { st } = statuses[pIdx];
+    const pm = pairMeta[pIdx];
+    if (st === 'OK' && hasNoise) {
+      parts.push(`<rect x="298" y="${yMid - 8}" width="76" height="16" rx="3" fill="${ct.wmNoiseBg}" stroke="${ct.warn}" stroke-width="1"/>`);
+      parts.push(`<text x="336" y="${yMid + 3}" text-anchor="middle" fill="${ct.warn}" font-size="9" font-family="Consolas, monospace" font-weight="800">${pm.name} NOISE</text>`);
+    } else if (st === 'OPEN') {
+      const col = tdr.overall_verdict === 'UNPATCHED' ? ct.warn : ct.bad;
+      const bg = tdr.overall_verdict === 'UNPATCHED' ? ct.wmOpenUnpBg : ct.wmOpenBg;
+      parts.push(`<rect x="302" y="${yMid - 8}" width="68" height="16" rx="3" fill="${bg}" stroke="${col}" stroke-width="1"/>`);
+      parts.push(`<text x="336" y="${yMid + 3}" text-anchor="middle" fill="${col}" font-size="9" font-family="Consolas, monospace" font-weight="800">OPEN</text>`);
+    } else if (st === 'SHORT' || st === 'CROSS_SHORT') {
+      parts.push(`<rect x="298" y="${yMid - 8}" width="76" height="16" rx="3" fill="${ct.wmShortBg}" stroke="${ct.bad}" stroke-width="1.1"/>`);
+      parts.push(`<text x="336" y="${yMid + 3}" text-anchor="middle" fill="${ct.bad}" font-size="9" font-family="Consolas, monospace" font-weight="800">${st === 'SHORT' ? 'SHORT' : 'X-SHORT'}</text>`);
+    }
+  });
+
   const wmSvgHtml = parts.join('');
-  if (hasChanged('wm-svg', wmSvgHtml)) {
+  if (hasChanged('wm-svg', { sun: ct.isSun, unit: S.cableUnit, html: wmSvgHtml })) {
     svg.innerHTML = wmSvgHtml;
   }
 }
@@ -684,7 +812,7 @@ export function renderHomeView(s) {
   // Tile 1: Cable & PHY + 4-pair pips
   const pwLive = s.link.phy_wiring || {};
   const tdrDists = (s.tdr && s.tdr.pairs) ? s.tdr.pairs.map(p => p.distance_m).filter(d => d !== null && d !== undefined) : [];
-  const tdrAvgM = tdrDists.length ? `${(tdrDists.reduce((a, b) => a + b, 0) / tdrDists.length).toFixed(1)}m` : '';
+  const tdrAvgM = tdrDists.length ? fmtDistance(tdrDists.reduce((a, b) => a + b, 0) / tdrDists.length) : '';
   document.getElementById('home-badge-03').textContent = (s.tdr && s.tdr.overall_verdict !== 'NOT_RUN') ? s.tdr.overall_verdict : (pwLive.verdict || 'PHY');
   setMetric('home-val-03', tdrAvgM || spdStr,
     !s.link.carrier_up ? (s.tdr && s.tdr.overall_verdict === 'UNPATCHED' ? 'v-amber' : '') : (s.link.pair_downshift_suspected ? 'v-bad' : 'v-good'));
@@ -748,6 +876,7 @@ export function renderHomeView(s) {
 
   const sparkSvg = document.getElementById('home-ping-spark');
   if (sparkSvg) {
+    const ctHome = getChartTheme();
     const pts = (pingObj.samples || []).filter(p => p.ok && p.rtt_ms !== null).slice(-14).map(p => p.rtt_ms);
     let sparkHtml = '';
     if (pts.length >= 2) {
@@ -757,13 +886,13 @@ export function renderHomeView(s) {
         const y = Math.round(19 - Math.min(1, v / mx) * 15);
         return `${x},${y}`;
       }).join(' ');
-      sparkHtml = `<polyline fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" points="${poly}"/>`;
+      sparkHtml = `<polyline fill="none" stroke="${ctHome.traceAlt}" stroke-width="1.8" stroke-linecap="round" points="${poly}"/>`;
     } else if (s.l3.gateway_ping_ms !== null) {
-      sparkHtml = `<line x1="2" y1="13" x2="118" y2="13" stroke="#22c55e" stroke-width="1.6" stroke-dasharray="3,2"/><circle cx="114" cy="13" r="2.3" fill="#4ade80"/>`;
+      sparkHtml = `<line x1="2" y1="13" x2="118" y2="13" stroke="${ctHome.good}" stroke-width="1.6" stroke-dasharray="3,2"/><circle cx="114" cy="13" r="2.3" fill="${ctHome.good}"/>`;
     } else {
-      sparkHtml = `<line x1="2" y1="16" x2="118" y2="16" stroke="#2e3442" stroke-width="1.5" stroke-dasharray="3,3"/>`;
+      sparkHtml = `<line x1="2" y1="16" x2="118" y2="16" stroke="${ctHome.grid}" stroke-width="1.5" stroke-dasharray="3,3"/>`;
     }
-    if (hasChanged('home-ping-spark', sparkHtml)) sparkSvg.innerHTML = sparkHtml;
+    if (hasChanged('home-ping-spark', { sun: ctHome.isSun, html: sparkHtml })) sparkSvg.innerHTML = sparkHtml;
   }
 
   // Tile 3: Wi-Fi Survey + RSSI Bar
@@ -897,7 +1026,7 @@ export function renderSwitchView(s) {
     ? `${s.switch.panel.summary}${descSuffix}`
     : s.link.pair_diagnostic_note;
 
-  renderFaceplate(s.switch, s.blink);
+  renderFaceplate(s.switch, s.blink, s);
 
   const elMgmt = document.getElementById('sw-kv-mgmt');
   if (elMgmt) elMgmt.textContent = s.switch.detected ? s.switch.mgmt_ip : '—';
@@ -983,7 +1112,10 @@ export function renderSwitchView(s) {
 }
 
 export function renderLinkView(s) {
-  if (S.linkActiveTab === 'wiremap') {
+  if (isWideLinkSplit()) {
+    renderTdrSection(s);
+    renderWiremapSection(s);
+  } else if (S.linkActiveTab === 'wiremap') {
     renderWiremapSection(s);
   } else {
     renderTdrSection(s);

@@ -6,6 +6,8 @@ import {
   esc,
   hasChanged,
   setQrSrc,
+  setVerdictClass,
+  isWideAppMode,
   showToast,
   openConfirmModal,
   apiPost,
@@ -87,6 +89,142 @@ export function computeAuditBaseline(rows) {
   return { speed: topKey(spdCounts), vlan: topVlan };
 }
 
+function _classifyAuditRow(r, golden, baseline) {
+  const goldenDriftStr = (r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK') ? r.baseline_drift : '';
+  const rowSpd = (r.speed_summary || '').split(' ')[0];
+  const rowVlan = (r.vlan_summary || '').replace(/\s*\(.*\)$/, '');
+  const hasHeuristicDrift = Boolean(!golden && baseline && (
+    (baseline.speed && rowSpd && rowSpd !== baseline.speed) ||
+    (baseline.vlan && rowVlan && rowVlan !== baseline.vlan)
+  ));
+  const driftStr = goldenDriftStr || (hasHeuristicDrift ? 'Differs from job baseline' : '');
+  const isFail = r.verdict !== 'PASS';
+  const cat = isFail ? 'FAIL' : (driftStr ? 'DRIFT' : 'PASS');
+  return { cat, driftStr };
+}
+
+function _populateAuditActionSheet(r) {
+  const modal = document.getElementById('audit-action-sheet');
+  if (!modal || !r) return;
+  const audit = (S.latestSnap && S.latestSnap.audit) || {};
+  const golden = audit.baseline || null;
+  const isGoldenSrc = Boolean(golden && golden.source_label === r.drop_label);
+  const swPort = r.port_id && r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : (r.switch_name || '—');
+
+  const titleEl = document.getElementById('aas-title');
+  const subEl = document.getElementById('aas-sub');
+  const vEl = document.getElementById('aas-verdict');
+  const metaEl = document.getElementById('aas-meta');
+  const driftEl = document.getElementById('aas-drift');
+  const notesEl = document.getElementById('aas-notes');
+  const goldBtn = document.getElementById('aas-btn-golden');
+
+  if (titleEl) titleEl.textContent = `${r.drop_label}${isGoldenSrc ? ' ★ GOLDEN BASELINE' : ''}`;
+  if (subEl) subEl.textContent = `${swPort} · ${r.saved_at || ''}`;
+  if (vEl) {
+    vEl.textContent = r.verdict || 'PASS';
+    setVerdictClass(vEl, r.verdict || 'PASS');
+  }
+  if (metaEl) {
+    metaEl.textContent = [r.speed_summary, r.vlan_summary, r.poe_summary, r.tdr_summary].filter(x => x && x !== '—').join(' · ') || '—';
+  }
+  const hasDrift = Boolean(r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK');
+  if (driftEl) {
+    driftEl.className = hasDrift ? 'golden-drift-strip drift' : 'golden-drift-strip hidden';
+    if (hasDrift) driftEl.textContent = `⚠ Golden Baseline Drift: ${r.baseline_drift}`;
+  }
+  if (notesEl) {
+    notesEl.textContent = (r.notes && r.notes.trim()) ? r.notes : 'No notes recorded for this drop. Tap ✎ Edit Notes below to add rack/plate details.';
+  }
+  if (goldBtn) {
+    goldBtn.classList.toggle('active', isGoldenSrc);
+    goldBtn.textContent = isGoldenSrc ? '★ Golden Active' : '★ Set Golden';
+  }
+}
+
+export function openAuditActionSheet(portId) {
+  const rows = S.auditRecentRows || [];
+  const r = rows.find(x => Number(x.id) === Number(portId));
+  if (!r) return;
+  S.auditActionPortId = Number(r.id);
+  _populateAuditActionSheet(r);
+  const modal = document.getElementById('audit-action-sheet');
+  if (modal) modal.classList.remove('hidden');
+}
+
+export function closeAuditActionSheet() {
+  S.auditActionPortId = null;
+  const modal = document.getElementById('audit-action-sheet');
+  if (modal) modal.classList.add('hidden');
+}
+
+export function closeAuditActionSheetBackdrop(ev) {
+  const modal = document.getElementById('audit-action-sheet');
+  if (ev && ev.target === modal) closeAuditActionSheet();
+}
+
+export function auditSheetSetGolden() {
+  if (!S.auditActionPortId) return;
+  const pid = S.auditActionPortId;
+  closeAuditActionSheet();
+  captureGoldenFromPort(pid);
+}
+
+export function auditSheetPrint() {
+  if (!S.auditActionPortId) return;
+  const pid = S.auditActionPortId;
+  closeAuditActionSheet();
+  printSavedPort(pid);
+}
+
+export function auditSheetEditNotes() {
+  const r = (S.auditRecentRows || []).find(x => Number(x.id) === Number(S.auditActionPortId));
+  if (!r) return;
+  editPortNotes(r.id, r.drop_label, r.notes || '');
+}
+
+export function auditSheetDelete() {
+  const r = (S.auditRecentRows || []).find(x => Number(x.id) === Number(S.auditActionPortId));
+  if (!r) return;
+  closeAuditActionSheet();
+  deleteSavedPort(r.id, r.drop_label || '');
+}
+
+export function setAuditFilter(filter) {
+  S.auditFilter = ['ALL', 'PASS', 'DRIFT', 'FAIL'].includes(filter) ? filter : 'ALL';
+  S.auditPage = 0;
+  if (S.latestSnap && S.latestSnap.audit) renderAuditView(S.latestSnap.audit);
+}
+
+export function openAuditSearch() {
+  openTouchKeyboard({
+    title: 'Search Drops, Switches, VLAN, or Notes',
+    initialValue: S.auditSearch || '',
+    mode: 'text',
+    onDone: (val) => {
+      S.auditSearch = val.trim();
+      S.auditPage = 0;
+      if (S.latestSnap && S.latestSnap.audit) renderAuditView(S.latestSnap.audit);
+    }
+  });
+}
+
+export function clearAuditSearch() {
+  S.auditSearch = '';
+  S.auditPage = 0;
+  if (S.latestSnap && S.latestSnap.audit) renderAuditView(S.latestSnap.audit);
+}
+
+export function prevAuditPage() {
+  S.auditPage = Math.max(0, (S.auditPage || 0) - 1);
+  if (S.latestSnap && S.latestSnap.audit) renderAuditView(S.latestSnap.audit);
+}
+
+export function nextAuditPage() {
+  S.auditPage = (S.auditPage || 0) + 1;
+  if (S.latestSnap && S.latestSnap.audit) renderAuditView(S.latestSnap.audit);
+}
+
 export function renderAuditView(audit) {
   const jobs = audit.jobs || [];
   const sel = document.getElementById('sel-audit-job');
@@ -165,49 +303,101 @@ export function renderAuditView(audit) {
     }
   }
 
+  let cntPass = 0, cntDrift = 0, cntFail = 0;
+  const annotated = rows.map(r => {
+    const info = _classifyAuditRow(r, golden, baseline);
+    if (info.cat === 'PASS') cntPass += 1;
+    else if (info.cat === 'DRIFT') cntDrift += 1;
+    else cntFail += 1;
+    return { r, ...info };
+  });
+
+  const afAll = document.getElementById('af-all');
+  const afPass = document.getElementById('af-pass');
+  const afDrift = document.getElementById('af-drift');
+  const afFail = document.getElementById('af-fail');
+  if (afAll) afAll.textContent = `ALL ${rows.length}`;
+  if (afPass) afPass.textContent = `PASS ${cntPass}`;
+  if (afDrift) afDrift.textContent = `DRIFT ${cntDrift}`;
+  if (afFail) afFail.textContent = `FAIL ${cntFail}`;
+  document.querySelectorAll('#audit-filter-bar .target-chip').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-af') === (S.auditFilter || 'ALL'));
+  });
+
+  const totalN = Math.max(1, rows.length);
+  const segPass = document.getElementById('audit-prog-pass');
+  const segDrift = document.getElementById('audit-prog-drift');
+  const segFail = document.getElementById('audit-prog-fail');
+  const progTxt = document.getElementById('audit-prog-txt');
+  if (segPass) segPass.style.width = `${rows.length ? Math.round((cntPass / totalN) * 100) : 0}%`;
+  if (segDrift) segDrift.style.width = `${rows.length ? Math.round((cntDrift / totalN) * 100) : 0}%`;
+  if (segFail) segFail.style.width = `${rows.length ? Math.round((cntFail / totalN) * 100) : 0}%`;
+  if (progTxt) progTxt.textContent = `${cntPass}✓ ${cntDrift}! ${cntFail}✕`;
+
+  const searchBtn = document.getElementById('btn-audit-search');
+  const searchClr = document.getElementById('btn-audit-search-clr');
+  if (searchBtn) {
+    searchBtn.textContent = S.auditSearch ? `🔍 ${S.auditSearch}` : '🔍';
+    searchBtn.classList.toggle('active', Boolean(S.auditSearch));
+  }
+  if (searchClr) searchClr.classList.toggle('hidden', !S.auditSearch);
+
+  const qA = (S.auditSearch || '').trim().toLowerCase();
+  const filtered = annotated.filter(({ r, cat }) => {
+    if (S.auditFilter && S.auditFilter !== 'ALL' && cat !== S.auditFilter) return false;
+    if (qA) {
+      const hay = `${r.drop_label} ${r.switch_name} ${r.port_id} ${r.tdr_summary || ''} ${r.vlan_summary || ''} ${r.speed_summary || ''} ${r.notes || ''}`.toLowerCase();
+      if (!hay.includes(qA)) return false;
+    }
+    return true;
+  });
+
+  const pageSize = isWideAppMode() ? 10 : 5;
+  const maxPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
+  S.auditPage = Math.max(0, Math.min(S.auditPage || 0, maxPage));
+  const pageLbl = document.getElementById('audit-page-lbl');
+  if (pageLbl) pageLbl.textContent = filtered.length ? `${S.auditPage + 1}/${maxPage + 1}` : '1/1';
+
+  const startIdx = S.auditPage * pageSize;
+  const slice = filtered.slice(startIdx, startIdx + pageSize);
+
   const tbody = document.getElementById('audit-tbody');
   let auditHtml = '';
   if (!rows.length) {
-    auditHtml = `<tr><td colspan="6" style="text-align:center;color:#71717a;padding:22px;">No wall ports logged yet in "${esc(audit.job_name)}". Tap SAVE ${esc(audit.next_drop_label)} above to record.</td></tr>`;
+    auditHtml = `<tr><td colspan="4" class="v-muted" style="text-align:center;padding:22px;">No wall ports logged yet in "${esc(audit.job_name)}". Tap SAVE ${esc(audit.next_drop_label)} above to record.</td></tr>`;
+  } else if (!slice.length) {
+    auditHtml = `<tr><td colspan="4" class="v-muted" style="text-align:center;padding:20px;">No drops match filter / search criteria.</td></tr>`;
   } else {
-    auditHtml = rows.map((r, idx) => {
-      const ok = r.verdict === 'PASS';
+    auditHtml = slice.map(({ r, cat }) => {
       const swPort = r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : r.switch_name;
-      const badgeCol = ok ? 'background:#132a1d;color:#4ade80' : 'background:#3b131a;color:#fda4af';
-      const noteMark = r.notes ? ` <span style="color:#fbbf24;" title="${esc(r.notes)}">•</span>` : '';
-      const rowSpd = (r.speed_summary || '').split(' ')[0];
-      const rowVlan = (r.vlan_summary || '').replace(/\s*\(.*\)$/, '');
-      const goldenDriftStr = (r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK') ? r.baseline_drift : '';
       const isGoldenSrc = Boolean(golden && golden.source_label === r.drop_label);
-      const hasHeuristicDrift = Boolean(!golden && baseline && (
-        (baseline.speed && rowSpd && rowSpd !== baseline.speed) ||
-        (baseline.vlan && rowVlan && rowVlan !== baseline.vlan)
-      ));
-      const driftBadge = isGoldenSrc
-        ? `<span class="golden-tag" title="Golden Port Baseline">★ GOLD</span>`
-        : (goldenDriftStr
-            ? `<span class="drift-badge" title="${esc(goldenDriftStr)}">DRIFT</span>`
-            : (hasHeuristicDrift ? `<span class="drift-badge">DRIFT</span>` : ''));
+      const goldStar = isGoldenSrc ? `<span class="golden-tag">★ GOLD</span>` : '';
+      const noteDot = r.notes ? ` <span class="audit-note-dot" title="${esc(r.notes)}">✎</span>` : '';
       const spdCompact = (r.speed_summary || '').replace(/\s+Full$/i, '');
-      return `<tr>
-        <td style="font-weight:800;color:#fff">${esc(r.drop_label)}${noteMark}</td>
-        <td style="max-width:110px;overflow:hidden;text-overflow:ellipsis;" title="${esc(swPort)}">${esc(swPort)}</td>
-        <td style="color:#fbbf24;max-width:108px;overflow:hidden;text-overflow:ellipsis;" title="${esc(r.tdr_summary || r.vlan_summary)}">${esc(r.tdr_summary || r.vlan_summary)}</td>
-        <td title="${esc(r.speed_summary)}">${esc(spdCompact)}${driftBadge}</td>
-        <td><span style="padding:1px 4px;border-radius:3px;font-weight:700;font-size:8.5px;${badgeCol}">${esc(r.verdict)}</span></td>
-        <td style="white-space:nowrap;text-align:right;">
-          <div class="audit-act-group">
-            <button class="audit-act-btn" style="color:${isGoldenSrc ? '#f59e0b' : '#94a3b8'};" data-action="captureGoldenFromPort" data-arg="${Number(r.id)}" data-arg-type="num" title="Set as Golden Port Baseline">★</button>
-            <button class="audit-act-btn" style="color:#fbbf24;" data-action="printSavedPort" data-arg="${Number(r.id)}" data-arg-type="num" title="Print 58mm Label">🖨</button>
-            <button class="audit-act-btn" style="color:${r.notes ? '#fbbf24' : '#cbd5e1'};" data-action="editPortNotesByIdx" data-arg="${idx}" data-arg-type="num" title="Add/Edit Drop Notes">📝</button>
-            <button class="audit-act-btn danger" data-action="deleteSavedPortByIdx" data-arg="${idx}" data-arg-type="num" title="Delete Drop">✕</button>
-          </div>
+      const tdrVlan = r.tdr_summary && r.tdr_summary !== '—' ? r.tdr_summary : (r.vlan_summary || '');
+      const noteSub = r.notes ? r.notes : [tdrVlan, r.poe_summary].filter(x => x && x !== '—').join(' · ');
+      const vCls = cat === 'PASS' ? 'audit-verdict-pass' : (cat === 'DRIFT' ? 'audit-verdict-drift' : 'audit-verdict-fail');
+      const vTxt = cat === 'DRIFT' ? 'DRIFT ▸' : `${r.verdict} ▸`;
+      return `<tr class="audit-tap-row" data-action="openAuditActionSheet" data-arg="${Number(r.id)}" data-arg-type="num" title="Tap row to inspect notes, print label, set Golden, or delete">
+        <td class="audit-drop-lbl">${esc(r.drop_label)}${noteDot}${goldStar}</td>
+        <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;">${esc(swPort)}</td>
+        <td>
+          <div>${esc(spdCompact || '—')}</div>
+          <div class="audit-notes-preview">${esc(noteSub || '—')}</div>
         </td>
+        <td style="text-align:right;white-space:nowrap;"><span class="${vCls}">${esc(vTxt)}</span></td>
       </tr>`;
     }).join('');
   }
-  if (hasChanged('audit-tbody', auditHtml)) {
+  if (hasChanged('audit-tbody', { html: auditHtml, p: S.auditPage, f: S.auditFilter, q: qA })) {
     tbody.innerHTML = auditHtml;
+  }
+
+  const sheetEl = document.getElementById('audit-action-sheet');
+  if (sheetEl && !sheetEl.classList.contains('hidden') && S.auditActionPortId) {
+    const activeRow = rows.find(x => Number(x.id) === Number(S.auditActionPortId));
+    if (activeRow) _populateAuditActionSheet(activeRow);
+    else closeAuditActionSheet();
   }
 
   document.getElementById('audit-foot').textContent =
@@ -567,18 +757,17 @@ export function renderPdfTouchSheet() {
   const rowsHtml = ports.length
     ? ports.map(r => {
         const ok = r.verdict === 'PASS';
-        const badgeCol = ok ? 'background:#132a1d;color:#4ade80' : 'background:#3b131a;color:#fda4af';
         const swPort = r.port_id && r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : r.switch_name;
         return `<tr>
-          <td style="font-weight:800;color:#fff">${esc(r.drop_label)}</td>
+          <td class="audit-drop-lbl">${esc(r.drop_label)}</td>
           <td>${esc(swPort)}</td>
-          <td style="color:#fbbf24">${esc(r.vlan_summary)} • ${esc(r.poe_summary)}</td>
+          <td class="v-amber">${esc(r.vlan_summary)} • ${esc(r.poe_summary)}</td>
           <td>${esc(r.tdr_summary || '—')}</td>
           <td>${esc(r.speed_summary)}</td>
-          <td><span style="padding:1px 5px;border-radius:3px;font-weight:700;font-size:9.5px;${badgeCol}">${esc(r.verdict)}</span></td>
+          <td><span class="${ok ? 'audit-verdict-pass' : 'audit-verdict-fail'}">${esc(r.verdict)}</span></td>
         </tr>`;
       }).join('')
-    : `<tr><td colspan="6" style="text-align:center;color:#71717a;padding:24px;">No wall ports saved yet. Tap ◄ BACK and save a port (e.g. ${esc(audit.next_drop_label || 'W-01')}) to populate the report.</td></tr>`;
+    : `<tr><td colspan="6" class="v-muted" style="text-align:center;padding:24px;">No wall ports saved yet. Tap ◄ BACK and save a port (e.g. ${esc(audit.next_drop_label || 'W-01')}) to populate the report.</td></tr>`;
 
   const sheetHtml = `
     <div class="pdf-summary-strip">
@@ -673,6 +862,11 @@ export function toggleHotspot() {
 }
 
 // ==================== SYSTEM MODAL, STATIC IP, 802.1X & DIAG ZIP ====================
+export function closeSysModal() {
+  const m = document.getElementById('sys-modal');
+  if (m) m.classList.add('hidden');
+}
+
 export function toggleSysModal() {
   const m = document.getElementById('sys-modal');
   m.classList.toggle('hidden');
@@ -933,12 +1127,12 @@ export function renderWifiClientPane(wc) {
   S.wifiClientSavedRows = saved;
   const savedEl = document.getElementById('wcli-saved-list');
   const savedHtml = !saved.length
-    ? `<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">No saved Wi-Fi profiles on ${esc(wc.iface || 'wlan0')}.</div>`
+    ? `<div class="v-muted" style="font-size:10.5px;padding:8px 4px;">No saved Wi-Fi profiles on ${esc(wc.iface || 'wlan0')}.</div>`
     : saved.map((p, idx) => `
       <div class="wcli-row ${p.active ? 'selected' : ''}">
         <div style="min-width:0;flex:1;">
-          <div style="font-size:11px;font-weight:800;color:${p.active ? '#4ade80' : '#f8fafc'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.active ? '● ' : ''}${esc(p.ssid)}</div>
-          <div style="font-size:9px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</div>
+          <div style="font-size:11px;" class="wifi-ssid-txt ${p.active ? 'assoc' : ''}">${p.active ? '● ' : ''}${esc(p.ssid)}</div>
+          <div class="wifi-sub-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</div>
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0;">
           <button class="mini-btn ${p.active ? 'active' : ''}" ${busy || p.active ? 'disabled' : ''} onclick="joinClientSavedIdx(${idx})">${p.active ? 'Active' : 'Use'}</button>
@@ -954,13 +1148,13 @@ export function renderWifiClientPane(wc) {
   S.wifiClientAvailRows = avail;
   const availEl = document.getElementById('wcli-avail-list');
   const availHtml = !avail.length
-    ? `<div style="font-size:10.5px;color:#64748b;padding:8px 4px;">${busy ? 'Scanning nearby 2.4 / 5 GHz SSIDs...' : 'Tap 🔍 Scan to search nearby Wi-Fi networks.'}</div>`
+    ? `<div class="v-muted" style="font-size:10.5px;padding:8px 4px;">${busy ? 'Scanning nearby 2.4 / 5 GHz SSIDs...' : 'Tap 🔍 Scan to search nearby Wi-Fi networks.'}</div>`
     : avail.map((n, idx) => {
       const tag = n.saved ? ' • Saved' : '';
       return `<div class="wcli-row ${n.in_use ? 'selected' : ''}">
         <div style="min-width:0;flex:1;">
-          <div style="font-size:11px;font-weight:800;color:${n.in_use ? '#4ade80' : '#f8fafc'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${n.in_use ? '● ' : ''}${esc(n.ssid)}</div>
-          <div style="font-size:9px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(n.signal_pct)}% • ${esc(n.band)} • ${esc(n.security)}${tag}</div>
+          <div style="font-size:11px;" class="wifi-ssid-txt ${n.in_use ? 'assoc' : ''}">${n.in_use ? '● ' : ''}${esc(n.ssid)}</div>
+          <div class="wifi-sub-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(n.signal_pct)}% • ${esc(n.band)} • ${esc(n.security)}${tag}</div>
         </div>
         <button class="mini-btn ${n.in_use ? 'active' : ''}" ${busy || n.in_use ? 'disabled' : ''} onclick="joinClientAvailIdx(${idx})">${n.in_use ? 'Connected' : 'Join'}</button>
       </div>`;
@@ -1250,8 +1444,8 @@ export function renderPrinterPane(prt, audit) {
       const badge = d.paired ? 'Paired' : 'Discovered';
       return `<div class="prt-row ${sel ? 'selected' : ''}">
         <div style="min-width:0;">
-          <div style="font-size:11px;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.name)}</div>
-          <div style="font-size:9.5px;color:#94a3b8;font-family:Consolas,monospace;">${esc(d.mac)} • ${badge}</div>
+          <div style="font-size:11px;" class="wifi-ssid-txt">${esc(d.name)}</div>
+          <div class="wifi-sub-txt mono">${esc(d.mac)} • ${badge}</div>
         </div>
         <button class="mini-btn ${sel ? 'active' : ''}" onclick="selectPrinterByIdx(${idx})">${sel ? '✓ Active' : 'Pair / Use'}</button>
       </div>`;
@@ -1330,8 +1524,8 @@ export function renderNicsPane(hw, link) {
       const capTag = n.supports_2500 ? '2.5G Capable' : '1G';
       return `<div class="nic-row ${n.active ? 'selected' : ''}">
         <div style="min-width:0;">
-          <div style="font-size:11.5px;font-weight:800;color:#f4f4f5;">${esc(n.iface)} • <span style="color:#fbbf24;">${spd}</span> (${usbTag} / ${esc(n.driver)} / ${capTag})</div>
-          <div style="font-size:9.5px;color:#8b909a;font-family:Consolas,monospace;">MAC: ${esc(n.mac)} • State: ${esc(n.operstate)}</div>
+          <div style="font-size:11.5px;" class="wifi-ssid-txt">${esc(n.iface)} • <span class="v-amber">${spd}</span> (${usbTag} / ${esc(n.driver)} / ${capTag})</div>
+          <div class="wifi-sub-txt mono">MAC: ${esc(n.mac)} • State: ${esc(n.operstate)}</div>
         </div>
         <button class="mini-btn ${n.active ? 'active' : ''}" ${tap.active ? 'disabled' : ''} onclick="selectTestNic('${esc(n.iface)}')">${n.active ? '✓ Active' : 'Use Port'}</button>
       </div>`;
