@@ -65,9 +65,12 @@ class PoeTelemetry(BaseModel):
     supported: bool = False
     enabled: bool = False
     standard: str = "None Detected"
+    poe_type: str = "—"
     power_class: str = "—"
     allocated_watts: Optional[float] = None
     requested_watts: Optional[float] = None
+    pse_max_watts: Optional[float] = None
+    four_pair: bool = False
     power_pairs: str = "—"
     source_protocol: str = "None"
 
@@ -584,7 +587,27 @@ class BurnInSample(BaseModel):
     ping_ok: bool = False
 
 
+class BurnInRunSummary(BaseModel):
+    run_id: str
+    iface: str = "eth0"
+    target: str = "—"
+    duration_min: int = 60
+    started_at: str = ""
+    ended_at: Optional[str] = None
+    elapsed_s: int = 0
+    samples_total: int = 0
+    link_flaps: int = 0
+    crc_delta_total: int = 0
+    loss_percent: float = 0.0
+    avg_rtt_ms: Optional[float] = None
+    max_rtt_ms: Optional[float] = None
+    jitter_ms: Optional[float] = None
+    verdict: str = "IDLE"
+    csv_filename: str = ""
+
+
 class BurnInState(BaseModel):
+    run_id: str = ""
     running: bool = False
     iface: str = "eth0"
     target: str = "—"
@@ -606,6 +629,7 @@ class BurnInState(BaseModel):
     verdict: str = "IDLE"  # "IDLE" | "RUNNING" | "PASS" | "WARN" | "FAIL"
     recent_samples: List[BurnInSample] = Field(default_factory=list)
     events: List[BurnInEvent] = Field(default_factory=list)
+    history: List[BurnInRunSummary] = Field(default_factory=list)
 
 
 class IperfState(BaseModel):
@@ -614,11 +638,17 @@ class IperfState(BaseModel):
     server_bind_ip: str = "—"
     server_port: int = 5201
     target: str = "—"
+    mode: str = "upload"  # "upload" | "download" | "bidir" | "udp"
+    streams: int = 4
+    udp_bitrate_mbps: int = 100
     saved_targets: List[str] = Field(default_factory=lambda: ["192.168.0.1"])
     completed_at: Optional[str] = None
     tx_mbps: Optional[float] = None
     rx_mbps: Optional[float] = None
     retransmits: Optional[int] = None
+    jitter_ms: Optional[float] = None
+    lost_packets: Optional[int] = None
+    lost_percent: Optional[float] = None
     status: str = "Ready"
     error: str = ""
     mdns_advertising: bool = False
@@ -638,12 +668,64 @@ class MtuTestState(BaseModel):
     status: str = "Ready"
 
 
+class MtrHopStats(BaseModel):
+    hop: int
+    ip: str = "*"
+    host: str = "*"
+    sent: int = 0
+    received: int = 0
+    loss_percent: float = 0.0
+    last_ms: Optional[float] = None
+    min_ms: Optional[float] = None
+    avg_ms: Optional[float] = None
+    max_ms: Optional[float] = None
+    jitter_ms: Optional[float] = None
+
+
+class MtrMonitorState(BaseModel):
+    running: bool = False
+    discovering: bool = False
+    target: str = "—"
+    iface_mode: str = "auto"
+    egress_iface: str = "—"
+    egress_ip: str = "—"
+    cycles: int = 0
+    error: str = ""
+    hops: List[MtrHopStats] = Field(default_factory=list)
+
+
+class DnsResolverResult(BaseModel):
+    label: str
+    resolver_ip: str
+    status: str = "OK"
+    rtt_ms: Optional[float] = None
+    ttl: Optional[int] = None
+    records: List[str] = Field(default_factory=list)
+    error: str = ""
+
+
+class DnsDiagState(BaseModel):
+    running: bool = False
+    query: str = "google.com"
+    record_type: str = "A"
+    iface_mode: str = "auto"
+    egress_iface: str = "—"
+    egress_ip: str = "—"
+    custom_resolver: str = ""
+    completed_at: Optional[str] = None
+    consistent: bool = True
+    summary: str = "Ready"
+    results: List[DnsResolverResult] = Field(default_factory=list)
+
+
 class DiagnosticsState(BaseModel):
     ping: PingMonitorState = Field(default_factory=PingMonitorState)
     traceroute: TracerouteState = Field(default_factory=TracerouteState)
     speedtest: SpeedTestState = Field(default_factory=SpeedTestState)
     iperf: IperfState = Field(default_factory=IperfState)
     mtu: MtuTestState = Field(default_factory=MtuTestState)
+    mtr: MtrMonitorState = Field(default_factory=MtrMonitorState)
+    dns: DnsDiagState = Field(default_factory=DnsDiagState)
 
 
 # ==========================================
@@ -772,13 +854,22 @@ class VlanProbeState(BaseModel):
 
 class SnmpSwitchState(BaseModel):
     running: bool = False
+    version: str = "v2c"  # "v2c" | "v3"
     community: str = "public"
+    v3_username: str = ""
+    v3_sec_level: str = "authPriv"  # "noAuthNoPriv" | "authNoPriv" | "authPriv"
+    v3_auth_proto: str = "SHA"      # "MD5" | "SHA" | "SHA256"
+    v3_priv_proto: str = "AES"      # "AES"
+    has_auth_pass: bool = False
+    has_priv_pass: bool = False
     target_ip: str = "—"
     last_run_at: Optional[str] = None
     sys_name: str = "—"
     sys_descr: str = "—"
     uptime_str: str = "—"
     matched_port: str = "—"
+    matched_if_name: str = "—"
+    if_names: List[str] = Field(default_factory=list)
     if_in_errors: Optional[int] = None
     if_out_errors: Optional[int] = None
     poe_budget_w: Optional[float] = None

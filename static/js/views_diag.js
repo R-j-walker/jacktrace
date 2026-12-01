@@ -210,21 +210,71 @@ export function renderDiagnosticsView(s) {
     document.querySelectorAll('#trace-iface-chips .target-chip').forEach(ch => {
       ch.classList.toggle('active', ch.dataset.s === S.traceIfaceMode);
     });
+    const mtr = diag.mtr || {};
+    const mtrHops = mtr.hops || [];
+    const showMtr = Boolean(mtr.running || mtr.discovering || (mtrHops.length && !(trace.running || (trace.hops && trace.hops.length && S.traceViewPref === 'trace'))));
+
     const traceEgPill = document.getElementById('trace-egress-pill');
     if (traceEgPill) {
-      const egState = (trace.running || (trace.hops && trace.hops.length) || trace.error) ? trace : mtu;
+      const egState = showMtr ? mtr : ((trace.running || (trace.hops && trace.hops.length) || trace.error) ? trace : mtu);
       traceEgPill.textContent = _formatEgressPillText(egState, S.traceIfaceMode, activeNic, wifiNic, s);
     }
 
     const effTraceTarget = getEffectiveTraceTarget();
-    document.getElementById('mtu-target-lbl').textContent = mtu.target && mtu.target !== '—' ? mtu.target : effTraceTarget;
-    document.getElementById('mtu-status-txt').textContent = mtu.running ? `Probing PMTU to ${mtu.target}...` : (mtu.status || 'Ready');
+    document.getElementById('mtu-target-lbl').textContent = showMtr && mtr.target !== '—'
+      ? mtr.target
+      : (mtu.target && mtu.target !== '—' ? mtu.target : effTraceTarget);
+    const statEl = document.getElementById('mtu-status-txt');
+    if (statEl) {
+      if (mtr.running || mtr.discovering) {
+        statEl.textContent = mtr.discovering ? `Discovering path to ${mtr.target}...` : `MTR live · Cycle #${mtr.cycles || 0} (${mtrHops.length} hops)`;
+      } else if (mtu.running) {
+        statEl.textContent = `Probing PMTU to ${mtu.target}...`;
+      } else {
+        statEl.textContent = mtu.status || 'Ready';
+      }
+    }
 
     const btnTrace = document.getElementById('btn-trace-run');
     btnTrace.textContent = trace.running ? 'TRACING...' : 'TRACEROUTE';
     btnTrace.classList.toggle('running', Boolean(trace.running));
+    const btnMtr = document.getElementById('btn-mtr-toggle');
+    if (btnMtr) {
+      btnMtr.textContent = mtr.running ? `⏹ STOP MTR (${mtr.cycles || 0})` : '▶ LIVE MTR';
+      btnMtr.classList.toggle('running', Boolean(mtr.running));
+    }
     const btnMtu = document.getElementById('btn-mtu-run');
     btnMtu.textContent = mtu.running ? 'PROBING...' : 'CHECK MTU';
+
+    const trTbl = document.getElementById('trace-table');
+    const mtrTbl = document.getElementById('mtr-table');
+    if (trTbl) trTbl.classList.toggle('hidden', showMtr);
+    if (mtrTbl) mtrTbl.classList.toggle('hidden', !showMtr);
+
+    if (showMtr) {
+      const mBody = document.getElementById('mtr-tbody');
+      if (mBody) {
+        const mtrHtml = !mtrHops.length
+          ? `<tr><td colspan="7" class="v-muted" style="text-align:center;padding:22px;">${esc(
+              mtr.error ? `MTR Error: ${mtr.error}` : `Discovering hops to ${mtr.target || effTraceTarget}...`
+            )}</td></tr>`
+          : mtrHops.map(h => {
+              const lossCls = h.loss_percent >= 20 ? 'v-bad' : (h.loss_percent > 0 ? 'v-warn' : 'v-good');
+              const mm = (h.min_ms !== null && h.min_ms !== undefined) ? `${h.min_ms}/${h.max_ms}` : '—';
+              return `<tr>
+                <td class="v-muted" style="font-weight:800;">${h.hop}</td>
+                <td class="${h.ip === '*' ? 'v-muted' : 'v-amber'}" style="font-weight:700;">${esc(h.ip)}</td>
+                <td class="${lossCls}" style="font-weight:700;">${h.loss_percent}%</td>
+                <td>${h.sent}</td>
+                <td class="v-cyan">${h.avg_ms !== null && h.avg_ms !== undefined ? h.avg_ms + 'ms' : '—'}</td>
+                <td class="v-muted">${esc(mm)}</td>
+                <td>${h.jitter_ms !== null && h.jitter_ms !== undefined ? h.jitter_ms + 'ms' : '—'}</td>
+              </tr>`;
+            }).join('');
+        if (hasChanged('mtr-tbody', mtrHtml)) mBody.innerHTML = mtrHtml;
+      }
+      return;
+    }
 
     const hops = trace.hops || [];
     const tBody = document.getElementById('trace-tbody');
@@ -232,7 +282,7 @@ export function renderDiagnosticsView(s) {
       ? `<tr><td colspan="5" style="text-align:center;color:#71717a;padding:24px;">${esc(
           trace.running
             ? `Running traceroute to ${effTraceTarget}...`
-            : (trace.error ? `Error: ${trace.error}` : `Select target and tap TRACEROUTE or CHECK MTU above.`)
+            : (trace.error ? `Error: ${trace.error}` : `Select target and tap TRACEROUTE, LIVE MTR, or CHECK MTU above.`)
         )}</td></tr>`
       : hops.map(h => `<tr>
         <td class="v-muted" style="font-weight:800;">${h.hop}</td>
@@ -358,15 +408,31 @@ export function renderDiagnosticsView(s) {
       document.getElementById('iperf-target-chips').innerHTML = chipsHtml;
     }
 
+    document.querySelectorAll('#iperf-mode-chips .target-chip').forEach(ch => {
+      ch.classList.toggle('active', ch.getAttribute('data-im') === (S.iperfMode || 'upload'));
+    });
+    document.querySelectorAll('#iperf-stream-chips .target-chip').forEach(ch => {
+      ch.classList.toggle('active', Number(ch.getAttribute('data-is')) === Number(S.iperfStreams || 4));
+      ch.disabled = (S.iperfMode === 'udp');
+    });
+
     document.getElementById('ipf-target').textContent = (S.selectedIperfPort && S.selectedIperfPort !== 5201)
       ? `${S.selectedIperfTarget}:${S.selectedIperfPort}`
       : S.selectedIperfTarget;
     document.getElementById('ipf-tx').textContent = ipf.tx_mbps !== null && ipf.tx_mbps !== undefined ? `${ipf.tx_mbps} Mbps` : '—';
     document.getElementById('ipf-rx').textContent = ipf.rx_mbps !== null && ipf.rx_mbps !== undefined ? `${ipf.rx_mbps} Mbps` : '—';
+    const udpRow = document.getElementById('ipf-udp-row');
+    const udpVal = document.getElementById('ipf-udp-val');
+    const showUdp = ipf.mode === 'udp' || ipf.jitter_ms !== null && ipf.jitter_ms !== undefined;
+    if (udpRow) udpRow.classList.toggle('hidden', !showUdp);
+    if (udpVal && showUdp) {
+      udpVal.textContent = `${ipf.jitter_ms ?? '—'} ms · ${ipf.lost_percent ?? 0}% loss (${ipf.lost_packets ?? 0} pkts)`;
+    }
     const retTxt = ipf.retransmits !== null && ipf.retransmits !== undefined ? `${ipf.retransmits} retr • ` : '';
     document.getElementById('ipf-status').textContent = ipf.error ? ipf.error : `${retTxt}${ipf.status || 'Ready'}`;
+    const modeLabel = S.iperfMode === 'bidir' ? 'BIDIR' : (S.iperfMode === 'download' ? 'RX (-R)' : (S.iperfMode === 'udp' ? 'UDP' : `TX -P${S.iperfStreams || 4}`));
     const btnIpfCli = document.getElementById('btn-ipf-client');
-    btnIpfCli.textContent = ipf.client_running ? '⏳ RUNNING iPERF3...' : '⚡ RUN 5s iPERF3 CLIENT';
+    btnIpfCli.textContent = ipf.client_running ? '⏳ RUNNING iPERF3...' : `⚡ RUN 5s iPERF3 (${modeLabel})`;
     btnIpfCli.classList.toggle('running', Boolean(ipf.client_running));
 
     const bindIp = ipf.server_bind_ip && ipf.server_bind_ip !== '—' ? ipf.server_bind_ip : (s.l3 ? s.l3.ipv4_address : '—');
@@ -390,7 +456,66 @@ export function renderDiagnosticsView(s) {
 
   if (tab === 'burnin') {
     renderBurnInPane(s.burnin || {}, s);
+    return;
   }
+
+  if (tab === 'dns') {
+    renderDnsPane(diag.dns || {}, s);
+  }
+}
+
+export function renderDnsPane(dns, snap) {
+  const activeNic = (snap && snap.link && snap.link.iface) || 'eth0';
+  const wifiNic = (snap && snap.system && snap.system.wifi_iface) || 'wlan0';
+  document.querySelectorAll('#dns-type-chips .target-chip[data-dt]').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-dt') === (S.dnsRecordType || 'A'));
+  });
+  const qBtn = document.getElementById('btn-dns-query');
+  if (qBtn) qBtn.textContent = `⌨ ${S.dnsQuery || 'google.com'}`;
+  const rBtn = document.getElementById('btn-dns-resolver');
+  if (rBtn) {
+    rBtn.textContent = S.dnsCustomResolver ? `NS: ${S.dnsCustomResolver}` : 'Custom NS';
+    rBtn.classList.toggle('active', Boolean(S.dnsCustomResolver));
+  }
+  const bEth = document.getElementById('btn-dns-eth');
+  if (bEth) bEth.textContent = `ETH (${activeNic})`;
+  const bWifi = document.getElementById('btn-dns-wifi');
+  if (bWifi) bWifi.textContent = `Wi-Fi (${wifiNic})`;
+  document.querySelectorAll('#dns-iface-chips .target-chip').forEach(ch => {
+    ch.classList.toggle('active', ch.dataset.s === (S.dnsIfaceMode || 'auto'));
+  });
+  const runBtn = document.getElementById('btn-dns-run');
+  if (runBtn) {
+    runBtn.textContent = dns.running ? 'QUERYING...' : '▶ LOOKUP';
+    runBtn.classList.toggle('running', Boolean(dns.running));
+  }
+  const bar = document.getElementById('dns-consistency-bar');
+  if (bar) {
+    const via = (dns.egress_iface && dns.egress_iface !== '—') ? `VIA ${dns.egress_iface} · ` : '';
+    bar.textContent = `${via}${dns.summary || 'Ready'}`;
+    bar.className = 'tile-stat ' + (dns.consistent === false ? 'v-bad' : 'v-cyan');
+  }
+  const tbody = document.getElementById('dns-tbody');
+  if (!tbody) return;
+  const rows = dns.results || [];
+  const html = !rows.length
+    ? `<tr><td colspan="5" class="v-muted" style="text-align:center;padding:24px;">${esc(
+        dns.running ? `Querying ${S.dnsQuery} (${S.dnsRecordType})...` : 'Choose record type & query, then tap ▶ LOOKUP to compare resolvers.'
+      )}</td></tr>`
+    : rows.map(r => {
+        const stCls = r.status === 'OK' ? 'v-good' : (r.status === 'EMPTY' ? 'v-warn' : 'v-bad');
+        const rttTxt = r.rtt_ms !== null && r.rtt_ms !== undefined ? `${r.rtt_ms}ms` : '—';
+        const ttlTxt = r.ttl !== null && r.ttl !== undefined ? ` / ${r.ttl}s` : '';
+        const ansTxt = r.records && r.records.length ? r.records.slice(0, 3).join(', ') : (r.error || 'No records');
+        return `<tr>
+          <td style="font-weight:700;">${esc(r.label)}</td>
+          <td class="mono v-cyan">${esc(r.resolver_ip)}</td>
+          <td class="${stCls}" style="font-weight:700;">${esc(r.status)}</td>
+          <td class="mono v-muted">${esc(rttTxt + ttlTxt)}</td>
+          <td class="mono">${esc(ansTxt)}</td>
+        </tr>`;
+      }).join('');
+  if (hasChanged('dns-tbody', html)) tbody.innerHTML = html;
 }
 
 function _fmtBurnInDur(sec) {
@@ -543,9 +668,22 @@ export function renderBurnInPane(bi, snap) {
   document.getElementById('bi-hdr-right').textContent = `${bi.samples_total || 0} samples`;
 
   const evs = (bi.events || []).slice().reverse();
-  document.getElementById('bi-ev-count').textContent = `${evs.length} events`;
+  const histRuns = bi.history || [];
+  const histBtn = document.getElementById('btn-bi-history');
+  if (histBtn) {
+    histBtn.textContent = S.burninShowHistory ? 'Events' : `History (${histRuns.length})`;
+    histBtn.classList.toggle('active', Boolean(S.burninShowHistory));
+  }
+  const rightHdr = document.getElementById('bi-right-hdr');
+  if (rightHdr) rightHdr.textContent = S.burninShowHistory ? 'PAST BURN-IN RUNS' : 'EVENT MARKERS & FAULTS';
+  document.getElementById('bi-ev-count').textContent = S.burninShowHistory ? `${histRuns.length} saved runs` : `${evs.length} events`;
+
   const evListEl = document.getElementById('bi-event-list');
-  if (evListEl) {
+  const histListEl = document.getElementById('bi-history-list');
+  if (evListEl) evListEl.classList.toggle('hidden', Boolean(S.burninShowHistory));
+  if (histListEl) histListEl.classList.toggle('hidden', !S.burninShowHistory);
+
+  if (evListEl && !S.burninShowHistory) {
     const evHtml = !evs.length
       ? '<div class="md-empty" style="padding:14px 6px;">No events logged yet. Start Burn-In or tap + Marker during a run.</div>'
       : evs.slice(0, 40).map(ev => {
@@ -558,6 +696,27 @@ export function renderBurnInPane(bi, snap) {
           </div>`;
         }).join('');
     if (hasChanged('bi-event-list', evHtml)) evListEl.innerHTML = evHtml;
+  }
+
+  if (histListEl && S.burninShowHistory) {
+    const histHtml = !histRuns.length
+      ? '<div class="md-empty" style="padding:14px 6px;">No saved Burn-In runs yet. Start and stop a run to archive its CSV.</div>'
+      : histRuns.map(r => {
+          const sevCls = r.verdict === 'FAIL' ? 'sev-CRITICAL' : (r.verdict === 'WARN' ? 'sev-WARN' : (r.verdict === 'PASS' ? 'sev-PASS' : 'sev-INFO'));
+          const delBtn = r.verdict === 'RUNNING' ? '' : `<button class="mini-btn" data-action="deleteBurnInRun" data-arg="${esc(r.run_id)}" title="Delete Run">✕</button>`;
+          return `<div class="bi-ev-row" style="justify-content:space-between;">
+            <div style="min-width:0;display:flex;align-items:center;gap:6px;">
+              <span class="sev-badge ${sevCls}" style="flex-shrink:0;">${esc(r.verdict)}</span>
+              <span class="mono v-muted" style="font-size:10px;flex-shrink:0;">${esc(_fmtBurnInDur(r.elapsed_s))}</span>
+              <span class="bi-ev-det" title="${esc(r.started_at)}">${esc(r.target)} · Flaps:${r.link_flaps} · CRC:${r.crc_delta_total} · Loss:${r.loss_percent}%</span>
+            </div>
+            <div style="display:flex;gap:4px;flex-shrink:0;">
+              <a class="mini-btn kiosk-hide" href="/api/diag/burnin/runs/${encodeURIComponent(r.run_id)}.csv" style="text-decoration:none;">⬇</a>
+              ${delBtn}
+            </div>
+          </div>`;
+        }).join('');
+    if (hasChanged('bi-history-list', histHtml)) histListEl.innerHTML = histHtml;
   }
 
   if (S.currentView === 'diag' && S.diagTab === 'burnin') {
@@ -928,6 +1087,43 @@ export function renderSnmpPane(s) {
   document.getElementById('snmp-target-lbl').textContent = tgtIp;
   document.getElementById('btn-snmp-comm').textContent = `${sn.community || 'public'} ⌨`;
 
+  const ver = S.snmpVersion || sn.version || 'v2c';
+  const bV2 = document.getElementById('btn-snmp-v2c');
+  const bV3 = document.getElementById('btn-snmp-v3');
+  if (bV2) bV2.classList.toggle('active', ver === 'v2c');
+  if (bV3) bV3.classList.toggle('active', ver === 'v3');
+  const v2Row = document.getElementById('snmp-v2-row');
+  const v3Row = document.getElementById('snmp-v3-row');
+  if (v2Row) v2Row.classList.toggle('hidden', ver === 'v3');
+  if (v3Row) v3Row.classList.toggle('hidden', ver !== 'v3');
+
+  const uName = S.snmpV3Username || sn.v3_username || '';
+  const secLvl = S.snmpV3SecLevel || sn.v3_sec_level || 'authPriv';
+  const authProto = S.snmpV3AuthProto || sn.v3_auth_proto || 'SHA';
+  const hasAuthP = Boolean(S.snmpV3AuthPass || sn.has_auth_pass);
+  const hasPrivP = Boolean(S.snmpV3PrivPass || sn.has_priv_pass);
+  const bUser = document.getElementById('btn-snmp-v3-user');
+  const bLvl = document.getElementById('btn-snmp-v3-lvl');
+  const bAp = document.getElementById('btn-snmp-v3-ap');
+  const bApw = document.getElementById('btn-snmp-v3-apass');
+  const bPpw = document.getElementById('btn-snmp-v3-ppass');
+  if (bUser) bUser.textContent = `User: ${uName || '—'} ⌨`;
+  if (bLvl) bLvl.textContent = secLvl;
+  if (bAp) {
+    bAp.textContent = authProto;
+    bAp.classList.toggle('hidden', secLvl === 'noAuthNoPriv');
+  }
+  if (bApw) {
+    bApw.textContent = hasAuthP ? 'Auth ✓ ⌨' : 'Auth Pass ⌨';
+    bApw.classList.toggle('active', hasAuthP);
+    bApw.classList.toggle('hidden', secLvl === 'noAuthNoPriv');
+  }
+  if (bPpw) {
+    bPpw.textContent = hasPrivP ? 'AES ✓ ⌨' : 'AES Pass ⌨';
+    bPpw.classList.toggle('active', hasPrivP);
+    bPpw.classList.toggle('hidden', secLvl !== 'authPriv');
+  }
+
   const btn = document.getElementById('btn-snmp-query');
   btn.textContent = sn.running ? 'QUERYING...' : 'QUERY SNMP';
   btn.classList.toggle('running', Boolean(sn.running));
@@ -942,9 +1138,19 @@ export function renderSnmpPane(s) {
     : (sn.last_run_at ? `Queried ${sn.target_ip} at ${sn.last_run_at}${walkTag}` : 'Manual-tap only (never auto-polls)');
   errEl.className = 'v ' + (sn.error ? 'v-warn' : '');
 
-  document.getElementById('snmp-port').textContent = sn.matched_port || '—';
-  document.getElementById('snmp-in-err').textContent = sn.if_in_errors !== null && sn.if_in_errors !== undefined ? String(sn.if_in_errors) : '—';
-  document.getElementById('snmp-out-err').textContent = sn.if_out_errors !== null && sn.if_out_errors !== undefined ? String(sn.if_out_errors) : '—';
+  const portLabel = sn.matched_if_name && sn.matched_if_name !== '—' && sn.matched_if_name !== sn.matched_port
+    ? `${sn.matched_if_name} (${sn.matched_port})`
+    : (sn.matched_port || '—');
+  document.getElementById('snmp-port').textContent = portLabel;
+  const ifNamesEl = document.getElementById('snmp-ifnames');
+  if (ifNamesEl) {
+    const names = sn.if_names || [];
+    ifNamesEl.textContent = names.length ? `${names.length} ports (${names.slice(0, 4).join(', ')})` : '—';
+  }
+  const inS = sn.if_in_errors !== null && sn.if_in_errors !== undefined ? String(sn.if_in_errors) : '—';
+  const outS = sn.if_out_errors !== null && sn.if_out_errors !== undefined ? String(sn.if_out_errors) : '—';
+  document.getElementById('snmp-in-err').textContent = `${inS} / ${outS}`;
+  document.getElementById('snmp-out-err').textContent = outS;
   document.getElementById('snmp-poe').textContent = sn.poe_draw_w !== null && sn.poe_draw_w !== undefined
     ? `${sn.poe_draw_w}W / ${sn.poe_budget_w || '?'}W`
     : '—';
@@ -952,8 +1158,8 @@ export function renderSnmpPane(s) {
 
 // Diagnostics Actions
 export function setDiagTab(tab) {
-  S.diagTab = ['ping', 'trace', 'speed', 'iperf', 'burnin'].includes(tab) ? tab : 'ping';
-  ['ping', 'trace', 'speed', 'iperf', 'burnin'].forEach(t => {
+  S.diagTab = ['ping', 'trace', 'speed', 'iperf', 'burnin', 'dns'].includes(tab) ? tab : 'ping';
+  ['ping', 'trace', 'speed', 'iperf', 'burnin', 'dns'].forEach(t => {
     const b = document.getElementById('dtab-' + t);
     const p = document.getElementById('diag-pane-' + t);
     if (b) b.classList.toggle('active', t === S.diagTab);
@@ -963,6 +1169,19 @@ export function setDiagTab(tab) {
   if (S.diagTab === 'burnin' && S.latestSnap && S.latestSnap.burnin) {
     requestAnimationFrame(() => renderBurnInCanvas(S.latestSnap.burnin));
   }
+}
+
+export function toggleBurnInHistory() {
+  S.burninShowHistory = !S.burninShowHistory;
+  if (S.latestSnap) renderBurnInPane(S.latestSnap.burnin || {}, S.latestSnap);
+}
+
+export function deleteBurnInRun(runId) {
+  if (!runId) return;
+  fetch(`/api/diag/burnin/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' })
+    .then(r => r.ok ? r.json() : null)
+    .then(d => { if (d) H.renderSnapshot(d); })
+    .catch(() => {});
 }
 
 export function selectBurnInDuration(mins) {
@@ -1145,9 +1364,73 @@ export function openCustomTraceTarget() {
 }
 
 export function runTracerouteNow() {
+  S.traceViewPref = 'trace';
   apiPost('/api/diag/traceroute', {
     target: getEffectiveTraceTarget(),
     iface_mode: S.traceIfaceMode,
+  });
+}
+
+export function toggleMtrMonitor() {
+  const mtrRunning = S.latestSnap && S.latestSnap.diagnostics && S.latestSnap.diagnostics.mtr && S.latestSnap.diagnostics.mtr.running;
+  if (mtrRunning) {
+    apiPost('/api/diag/mtr/stop', {});
+  } else {
+    S.traceViewPref = 'mtr';
+    apiPost('/api/diag/mtr/start', {
+      target: getEffectiveTraceTarget(),
+      iface_mode: S.traceIfaceMode,
+    });
+  }
+}
+
+export function selectDnsType(rtype) {
+  S.dnsRecordType = ['A', 'AAAA', 'PTR', 'SRV', 'TXT'].includes(rtype) ? rtype : 'A';
+  if (S.dnsRecordType === 'PTR' && S.dnsQuery === 'google.com') {
+    S.dnsQuery = '1.1.1.1';
+  } else if (S.dnsRecordType !== 'PTR' && S.dnsQuery === '1.1.1.1') {
+    S.dnsQuery = 'google.com';
+  }
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
+export function selectDnsIface(mode) {
+  S.dnsIfaceMode = ['auto', 'eth', 'wifi'].includes(mode) ? mode : 'auto';
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
+export function openCustomDnsQuery() {
+  openTouchKeyboard({
+    title: `DNS Query (${S.dnsRecordType || 'A'})`,
+    initialValue: S.dnsQuery || 'google.com',
+    mode: 'text',
+    onDone: (val) => {
+      const cleaned = val.trim();
+      if (!cleaned) return;
+      S.dnsQuery = cleaned;
+      if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+    }
+  });
+}
+
+export function openCustomDnsResolver() {
+  openTouchKeyboard({
+    title: 'Custom DNS Resolver IP (blank = none)',
+    initialValue: S.dnsCustomResolver || '',
+    mode: 'ip',
+    onDone: (val) => {
+      S.dnsCustomResolver = val.trim();
+      if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+    }
+  });
+}
+
+export function runDnsLookupNow() {
+  apiPost('/api/diag/dns', {
+    query: S.dnsQuery || 'google.com',
+    record_type: S.dnsRecordType || 'A',
+    iface_mode: S.dnsIfaceMode || 'auto',
+    custom_resolver: S.dnsCustomResolver || '',
   });
 }
 
@@ -1172,6 +1455,19 @@ export function selectIperfTarget(arg) {
   S.selectedIperfTarget = ip;
   S.selectedIperfPort = port;
   if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
+export function selectIperfMode(mode) {
+  S.iperfMode = ['upload', 'download', 'bidir', 'udp'].includes(mode) ? mode : 'upload';
+  if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+}
+
+export function selectIperfStreams(n) {
+  const num = parseInt(n, 10);
+  if ([1, 2, 4, 8].includes(num)) {
+    S.iperfStreams = num;
+    if (S.latestSnap) renderDiagnosticsView(S.latestSnap);
+  }
 }
 
 export function openAddIperfTarget() {
@@ -1204,6 +1500,9 @@ export function runIperfClientNow() {
     target: S.selectedIperfTarget || '192.168.0.1',
     duration_sec: 5,
     port: S.selectedIperfPort || 5201,
+    mode: S.iperfMode || 'upload',
+    streams: S.iperfStreams || 4,
+    udp_bitrate_mbps: S.iperfUdpBitrate || 100,
   });
 }
 
@@ -1333,6 +1632,63 @@ export function editSnmpTarget() {
   });
 }
 
+export function setSnmpVersion(ver) {
+  S.snmpVersion = ver === 'v3' ? 'v3' : 'v2c';
+  if (S.latestSnap) renderSnmpPane(S.latestSnap);
+}
+
+export function editSnmpV3User() {
+  openTouchKeyboard({
+    title: 'SNMPv3 USM Username',
+    initialValue: S.snmpV3Username || (S.latestSnap && S.latestSnap.snmp && S.latestSnap.snmp.v3_username) || '',
+    mode: 'text',
+    onDone: (val) => {
+      S.snmpV3Username = val.trim();
+      if (S.latestSnap) renderSnmpPane(S.latestSnap);
+    }
+  });
+}
+
+export function cycleSnmpV3SecLevel() {
+  const order = ['authPriv', 'authNoPriv', 'noAuthNoPriv'];
+  const cur = S.snmpV3SecLevel || 'authPriv';
+  S.snmpV3SecLevel = order[(order.indexOf(cur) + 1) % order.length];
+  if (S.latestSnap) renderSnmpPane(S.latestSnap);
+}
+
+export function cycleSnmpV3AuthProto() {
+  const order = ['SHA', 'SHA256', 'MD5'];
+  const cur = S.snmpV3AuthProto || 'SHA';
+  S.snmpV3AuthProto = order[(order.indexOf(cur) + 1) % order.length];
+  if (S.latestSnap) renderSnmpPane(S.latestSnap);
+}
+
+export function editSnmpV3AuthPass() {
+  openTouchKeyboard({
+    title: `SNMPv3 Auth Pass (${S.snmpV3AuthProto || 'SHA'})`,
+    initialValue: '',
+    secret: true,
+    mode: 'text',
+    onDone: (val) => {
+      S.snmpV3AuthPass = val;
+      if (S.latestSnap) renderSnmpPane(S.latestSnap);
+    }
+  });
+}
+
+export function editSnmpV3PrivPass() {
+  openTouchKeyboard({
+    title: 'SNMPv3 AES-128 Privacy Pass',
+    initialValue: '',
+    secret: true,
+    mode: 'text',
+    onDone: (val) => {
+      S.snmpV3PrivPass = val;
+      if (S.latestSnap) renderSnmpPane(S.latestSnap);
+    }
+  });
+}
+
 export function editSnmpCommunity() {
   const curComm = (S.latestSnap && S.latestSnap.snmp && S.latestSnap.snmp.community) || 'public';
   openTouchKeyboard({
@@ -1342,15 +1698,27 @@ export function editSnmpCommunity() {
     onDone: (val) => {
       const cleaned = val.trim() || 'public';
       const tgt = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '');
-      apiPost('/api/snmp/query', { target_ip: tgt || null, community: cleaned });
+      apiPost('/api/snmp/query', { target_ip: tgt || null, community: cleaned, version: 'v2c' });
     }
   });
 }
 
 export function querySnmpNow() {
-  const comm = (S.latestSnap && S.latestSnap.snmp && S.latestSnap.snmp.community) || 'public';
+  const sn = (S.latestSnap && S.latestSnap.snmp) || {};
+  const comm = sn.community || 'public';
   const tgt = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '');
-  apiPost('/api/snmp/query', { target_ip: tgt || null, community: comm });
+  const payload = {
+    target_ip: tgt || null,
+    community: comm,
+    version: S.snmpVersion || sn.version || 'v2c',
+    v3_username: S.snmpV3Username || sn.v3_username || '',
+    v3_sec_level: S.snmpV3SecLevel || sn.v3_sec_level || 'authPriv',
+    v3_auth_proto: S.snmpV3AuthProto || sn.v3_auth_proto || 'SHA',
+    v3_priv_proto: 'AES',
+  };
+  if (S.snmpV3AuthPass) payload.v3_auth_pass = S.snmpV3AuthPass;
+  if (S.snmpV3PrivPass) payload.v3_priv_pass = S.snmpV3PrivPass;
+  apiPost('/api/snmp/query', payload);
 }
 
 function _populateHostDetailPane(res, loadingIp = '') {

@@ -368,7 +368,7 @@
               <div class="seg-tabs">
                 <button class="seg-tab active" id="swtab-panel" data-action="setSwTab" data-arg="panel">FACEPLATE &amp; ID</button>
                 <button class="seg-tab" id="swtab-vlan" data-action="setSwTab" data-arg="vlan">VLAN PROBE</button>
-                <button class="seg-tab" id="swtab-snmp" data-action="setSwTab" data-arg="snmp">SNMPv2c</button>
+                <button class="seg-tab" id="swtab-snmp" data-action="setSwTab" data-arg="snmp">SNMP v2c/v3</button>
               </div>
               <div class="cmd-strip-acts" id="sw-panel-cmds">
                 <button class="cmd-btn cmd-primary" id="btn-blink" data-action="toggleBlink">
@@ -479,17 +479,31 @@
               </div>
             </div>
 
-            <!-- SUB-TAB 3: MANUAL SNMPv2c SWITCH READ -->
+            <!-- SUB-TAB 3: MANUAL SNMPv2c / SNMPv3 SWITCH READ & ifName WALK -->
             <div class="diag-pane hidden" id="sw-pane-snmp">
               <div class="diag-ctrl-bar">
-                <div class="chip-row" style="flex:1;">
-                  <span class="k" style="font-size:10.5px;">Switch IP:</span>
+                <div class="chip-row" style="flex:1;flex-wrap:wrap;">
+                  <button class="target-chip active" id="btn-snmp-v2c" data-action="setSnmpVersion" data-arg="v2c">v2c</button>
+                  <button class="target-chip" id="btn-snmp-v3" data-action="setSnmpVersion" data-arg="v3">v3 USM</button>
+                  <span class="k" style="font-size:10.5px;margin-left:2px;">IP:</span>
                   <b class="v-cyan mono" style="font-size:11px;" id="snmp-target-lbl">—</b>
                   <button class="mini-btn" data-action="editSnmpTarget" title="Override Target IP">⌨ IP</button>
-                  <span class="k" style="font-size:10.5px;margin-left:6px;">Community:</span>
-                  <button class="target-chip active" id="btn-snmp-comm" data-action="editSnmpCommunity">public ⌨</button>
+                  <span id="snmp-v2-row" class="chip-row">
+                    <span class="k" style="font-size:10.5px;">Community:</span>
+                    <button class="target-chip active" id="btn-snmp-comm" data-action="editSnmpCommunity">public ⌨</button>
+                  </span>
                 </div>
                 <button class="diag-go-btn" id="btn-snmp-query" data-action="querySnmpNow">QUERY SNMP</button>
+              </div>
+
+              <div class="diag-egress-bar hidden" id="snmp-v3-row">
+                <div class="chip-row" style="flex-wrap:wrap;">
+                  <button class="target-chip" id="btn-snmp-v3-user" data-action="editSnmpV3User">User: — ⌨</button>
+                  <button class="target-chip active" id="btn-snmp-v3-lvl" data-action="cycleSnmpV3SecLevel">authPriv</button>
+                  <button class="target-chip" id="btn-snmp-v3-ap" data-action="cycleSnmpV3AuthProto">SHA</button>
+                  <button class="target-chip" id="btn-snmp-v3-apass" data-action="editSnmpV3AuthPass">Auth Pass ⌨</button>
+                  <button class="target-chip" id="btn-snmp-v3-ppass" data-action="editSnmpV3PrivPass">AES Pass ⌨</button>
+                </div>
               </div>
 
               <div class="two-col">
@@ -502,11 +516,12 @@
                 </div>
 
                 <div class="info-card">
-                  <div class="card-hdr">PORT COUNTERS &amp; CHASSIS PoE</div>
+                  <div class="card-hdr">PORT COUNTERS, ifName &amp; CHASSIS PoE</div>
                   <div class="kv"><span class="k">Matched Port</span><span class="v v-cyan" id="snmp-port">—</span></div>
-                  <div class="kv"><span class="k">ifInErrors (RX)</span><span class="v" id="snmp-in-err">—</span></div>
-                  <div class="kv"><span class="k">ifOutErrors (TX)</span><span class="v" id="snmp-out-err">—</span></div>
+                  <div class="kv"><span class="k">ifName Walk</span><span class="v" id="snmp-ifnames">—</span></div>
+                  <div class="kv"><span class="k">ifInErrors / Out</span><span class="v" id="snmp-in-err">—</span></div>
                   <div class="kv"><span class="k">Chassis PoE Draw</span><span class="v v-good" id="snmp-poe">—</span></div>
+                  <span class="hidden" id="snmp-out-err">—</span>
                 </div>
               </div>
             </div>
@@ -646,10 +661,11 @@
           <section class="view" id="view-diag">
             <div class="diag-tabs">
               <button class="diag-tab active" id="dtab-ping" data-action="setDiagTab" data-arg="ping">LIVE PING</button>
-              <button class="diag-tab" id="dtab-trace" data-action="setDiagTab" data-arg="trace">TRACE &amp; MTU</button>
+              <button class="diag-tab" id="dtab-trace" data-action="setDiagTab" data-arg="trace">TRACE/MTR</button>
               <button class="diag-tab" id="dtab-speed" data-action="setDiagTab" data-arg="speed">WAN SPEED</button>
-              <button class="diag-tab" id="dtab-iperf" data-action="setDiagTab" data-arg="iperf">iPERF3 LAN</button>
+              <button class="diag-tab" id="dtab-iperf" data-action="setDiagTab" data-arg="iperf">iPERF3</button>
               <button class="diag-tab" id="dtab-burnin" data-action="setDiagTab" data-arg="burnin">BURN-IN</button>
+              <button class="diag-tab" id="dtab-dns" data-action="setDiagTab" data-arg="dns">DNS</button>
             </div>
 
             <!-- SUB-TAB 1: LIVE PING SPARKLINE -->
@@ -713,6 +729,7 @@
                 </div>
                 <div style="display:flex;gap:6px;">
                   <button class="diag-go-btn" id="btn-trace-run" data-action="runTracerouteNow">TRACEROUTE</button>
+                  <button class="diag-go-btn btn-secondary" id="btn-mtr-toggle" data-action="toggleMtrMonitor">▶ LIVE MTR</button>
                   <button class="diag-go-btn btn-secondary" id="btn-mtu-run" data-action="runMtuNow">CHECK MTU</button>
                 </div>
               </div>
@@ -728,12 +745,12 @@
               </div>
 
               <div class="mtu-strip">
-                <span class="k" style="font-size:10.5px;">Path MTU / Jumbo (<b id="mtu-target-lbl">1.1.1.1</b>):</span>
-                <span class="v-cyan mono" id="mtu-status-txt" style="font-size:10.5px;font-weight:700;">Tap CHECK MTU to test 1500B / 9000B Jumbo</span>
+                <span class="k" style="font-size:10.5px;">Path MTU / MTR (<b id="mtu-target-lbl">1.1.1.1</b>):</span>
+                <span class="v-cyan mono" id="mtu-status-txt" style="font-size:10.5px;font-weight:700;">Tap TRACEROUTE, LIVE MTR, or CHECK MTU</span>
               </div>
 
               <div class="table-card" style="overflow-y:auto;">
-                <table class="data-table compact-table">
+                <table class="data-table compact-table" id="trace-table">
                   <thead>
                     <tr>
                       <th style="width:10%">HOP</th>
@@ -744,6 +761,20 @@
                     </tr>
                   </thead>
                   <tbody id="trace-tbody"></tbody>
+                </table>
+                <table class="data-table compact-table hidden" id="mtr-table">
+                  <thead>
+                    <tr>
+                      <th style="width:8%">HOP</th>
+                      <th style="width:24%">IP ADDRESS</th>
+                      <th style="width:12%">LOSS</th>
+                      <th style="width:10%">SENT</th>
+                      <th style="width:14%">AVG</th>
+                      <th style="width:20%">MIN / MAX</th>
+                      <th style="width:12%">JIT</th>
+                    </tr>
+                  </thead>
+                  <tbody id="mtr-tbody"></tbody>
                 </table>
               </div>
             </div>
@@ -826,7 +857,21 @@
                   </div>
                 </div>
                 <div class="chip-row" id="iperf-mdns-chips" style="flex-wrap:wrap;margin-bottom:4px;"></div>
-                <div class="chip-row" id="iperf-target-chips" style="flex-wrap:wrap;"></div>
+                <div class="chip-row" id="iperf-target-chips" style="flex-wrap:wrap;margin-bottom:4px;"></div>
+                <div class="diag-egress-bar" style="padding-top:4px;border-top:1px solid var(--border-subtle);">
+                  <div class="chip-row" id="iperf-mode-chips">
+                    <button class="target-chip active" data-im="upload" data-action="selectIperfMode" data-arg="upload">↑ TX</button>
+                    <button class="target-chip" data-im="download" data-action="selectIperfMode" data-arg="download">↓ RX (-R)</button>
+                    <button class="target-chip" data-im="bidir" data-action="selectIperfMode" data-arg="bidir">⇅ BIDIR</button>
+                    <button class="target-chip" data-im="udp" data-action="selectIperfMode" data-arg="udp">⚡ UDP</button>
+                  </div>
+                  <div class="chip-row" id="iperf-stream-chips">
+                    <button class="target-chip" data-is="1" data-action="selectIperfStreams" data-arg="1" data-arg-type="num">-P 1</button>
+                    <button class="target-chip" data-is="2" data-action="selectIperfStreams" data-arg="2" data-arg-type="num">-P 2</button>
+                    <button class="target-chip active" data-is="4" data-action="selectIperfStreams" data-arg="4" data-arg-type="num">-P 4</button>
+                    <button class="target-chip" data-is="8" data-action="selectIperfStreams" data-arg="8" data-arg-type="num">-P 8</button>
+                  </div>
+                </div>
               </div>
 
               <div class="two-col">
@@ -835,6 +880,7 @@
                   <div class="kv"><span class="k">Target Server</span><span class="v v-cyan" id="ipf-target">192.168.0.1</span></div>
                   <div class="kv"><span class="k">TX Throughput</span><span class="v v-good" id="ipf-tx">—</span></div>
                   <div class="kv"><span class="k">RX Throughput</span><span class="v v-cyan" id="ipf-rx">—</span></div>
+                  <div class="kv hidden" id="ipf-udp-row"><span class="k">UDP Jitter / Loss</span><span class="v" id="ipf-udp-val">—</span></div>
                   <div class="kv"><span class="k">Retransmits / State</span><span class="v" id="ipf-status">Ready</span></div>
                   <button class="diag-go-btn" style="margin-top:6px;width:100%;" id="btn-ipf-client" data-action="runIperfClientNow">RUN 5s iPERF3 CLIENT</button>
                 </div>
@@ -863,6 +909,7 @@
                   <button class="target-chip" id="btn-bi-target" data-action="openCustomBurnInTarget" title="Set Ping Target">Target: GW</button>
                 </div>
                 <div style="display:flex;gap:5px;flex-shrink:0;">
+                  <button class="mini-btn" id="btn-bi-history" data-action="toggleBurnInHistory" title="View Past Burn-In Runs">History (0)</button>
                   <button class="mini-btn" id="btn-bi-marker" data-action="addBurnInMarkerPrompt" title="Drop Timestamped Event Marker">+ Marker</button>
                   <a class="mini-btn kiosk-hide" id="btn-bi-csv" href="/api/diag/burnin/export.csv" style="text-decoration:none;">⬇ CSV</a>
                   <button class="diag-go-btn" id="btn-bi-toggle" data-action="toggleBurnInNow">▶ START</button>
@@ -898,11 +945,53 @@
                 </div>
                 <div class="info-card compact-card" style="overflow-y:auto;">
                   <div class="card-hdr-flex" style="margin-bottom:3px;">
-                    <span>EVENT MARKERS &amp; FAULTS</span>
+                    <span id="bi-right-hdr">EVENT MARKERS &amp; FAULTS</span>
                     <span class="stat-micro" id="bi-ev-count">0 events</span>
                   </div>
                   <div class="burnin-event-list" id="bi-event-list"></div>
+                  <div class="burnin-event-list hidden" id="bi-history-list"></div>
                 </div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 6: PER-INTERFACE DNS RESOLVER COMPARISON -->
+            <div class="diag-pane hidden" id="diag-pane-dns">
+              <div class="diag-ctrl-bar">
+                <div class="chip-row" id="dns-type-chips" style="flex-wrap:wrap;">
+                  <button class="target-chip active" data-dt="A" data-action="selectDnsType" data-arg="A">A</button>
+                  <button class="target-chip" data-dt="AAAA" data-action="selectDnsType" data-arg="AAAA">AAAA</button>
+                  <button class="target-chip" data-dt="PTR" data-action="selectDnsType" data-arg="PTR">PTR</button>
+                  <button class="target-chip" data-dt="SRV" data-action="selectDnsType" data-arg="SRV">SRV</button>
+                  <button class="target-chip" data-dt="TXT" data-action="selectDnsType" data-arg="TXT">TXT</button>
+                  <button class="target-chip" id="btn-dns-query" data-action="openCustomDnsQuery">⌨ google.com</button>
+                  <button class="target-chip" id="btn-dns-resolver" data-action="openCustomDnsResolver">Custom NS</button>
+                </div>
+                <button class="diag-go-btn" id="btn-dns-run" data-action="runDnsLookupNow">▶ LOOKUP</button>
+              </div>
+
+              <div class="diag-egress-bar">
+                <div class="chip-row" id="dns-iface-chips">
+                  <span class="k" style="font-size:10px;margin-right:2px;">Egress:</span>
+                  <button class="target-chip active" data-s="auto" data-action="selectDnsIface" data-arg="auto">Auto</button>
+                  <button class="target-chip" id="btn-dns-eth" data-s="eth" data-action="selectDnsIface" data-arg="eth">ETH (eth0)</button>
+                  <button class="target-chip" id="btn-dns-wifi" data-s="wifi" data-action="selectDnsIface" data-arg="wifi">Wi-Fi (wlan0)</button>
+                </div>
+                <span class="tile-stat v-cyan" id="dns-consistency-bar" style="max-width:none;">Ready to compare Interface DNS vs 1.1.1.1 / 8.8.8.8 / 9.9.9.9</span>
+              </div>
+
+              <div class="table-card" style="overflow-y:auto;">
+                <table class="data-table compact-table">
+                  <thead>
+                    <tr>
+                      <th style="width:18%">RESOLVER</th>
+                      <th style="width:16%">SERVER IP</th>
+                      <th style="width:12%">STATUS</th>
+                      <th style="width:12%">RTT / TTL</th>
+                      <th style="width:42%">ANSWERS</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dns-tbody"></tbody>
+                </table>
               </div>
             </div>
           </section>

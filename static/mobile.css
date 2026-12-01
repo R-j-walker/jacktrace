@@ -173,6 +173,89 @@ body {
   justify-content: center;
   gap: 6px;
   text-align: center;
+  cursor: pointer;
+}
+
+.m-btn-good {
+  background: rgba(74, 222, 128, 0.14);
+  border-color: var(--m-good);
+  color: var(--m-good);
+}
+
+.m-btn.blinking {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: var(--m-amber);
+  color: var(--m-amber);
+}
+
+.m-remote-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.m-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--m-border);
+  background: var(--m-elev);
+  color: var(--m-text);
+  font-size: 13px;
+}
+
+.m-ws-badge {
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--m-border);
+  color: var(--m-muted);
+}
+.m-ws-badge.live {
+  border-color: var(--m-good);
+  color: var(--m-good);
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.m-remote-feedback {
+  font-size: 11.5px;
+  font-family: Consolas, monospace;
+  color: var(--m-cyan);
+}
+
+.m-drop-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m-mini-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--m-border);
+  background: var(--m-card);
+  color: var(--m-text);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.m-note-editor {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.m-note-editor input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--m-amber);
+  background: var(--m-card);
+  color: var(--m-text);
+  font-size: 12px;
 }
 
 .m-btn-primary {

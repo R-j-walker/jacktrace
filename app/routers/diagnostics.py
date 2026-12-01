@@ -14,6 +14,7 @@ from ..schemas import (
     AutoTestConfigRequest,
     BurnInMarkerRequest,
     BurnInStartRequest,
+    DnsLookupRequest,
     HostInspectRequest,
     HostWolRequest,
     IperfClientRequest,
@@ -124,6 +125,9 @@ async def api_diag_iperf_client(req: IperfClientRequest, rt=Depends(get_runtime)
         port=req.port,
         bind_ip=cur.l3.ipv4_address,
         subnet_cidr=cur.l3.subnet_cidr,
+        mode=req.mode,
+        streams=req.streams,
+        udp_bitrate_mbps=req.udp_bitrate_mbps,
     )
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
@@ -174,6 +178,59 @@ async def api_diag_iperf_discover(rt=Depends(get_runtime)):
         exclude_ips=ex_ips,
         exclude_names=ex_names,
     )
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/diag/mtr/start", response_model=TesterSnapshot)
+async def api_diag_mtr_start(req: TargetRequest, rt=Depends(get_runtime)):
+    try:
+        validate_host_target(req.target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await rt.diag.start_mtr(
+        req.target,
+        rt.iface,
+        rt.demo_mode,
+        iface_mode=req.iface_mode,
+        wifi_iface=rt.wifi_iface,
+    )
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/diag/mtr/stop", response_model=TesterSnapshot)
+async def api_diag_mtr_stop(rt=Depends(get_runtime)):
+    rt.diag.stop_mtr()
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/diag/dns", response_model=TesterSnapshot)
+async def api_diag_dns(req: DnsLookupRequest, rt=Depends(get_runtime)):
+    try:
+        validate_host_target(req.query)
+        if req.custom_resolver.strip():
+            validate_host_target(req.custom_resolver.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    cur = rt.latest_snapshot
+    try:
+        await rt.diag.run_dns_lookup(
+            query=req.query,
+            record_type=req.record_type,
+            iface=rt.iface,
+            demo_mode=rt.demo_mode,
+            iface_mode=req.iface_mode,
+            wifi_iface=rt.wifi_iface,
+            custom_resolver=req.custom_resolver,
+            fallback_dns=cur.l3.dns_server,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
     return snap
@@ -248,6 +305,42 @@ async def api_diag_burnin_export(rt=Depends(get_runtime)):
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="JackTrace_BurnIn_{ts}.csv"'},
     )
+
+
+@router.get("/api/diag/burnin/history")
+async def api_diag_burnin_history(rt=Depends(get_runtime)):
+    runs = await asyncio.to_thread(rt.burnin.list_history, 20)
+    return {"runs": [r.model_dump() for r in runs]}
+
+
+@router.get("/api/diag/burnin/runs/{run_id}.csv")
+async def api_diag_burnin_run_csv(run_id: str, rt=Depends(get_runtime)):
+    try:
+        chunks = rt.burnin.iter_run_csv_chunks(run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return StreamingResponse(
+        chunks,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="JackTrace_BurnIn_{run_id}.csv"'},
+    )
+
+
+@router.delete("/api/diag/burnin/runs/{run_id}", response_model=TesterSnapshot)
+async def api_diag_burnin_run_delete(run_id: str, rt=Depends(get_runtime)):
+    try:
+        deleted = await asyncio.to_thread(rt.burnin.delete_run, run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Burn-In run not found")
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
 
 
 @router.get("/api/services", response_model=ServiceBrowserState)
@@ -331,6 +424,13 @@ async def api_snmp_query(req: SnmpQueryRequest, rt=Depends(get_runtime)):
         port_id=cur.switch.port_id,
         port_number=cur.switch.panel.port_number,
         demo_mode=rt.demo_mode,
+        version=req.version,
+        v3_username=req.v3_username,
+        v3_sec_level=req.v3_sec_level,
+        v3_auth_proto=req.v3_auth_proto,
+        v3_auth_pass=req.v3_auth_pass,
+        v3_priv_proto=req.v3_priv_proto,
+        v3_priv_pass=req.v3_priv_pass,
     )
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)

@@ -353,8 +353,55 @@ def evaluate_security_posture(
     findings: List[SecurityFinding] = []
     metrics: List[SecurityMetricBar] = []
 
-    # 1. Rogue DHCP Integrity (25 pts)
-    unique_servers = {o.server_ip for o in dhcp_offers}
+    # 1. Rogue DHCP Integrity (25 pts) — merge active probes with continuous passive wire captures
+    merged_by_key: Dict[Tuple[str, str], DhcpOfferInfo] = {
+        (o.server_ip, o.server_mac): o for o in dhcp_offers
+    }
+    expected_gw = l3.gateway_ip if l3.gateway_ip not in ("", "—") else "—"
+    for p_item in sniffer_data.get("passive_dhcp_offers", []) or []:
+        if not isinstance(p_item, dict):
+            continue
+        srv_ip = str(p_item.get("server_ip") or "").strip()
+        srv_mac = str(p_item.get("server_mac") or "—").strip()
+        if not srv_ip or srv_ip == "0.0.0.0":
+            continue
+        key = (srv_ip, srv_mac)
+        if key not in merged_by_key:
+            merged_by_key[key] = DhcpOfferInfo(
+                server_ip=srv_ip,
+                offered_ip=str(p_item.get("offered_ip") or "—"),
+                server_mac=srv_mac,
+                vendor=lookup_mac_vendor(srv_mac),
+                router_ip=str(p_item.get("router_ip") or "—"),
+                dns_ip=str(p_item.get("dns_ip") or "—"),
+                authorized=True,
+                subnet_mask=str(p_item.get("subnet_mask") or "—"),
+                lease_time_s=p_item.get("lease_time_s"),
+                domain_name=str(p_item.get("domain_name") or "—"),
+                ntp_server=str(p_item.get("ntp_server") or "—"),
+                tftp_server=str(p_item.get("tftp_server") or "—"),
+                boot_file=str(p_item.get("boot_file") or "—"),
+                vendor_opt43=str(p_item.get("vendor_opt43") or "—"),
+                wpad_url=str(p_item.get("wpad_url") or "—"),
+            )
+
+    combined_offers: List[DhcpOfferInfo] = list(merged_by_key.values())
+    unique_servers = {o.server_ip for o in combined_offers}
+    if len(unique_servers) > 1 and expected_gw != "—":
+        combined_offers = [
+            o.model_copy(update={"authorized": (o.router_ip == expected_gw or o.server_ip == expected_gw)})
+            for o in combined_offers
+        ]
+    elif len(unique_servers) > 1:
+        # Preserve explicit authorization if active probe already classified it, else flag extras
+        first_srv = combined_offers[0].server_ip if combined_offers else ""
+        combined_offers = [
+            o.model_copy(update={"authorized": (o.authorized and o.server_ip == first_srv)})
+            if any(not x.authorized for x in dhcp_offers)
+            else o
+            for o in combined_offers
+        ]
+    dhcp_offers = combined_offers
     rogue_dhcp = len(unique_servers) > 1 or any(not o.authorized for o in dhcp_offers)
 
     if rogue_dhcp:

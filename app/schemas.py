@@ -62,6 +62,9 @@ class IperfClientRequest(BaseModel):
     target: str
     duration_sec: int = 5
     port: int = 5201
+    mode: str = "upload"
+    streams: int = 4
+    udp_bitrate_mbps: int = 100
 
 
 class IperfServerRequest(BaseModel):
@@ -100,6 +103,20 @@ class VlanPresetsRequest(BaseModel):
 class SnmpQueryRequest(BaseModel):
     target_ip: Optional[str] = None
     community: str = "public"
+    version: str = "v2c"
+    v3_username: str = ""
+    v3_sec_level: str = "authPriv"
+    v3_auth_proto: str = "SHA"
+    v3_auth_pass: Optional[str] = None
+    v3_priv_proto: str = "AES"
+    v3_priv_pass: Optional[str] = None
+
+
+class DnsLookupRequest(BaseModel):
+    query: str
+    record_type: str = "A"
+    iface_mode: str = "auto"
+    custom_resolver: str = ""
 
 
 class HostInspectRequest(BaseModel):

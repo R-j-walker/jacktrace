@@ -49,6 +49,63 @@
     return h > 0 ? `${h}h ${m}m` : `${m}m ${r}s`;
   }
 
+  let activeEditDropId = null;
+  let ws = null;
+  let wsRetryMs = 1000;
+  let wsConnected = false;
+
+  function showRemoteFeedback(msg, isErr = false) {
+    const el = $('m-remote-feedback');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.color = isErr ? 'var(--m-bad)' : 'var(--m-good)';
+    el.classList.remove('hidden');
+    clearTimeout(window.__mFbTimer);
+    window.__mFbTimer = setTimeout(() => el.classList.add('hidden'), 3500);
+  }
+
+  function setWsBadge(live, label) {
+    wsConnected = live;
+    const b = $('m-ws-badge');
+    const f = $('m-conn-mode');
+    if (b) {
+      b.textContent = label;
+      b.classList.toggle('live', live);
+    }
+    if (f) f.textContent = live ? 'WebSocket Live' : 'Auto-refresh 5s';
+  }
+
+  async function postMobile(path, body = {}) {
+    try {
+      const res = await fetch(`${path}${tokQ}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 401) {
+        $('m-auth-alert').classList.remove('hidden');
+        $('m-body').classList.add('hidden');
+        return null;
+      }
+      if (!res.ok) {
+        let det = `HTTP ${res.status}`;
+        try { const e = await res.json(); if (e.detail) det = e.detail; } catch (_) {}
+        showRemoteFeedback(det, true);
+        return null;
+      }
+      const data = await res.json();
+      if (data && data.summary) {
+        renderSummary(data.summary);
+      } else if (data && data.audit) {
+        renderSummary(data);
+      }
+      return data;
+    } catch (err) {
+      showRemoteFeedback('Network error sending command', true);
+      return null;
+    }
+  }
+
   function renderSummary(d) {
     $('m-auth-alert').classList.add('hidden');
     $('m-body').classList.remove('hidden');
@@ -62,11 +119,24 @@
     const sec = d.security || {};
     const bdiff = d.baseline_diff || {};
     const bi = d.burnin || {};
+    const blink = d.blink || {};
 
     $('m-job-title').textContent = audit.job_name || 'JackTrace Companion';
     $('m-host-sub').textContent = `${d.hostname || 'jacktrace'} • ${link.iface || 'eth0'}`;
     $('m-drop-counts').textContent = `${audit.total_saved || 0} drops (${audit.pass_count || 0} pass)`;
     $('m-next-drop').textContent = `Next: ${audit.next_drop_label || 'W-01'}`;
+
+    const blinkBtn = $('m-btn-blink');
+    if (blinkBtn) {
+      blinkBtn.classList.toggle('blinking', Boolean(blink.active));
+      blinkBtn.textContent = blink.active
+        ? `⏹ Blink (${blink.remaining_seconds || 0}s)`
+        : '⚡ Blink LED';
+    }
+    const saveBtn = $('m-btn-save');
+    if (saveBtn) {
+      saveBtn.textContent = `💾 Save ${audit.next_drop_label || 'Drop'}`;
+    }
 
     // PCAP download button
     const pc = audit.pcap || {};
@@ -150,38 +220,134 @@
       : '—';
     $('m-kv-sec').textContent = `${sec.grade || '—'} (${sec.score ?? 0}/100)`;
 
-    // Saved wall drops list
-    const listEl = $('m-drops-list');
-    const drops = audit.recent_ports || [];
-    const dropsHtml = !drops.length
-      ? '<div class="m-empty">No wall drops saved in this job yet.</div>'
-      : drops.map(r => {
-        const swTxt = r.port_id && r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : r.switch_name;
-        const hasDrift = r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK';
-        const driftTag = hasDrift ? `<span class="m-tag drift">⚠ ${esc(r.baseline_drift)}</span>` : '';
-        const noteHtml = r.notes ? `<div class="m-drop-sub">📝 ${esc(r.notes)}</div>` : '';
-        return `<article class="m-drop-card">
-          <div class="m-drop-top">
-            <span class="m-drop-lbl">${esc(r.drop_label)}</span>
-            <span class="${chipClass(r.verdict)}">${esc(r.verdict)}</span>
-          </div>
-          <div class="m-drop-sub">${esc(swTxt)} • ${esc(r.saved_at || '')}</div>
-          <div class="m-drop-pills">
-            <span class="m-tag">${esc(r.speed_summary)}</span>
-            <span class="m-tag">${esc(r.vlan_summary)}</span>
-            <span class="m-tag">${esc(r.poe_summary)}</span>
-            ${r.tdr_summary && r.tdr_summary !== '—' ? `<span class="m-tag">${esc(r.tdr_summary)}</span>` : ''}
-            ${driftTag}
-          </div>
-          ${noteHtml}
-        </article>`;
-      }).join('');
-    if (window.__lastDropsHtml !== dropsHtml) {
-      window.__lastDropsHtml = dropsHtml;
-      listEl.innerHTML = dropsHtml;
+    // Saved wall drops list (skip DOM rewrite while user is typing an inline note)
+    if (activeEditDropId === null) {
+      const listEl = $('m-drops-list');
+      const drops = audit.recent_ports || [];
+      const dropsHtml = !drops.length
+        ? '<div class="m-empty">No wall drops saved in this job yet.</div>'
+        : drops.map(r => {
+          const swTxt = r.port_id && r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : r.switch_name;
+          const hasDrift = r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK';
+          const driftTag = hasDrift ? `<span class="m-tag drift">⚠ ${esc(r.baseline_drift)}</span>` : '';
+          const noteHtml = r.notes ? `<div class="m-drop-sub">📝 ${esc(r.notes)}</div>` : '';
+          return `<article class="m-drop-card" data-drop-id="${r.id}">
+            <div class="m-drop-top">
+              <span class="m-drop-lbl">${esc(r.drop_label)}</span>
+              <div class="m-drop-actions">
+                <button class="m-mini-btn" type="button" data-edit-drop="${r.id}" data-cur-note="${esc(r.notes || '')}">✎ Note</button>
+                <span class="${chipClass(r.verdict)}">${esc(r.verdict)}</span>
+              </div>
+            </div>
+            <div class="m-drop-sub">${esc(swTxt)} • ${esc(r.saved_at || '')}</div>
+            <div class="m-drop-pills">
+              <span class="m-tag">${esc(r.speed_summary)}</span>
+              <span class="m-tag">${esc(r.vlan_summary)}</span>
+              <span class="m-tag">${esc(r.poe_summary)}</span>
+              ${r.tdr_summary && r.tdr_summary !== '—' ? `<span class="m-tag">${esc(r.tdr_summary)}</span>` : ''}
+              ${driftTag}
+            </div>
+            ${noteHtml}
+          </article>`;
+        }).join('');
+      if (window.__lastDropsHtml !== dropsHtml) {
+        window.__lastDropsHtml = dropsHtml;
+        listEl.innerHTML = dropsHtml;
+      }
     }
 
     $('m-updated').textContent = `Updated ${d.timestamp || 'now'}`;
+  }
+
+  $('m-btn-blink')?.addEventListener('click', () => {
+    postMobile('/api/mobile/blink', { mode: 'speed-cycle' }).then(res => {
+      if (res) showRemoteFeedback(res.blink && res.blink.active ? 'Port LED blink started' : 'Port LED blink stopped');
+    });
+  });
+
+  $('m-btn-autotest')?.addEventListener('click', () => {
+    postMobile('/api/mobile/autotest', {}).then(res => {
+      if (res) showRemoteFeedback(`AutoTest refreshed: ${res.autotest_verdict || 'DONE'}`);
+    });
+  });
+
+  $('m-btn-save')?.addEventListener('click', () => {
+    const noteEl = $('m-save-note');
+    const noteVal = noteEl ? noteEl.value.trim() : '';
+    postMobile('/api/mobile/save', { notes: noteVal }).then(res => {
+      if (res && res.saved) {
+        if (noteEl) noteEl.value = '';
+        showRemoteFeedback(`Saved drop ${res.saved.drop_label}`);
+      }
+    });
+  });
+
+  $('m-drops-list')?.addEventListener('click', (ev) => {
+    const editBtn = ev.target && ev.target.closest ? ev.target.closest('[data-edit-drop]') : null;
+    if (editBtn) {
+      const id = Number(editBtn.getAttribute('data-edit-drop'));
+      const curNote = editBtn.getAttribute('data-cur-note') || '';
+      const card = editBtn.closest('.m-drop-card');
+      if (!card) return;
+      activeEditDropId = id;
+      const existing = card.querySelector('.m-note-editor');
+      if (existing) existing.remove();
+      const box = document.createElement('div');
+      box.className = 'm-note-editor';
+      box.innerHTML = `<input type="text" maxlength="140" value="${esc(curNote)}" placeholder="Drop note..." />
+        <button class="m-mini-btn" type="button" data-save-note="${id}">Save</button>
+        <button class="m-mini-btn" type="button" data-cancel-note="1">✕</button>`;
+      card.appendChild(box);
+      box.querySelector('input')?.focus();
+      return;
+    }
+
+    const saveBtn = ev.target && ev.target.closest ? ev.target.closest('[data-save-note]') : null;
+    if (saveBtn) {
+      const id = Number(saveBtn.getAttribute('data-save-note'));
+      const box = saveBtn.closest('.m-note-editor');
+      const val = box ? (box.querySelector('input')?.value || '').trim() : '';
+      activeEditDropId = null;
+      window.__lastDropsHtml = '';
+      postMobile(`/api/mobile/port/${id}/notes`, { notes: val }).then(res => {
+        if (res) showRemoteFeedback('Drop note updated');
+      });
+      return;
+    }
+
+    const cancelBtn = ev.target && ev.target.closest ? ev.target.closest('[data-cancel-note]') : null;
+    if (cancelBtn) {
+      const box = cancelBtn.closest('.m-note-editor');
+      if (box) box.remove();
+      activeEditDropId = null;
+    }
+  });
+
+  function connectMobileWs() {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/ws/mobile${tokQ}`;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (_) {
+      setWsBadge(false, 'POLLING');
+      return;
+    }
+    ws.onopen = () => {
+      wsRetryMs = 1000;
+      setWsBadge(true, 'WS LIVE');
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        renderSummary(data);
+      } catch (_) {}
+    };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      setWsBadge(false, 'POLLING');
+      setTimeout(connectMobileWs, wsRetryMs);
+      wsRetryMs = Math.min(8000, wsRetryMs * 2);
+    };
   }
 
   async function refresh() {
@@ -200,5 +366,8 @@
 
   $('m-btn-refresh')?.addEventListener('click', refresh);
   refresh();
-  setInterval(refresh, 5000);
+  connectMobileWs();
+  setInterval(() => {
+    if (!wsConnected) refresh();
+  }, 5000);
 })();

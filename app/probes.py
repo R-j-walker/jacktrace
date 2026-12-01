@@ -551,17 +551,43 @@ def parse_lldpcli_json(
 
                 alloc_w = _to_watts(alloc_raw)
                 req_w = _to_watts(req_raw)
-                is_at = "2" in p_typ or "class-4" in p_cls.lower() or "class 4" in p_cls.lower() or (alloc_w and alloc_w > 15.5)
-                std_lbl = "802.3at PoE+" if is_at else ("802.3af PoE" if (supp or enab) else "None")
+                p_cls_low = p_cls.lower()
+                cls_num_m = re.search(r"(\d+)", p_cls_low)
+                cls_num = int(cls_num_m.group(1)) if cls_num_m else None
+                is_type4 = "4" in p_typ or (cls_num in (7, 8)) or (alloc_w is not None and alloc_w > 60.0)
+                is_type3 = "3" in p_typ or (cls_num in (5, 6)) or (alloc_w is not None and alloc_w > 30.0)
+                is_at = "2" in p_typ or cls_num == 4 or (alloc_w is not None and alloc_w > 15.5)
+                if is_type4:
+                    std_lbl = "802.3bt PoE++ (Type 4)"
+                    poe_type_lbl = "Type 4 (4-pair)"
+                    four_pair = True
+                elif is_type3:
+                    std_lbl = "802.3bt PoE++ (Type 3)"
+                    poe_type_lbl = "Type 3 (4-pair)"
+                    four_pair = True
+                elif is_at:
+                    std_lbl = "802.3at PoE+"
+                    poe_type_lbl = "Type 2 (2-pair)"
+                    four_pair = False
+                elif supp or enab:
+                    std_lbl = "802.3af PoE"
+                    poe_type_lbl = "Type 1 (2-pair)"
+                    four_pair = False
+                else:
+                    std_lbl = "None"
+                    poe_type_lbl = "—"
+                    four_pair = False
                 if supp or enab or alloc_w:
                     poe = PoeTelemetry(
                         supported=supp or enab,
                         enabled=enab or bool(alloc_w),
                         standard=std_lbl,
+                        poe_type=poe_type_lbl,
                         power_class=p_cls,
                         allocated_watts=alloc_w,
                         requested_watts=req_w,
-                        power_pairs=p_pairs,
+                        four_pair=four_pair,
+                        power_pairs="4-pair (Alt A+B)" if four_pair else p_pairs,
                         source_protocol=f"{proto_clean} MDI-Power TLV",
                     )
 
@@ -684,10 +710,29 @@ def query_switch_and_vlans(
             panel=map_port_to_panel(pid, pdesc, mdl, raw_descr),
         )
 
-    if native_vlan is None and raw_nb.get("native_vlan", "").isdigit():
+    raw_poe = raw_nb.get("poe") if isinstance(raw_nb, dict) else None
+    if isinstance(raw_poe, dict) and raw_poe.get("enabled"):
+        raw_alloc = raw_poe.get("allocated_watts") or 0.0
+        cur_alloc = poe.allocated_watts or 0.0
+        if (not poe.enabled) or raw_poe.get("four_pair") and not poe.four_pair or raw_alloc > cur_alloc:
+            poe = PoeTelemetry(
+                supported=bool(raw_poe.get("supported", True)),
+                enabled=bool(raw_poe.get("enabled", True)),
+                standard=str(raw_poe.get("standard") or poe.standard),
+                poe_type=str(raw_poe.get("poe_type") or poe.poe_type),
+                power_class=str(raw_poe.get("power_class") or poe.power_class),
+                allocated_watts=raw_poe.get("allocated_watts") if raw_poe.get("allocated_watts") is not None else poe.allocated_watts,
+                requested_watts=raw_poe.get("requested_watts") if raw_poe.get("requested_watts") is not None else poe.requested_watts,
+                pse_max_watts=raw_poe.get("pse_max_watts") if raw_poe.get("pse_max_watts") is not None else poe.pse_max_watts,
+                four_pair=bool(raw_poe.get("four_pair", poe.four_pair)),
+                power_pairs=str(raw_poe.get("power_pairs") or poe.power_pairs),
+                source_protocol=str(raw_poe.get("source_protocol") or poe.source_protocol),
+            )
+
+    if native_vlan is None and str(raw_nb.get("native_vlan", "")).isdigit():
         native_vlan = int(raw_nb["native_vlan"])
         native_vlan_name = f"VLAN {native_vlan}"
-    if voice_vlan is None and raw_nb.get("voice_vlan", "").isdigit():
+    if voice_vlan is None and str(raw_nb.get("voice_vlan", "")).isdigit():
         voice_vlan = int(raw_nb["voice_vlan"])
 
     tagged = sorted(set(sniffer_data.get("tagged_vlans", [])) | set(lldp_tagged))

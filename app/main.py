@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import mimetypes
 import os
@@ -56,6 +57,7 @@ from .pentest_wifi import WifiAuditManager  # noqa: E402
 from .printer import BluetoothPrinterManager  # noqa: E402
 from .probes import probe_l3_connectivity, query_switch_and_vlans, read_link_telemetry  # noqa: E402
 from .routers import all_routers  # noqa: E402
+from .routers.core import build_mobile_summary  # noqa: E402
 from .scanner import sweep_subnet  # noqa: E402
 from .schemas import *  # noqa: F403, E402
 from .security import evaluate_security_posture, probe_dhcp_servers_sync  # noqa: E402
@@ -117,6 +119,7 @@ class TesterRuntime:
         self._auto_logged_session: int = 0
 
         self.clients: Set[WebSocket] = set()
+        self.mobile_clients: Set[WebSocket] = set()
         self._push_event = asyncio.Event()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._snapshot_locks: WeakKeyDictionary = WeakKeyDictionary()
@@ -149,6 +152,9 @@ class TesterRuntime:
         self._last_broadcast_sig: Optional[str] = None
         self._last_broadcast_ts: float = 0.0
         self._last_broadcast_clients: frozenset = frozenset()
+        self._last_mobile_sig: Optional[str] = None
+        self._last_mobile_ts: float = 0.0
+        self._last_mobile_clients: frozenset = frozenset()
         self._cached_snap_json_id: int = 0
         self._cached_snap_json_str: str = ""
 
@@ -627,6 +633,12 @@ class TesterRuntime:
 
         if self.static_ip_mgr.last_dora_ms is not None and link.carrier_up:
             self._cached_l3.dhcp_dora_ms = self.static_ip_mgr.last_dora_ms
+        elif (
+            self._cached_l3.dhcp_dora_ms is None
+            and link.carrier_up
+            and sniffer_data.get("passive_dora_ms") is not None
+        ):
+            self._cached_l3.dhcp_dora_ms = sniffer_data["passive_dora_ms"]
 
         if (
             self._auto_scanned_session != self.port_session_id
@@ -819,42 +831,59 @@ class TesterRuntime:
             self._dhcp_probing = False
             self.trigger_push()
 
-    async def broadcast(self, snap: TesterSnapshot, force: bool = False) -> None:
-        if not self.clients:
-            return
-        snap_id = id(snap)
-        if snap_id == self._cached_snap_json_id and self._cached_snap_json_str:
-            payload = self._cached_snap_json_str
-        else:
-            payload = snap.model_dump_json()
-            self._cached_snap_json_id = snap_id
-            self._cached_snap_json_str = payload
+    async def _broadcast_ws_group(
+        self,
+        clients_set: Set[WebSocket],
+        payload: str,
+        last_sig: Optional[str],
+        last_ts: float,
+        last_clients: frozenset,
+        now_m: float,
+        force: bool,
+    ) -> tuple[Optional[str], float, frozenset]:
         sig = re.sub(r'"timestamp":"[^"]*"', "", payload, count=1)
-        clients_snap = frozenset(self.clients)
-        now_m = time.monotonic()
-        if (
-            not force
-            and sig == self._last_broadcast_sig
-            and clients_snap == self._last_broadcast_clients
-            and (now_m - self._last_broadcast_ts) < 10.0
-        ):
-            return
-        clients = list(clients_snap)
+        snap_clients = frozenset(clients_set)
+        if not force and sig == last_sig and snap_clients == last_clients and (now_m - last_ts) < 10.0:
+            return last_sig, last_ts, last_clients
 
-        async def _send_one(ws: WebSocket) -> Optional[WebSocket]:
+        async def _send(ws: WebSocket) -> Optional[WebSocket]:
             try:
                 await asyncio.wait_for(ws.send_text(payload), timeout=1.5)
                 return None
             except Exception:
                 return ws
 
-        results = await asyncio.gather(*(_send_one(ws) for ws in clients))
-        dead = {ws for ws in results if ws is not None}
+        res = await asyncio.gather(*(_send(ws) for ws in snap_clients))
+        dead = {ws for ws in res if ws is not None}
         if dead:
-            self.clients -= dead
-        self._last_broadcast_sig = sig
-        self._last_broadcast_ts = now_m
-        self._last_broadcast_clients = frozenset(self.clients)
+            clients_set -= dead
+        return sig, now_m, frozenset(clients_set)
+
+    async def broadcast(self, snap: TesterSnapshot, force: bool = False) -> None:
+        if not self.clients and not self.mobile_clients:
+            return
+        now_m = time.monotonic()
+        if self.clients:
+            snap_id = id(snap)
+            if snap_id == self._cached_snap_json_id and self._cached_snap_json_str:
+                payload = self._cached_snap_json_str
+            else:
+                payload = snap.model_dump_json()
+                self._cached_snap_json_id, self._cached_snap_json_str = snap_id, payload
+            self._last_broadcast_sig, self._last_broadcast_ts, self._last_broadcast_clients = (
+                await self._broadcast_ws_group(
+                    self.clients, payload, self._last_broadcast_sig,
+                    self._last_broadcast_ts, self._last_broadcast_clients, now_m, force,
+                )
+            )
+        if self.mobile_clients:
+            m_payload = json.dumps(build_mobile_summary(snap))
+            self._last_mobile_sig, self._last_mobile_ts, self._last_mobile_clients = (
+                await self._broadcast_ws_group(
+                    self.mobile_clients, m_payload, self._last_mobile_sig,
+                    self._last_mobile_ts, self._last_mobile_clients, now_m, force,
+                )
+            )
 
 
 runtime = TesterRuntime()
@@ -934,51 +963,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-_PORTAL_PATHS = frozenset(
-    {
-        "/api/audit/report.pdf",
-        "/api/audit/report.csv",
-        "/api/audit/report.json",
-        "/api/audit/latest.pcap",
-        "/api/diag/burnin/export.csv",
-        "/api/mobile/summary",
-    }
-)
-_PUBLIC_API_PATHS = frozenset(
-    {
-        "/api/auth/status",
-        "/api/auth/login",
-        "/api/auth/logout",
-    }
-)
-
-
 @app.middleware("http")
 async def lan_auth_middleware(request: Request, call_next):
-    path = request.url.path
-    if path.startswith("/api/"):
-        if path in _PUBLIC_API_PATHS:
-            return await call_next(request)
-        tc_pid = runtime.active_tailcat_web_pid()
-        web_port = runtime.tailcat_mgr.web_port
-        if path in _PORTAL_PATHS:
-            if not runtime.auth_mgr.is_portal_authorized(request, tailcat_pid=tc_pid, web_port=web_port):
-                return JSONResponse(
-                    status_code=401,
-                    content={
-                        "detail": "Remote access PIN or QR portal token required",
-                        "auth_required": True,
-                    },
-                )
-            return await call_next(request)
-        if not runtime.auth_mgr.is_request_authorized(request, tailcat_pid=tc_pid, web_port=web_port):
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "detail": "Remote access PIN required",
-                    "auth_required": True,
-                },
-            )
+    denied = runtime.auth_mgr.authorize_api_request(
+        request,
+        tailcat_pid=runtime.active_tailcat_web_pid(),
+        web_port=runtime.tailcat_mgr.web_port,
+    )
+    if denied is not None:
+        return denied
     return await call_next(request)
 
 

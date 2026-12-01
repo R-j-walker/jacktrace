@@ -14,9 +14,11 @@ from ..models import StressTestResult, TdrReportState, TesterSnapshot
 from ..nic_tap import validate_eth_iface
 from ..probes import run_line_stress_test
 from ..schemas import (
+    AuditPortNotesRequest,
     AuthLoginRequest,
     BlinkRequest,
     ModeRequest,
+    SavePortRequest,
     StressRequest,
     TdrCalibrationRequest,
 )
@@ -49,17 +51,15 @@ async def mobile_companion():
     return FileResponse(get_static_dir() / "mobile.html")
 
 
-@router.get("/api/mobile/summary")
-async def api_mobile_summary(rt=Depends(get_runtime)):
-    """Read-only mobile companion payload authorized by either session PIN or QR portal token."""
-    snap = rt.latest_snapshot
-    if not snap.timestamp:
-        snap = await rt.collect_snapshot()
+def build_mobile_summary(snap: TesterSnapshot) -> dict:
+    """Compact mobile companion payload authorized by either session PIN or QR portal token."""
     return {
         "timestamp": snap.timestamp,
         "mode": snap.mode,
         "autotest_verdict": snap.autotest_verdict,
+        "autotest_summary": snap.autotest.summary,
         "hostname": snap.system.hostname,
+        "blink": snap.blink.model_dump(),
         "link": {
             "iface": snap.link.iface,
             "carrier_up": snap.link.carrier_up,
@@ -84,6 +84,7 @@ async def api_mobile_summary(rt=Depends(get_runtime)):
             "gateway_ip": snap.l3.gateway_ip,
             "gateway_ping_ms": snap.l3.gateway_ping_ms,
             "dns_server": snap.l3.dns_server,
+            "dhcp_dora_ms": snap.l3.dhcp_dora_ms,
             "internet_ok": snap.l3.internet_ok,
         },
         "security": {
@@ -102,6 +103,7 @@ async def api_mobile_summary(rt=Depends(get_runtime)):
             "loss_percent": snap.burnin.loss_percent,
             "elapsed_s": snap.burnin.elapsed_s,
             "target": snap.burnin.target,
+            "history_count": len(snap.burnin.history or []),
         },
         "audit": {
             "job_name": snap.audit.job_name,
@@ -114,6 +116,89 @@ async def api_mobile_summary(rt=Depends(get_runtime)):
             "recent_ports": [p.model_dump() for p in snap.audit.recent_ports],
         },
     }
+
+
+@router.get("/api/mobile/summary")
+async def api_mobile_summary(rt=Depends(get_runtime)):
+    """Read-only mobile companion payload authorized by either session PIN or QR portal token."""
+    snap = rt.latest_snapshot
+    if not snap.timestamp:
+        snap = await rt.collect_snapshot()
+    return build_mobile_summary(snap)
+
+
+@router.post("/api/mobile/blink")
+async def api_mobile_blink(req: BlinkRequest, request: Request, rt=Depends(get_runtime)):
+    client_ip = request.client.host if request.client else None
+    same_sub = _client_on_test_subnet(client_ip, rt.latest_snapshot.l3.subnet_cidr)
+    await rt.blinker.toggle(
+        mode=req.mode,
+        demo_mode=rt.demo_mode,
+        same_subnet_client=same_sub,
+    )
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return build_mobile_summary(snap)
+
+
+@router.post("/api/mobile/save")
+async def api_mobile_save(req: SavePortRequest, rt=Depends(get_runtime)):
+    snap = await rt.collect_snapshot()
+    saved = await asyncio.to_thread(
+        rt.audit_store.save_snapshot, snap, req.custom_label, req.notes
+    )
+    if rt.sync_mgr.auto_sync_on_save:
+        queued = await asyncio.to_thread(rt.sync_mgr.enqueue_port, saved)
+        if queued > 0:
+            asyncio.create_task(rt.sync_mgr.flush_queue(rt.demo_mode))
+    updated = await rt.collect_snapshot()
+    await rt.broadcast(updated)
+    return {"saved": saved.model_dump(), "summary": build_mobile_summary(updated)}
+
+
+@router.post("/api/mobile/autotest")
+async def api_mobile_autotest(rt=Depends(get_runtime)):
+    if not rt.demo_mode:
+        await asyncio.to_thread(_exec_net_cmd, ["lldpcli", "update"])
+        if rt._cached_l3.ipv4_address not in ("—", "") and not rt._cached_l3.ipv4_address.startswith("169.254."):
+            asyncio.create_task(rt.run_dhcp_security_probe())
+    snap = await rt.collect_snapshot(force_l3=True)
+    await rt.broadcast(snap)
+    return build_mobile_summary(snap)
+
+
+@router.post("/api/mobile/port/{row_id}/notes")
+async def api_mobile_port_notes(row_id: int, req: AuditPortNotesRequest, rt=Depends(get_runtime)):
+    await asyncio.to_thread(rt.audit_store.update_port_notes, row_id, req.notes)
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return build_mobile_summary(snap)
+
+
+@router.websocket("/ws/mobile")
+async def websocket_mobile_stream(ws: WebSocket, rt=Depends(get_runtime)):
+    tc_pid = rt.active_tailcat_web_pid()
+    web_port = rt.tailcat_mgr.web_port
+    if not rt.auth_mgr.validate_ws_origin(ws) or not rt.auth_mgr.is_portal_ws_authorized(
+        ws, tailcat_pid=tc_pid, web_port=web_port
+    ):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    rt.mobile_clients.add(ws)
+    try:
+        snap = rt.latest_snapshot
+        if not snap.timestamp:
+            snap = await rt.collect_snapshot()
+        await ws.send_json(build_mobile_summary(snap))
+        while True:
+            msg = await ws.receive_text()
+            if msg == "ping":
+                await ws.send_json(build_mobile_summary(rt.latest_snapshot))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        rt.mobile_clients.discard(ws)
 
 
 @router.get("/api/auth/status")

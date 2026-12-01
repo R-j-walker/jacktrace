@@ -337,11 +337,16 @@ class PassiveL2Sniffer:
         self._thread: Optional[threading.Thread] = None
         self._tagged_vlans: Set[int] = set()
         self._eapol_seen: bool = False
-        self._raw_neighbor: Dict[str, str] = {}
+        self._raw_neighbor: Dict[str, Any] = {}
 
         # Phase 2: Passive ARP guard
         self._arp_frames_checked: int = 0
         self._arp_ip_macs: Dict[str, Set[str]] = {}
+
+        # P4: Passive continuous DHCP / Rogue-DHCP & DORA timing
+        self._passive_dhcp_servers: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self._dhcp_xid_ts: Dict[int, float] = {}
+        self._last_dora_ms: Optional[float] = None
 
         # Milestone 3: Deep L2 forensics (STP/RSTP, Broadcast/Multicast PPS, IPv6 RA)
         self._bcast_ts: Deque[float] = deque(maxlen=5000)
@@ -386,6 +391,9 @@ class PassiveL2Sniffer:
             self._raw_neighbor.clear()
             self._arp_frames_checked = 0
             self._arp_ip_macs.clear()
+            self._passive_dhcp_servers.clear()
+            self._dhcp_xid_ts.clear()
+            self._last_dora_ms = None
             self._bcast_ts.clear()
             self._mcast_ts.clear()
             self._stp_info.clear()
@@ -484,12 +492,17 @@ class PassiveL2Sniffer:
                 if len(macs) > 1:
                     conflicts.append(f"{ip_s} claimed by {', '.join(sorted(macs))}")
 
+            dhcp_offers = [dict(v) for v in self._passive_dhcp_servers.values()]
+            dora_ms = self._last_dora_ms
+
             return {
                 "tagged_vlans": sorted(self._tagged_vlans),
                 "eapol_seen": self._eapol_seen,
                 "raw_neighbor": dict(self._raw_neighbor),
                 "arp_frames_checked": self._arp_frames_checked,
                 "arp_conflicts": conflicts,
+                "passive_dhcp_offers": dhcp_offers,
+                "passive_dora_ms": dora_ms,
                 "bcast_pps": bcast_pps,
                 "mcast_pps": mcast_pps,
                 "storm_detected": bcast_pps >= 100.0,
@@ -542,8 +555,9 @@ class PassiveL2Sniffer:
                     if self._pcap_active:
                         self._record_pcap_frame(frame)
 
-                    # Ignore outgoing packets transmitted by us (PACKET_OUTGOING == 4) for L2 neighbor/ARP checks
+                    # Record outgoing DHCPDISCOVER XIDs for passive DORA timing before ignoring our own TX frames
                     if len(addr) >= 3 and addr[2] == 4:
+                        self._record_outgoing_dhcp_discover(frame)
                         continue
                     self._inspect_frame(frame)
         finally:
@@ -574,6 +588,28 @@ class PassiveL2Sniffer:
                 self._pcap_bytes += 16 + incl
             except OSError:
                 self._close_pcap_locked()
+
+    def _record_outgoing_dhcp_discover(self, frame: bytes) -> None:
+        if len(frame) < 14 + 20 + 8 + 240:
+            return
+        eth_type = struct.unpack("!H", frame[12:14])[0]
+        off = 14
+        while eth_type in (0x8100, 0x88A8, 0x9100) and len(frame) >= off + 4:
+            _tci, eth_type = struct.unpack("!HH", frame[off : off + 4])
+            off += 4
+        if eth_type != 0x0800 or len(frame) < off + 20 + 8 + 240:
+            return
+        if frame[off + 9] != 17:
+            return
+        src_mac_str = ":".join(f"{b:02X}" for b in frame[6:12])
+        pkt = parse_dhcp_packet_summary(frame[off:], src_mac_str)
+        if pkt and pkt["msg_type"] == 1:
+            now_pc = time.perf_counter()
+            with self._lock:
+                if len(self._dhcp_xid_ts) >= 64:
+                    oldest = min(self._dhcp_xid_ts, key=self._dhcp_xid_ts.get)
+                    self._dhcp_xid_ts.pop(oldest, None)
+                self._dhcp_xid_ts[pkt["xid"]] = now_pc
 
     def _inspect_frame(self, frame: bytes) -> None:
         if len(frame) < 14:
@@ -623,9 +659,30 @@ class PassiveL2Sniffer:
                                 s_set.add(sha)
             return
 
-        # Check IPv4 (0x0800) for passive exposure & cleartext leaks
+        # Check IPv4 (0x0800) for passive exposure, DHCP / Rogue DHCP & DORA timing
         if eth_type_or_len == 0x0800 and len(frame) >= offset + 20:
-            self._exposure.inspect_ipv4(frame[offset:], src_mac)
+            ipv4_slice = frame[offset:]
+            self._exposure.inspect_ipv4(ipv4_slice, src_mac)
+            src_mac_str = ":".join(f"{b:02X}" for b in src_mac)
+            dhcp_pkt = parse_dhcp_packet_summary(ipv4_slice, src_mac_str)
+            if dhcp_pkt:
+                mtype = dhcp_pkt["msg_type"]
+                xid = dhcp_pkt["xid"]
+                now_pc = time.perf_counter()
+                with self._lock:
+                    if mtype == 1:  # DHCPDISCOVER
+                        if len(self._dhcp_xid_ts) >= 64:
+                            oldest = min(self._dhcp_xid_ts, key=self._dhcp_xid_ts.get)
+                            self._dhcp_xid_ts.pop(oldest, None)
+                        self._dhcp_xid_ts[xid] = now_pc
+                    elif mtype in (2, 5):  # DHCPOFFER or DHCPACK
+                        key = (dhcp_pkt["server_ip"], dhcp_pkt["server_mac"])
+                        if key in self._passive_dhcp_servers or len(self._passive_dhcp_servers) < 32:
+                            self._passive_dhcp_servers[key] = dhcp_pkt
+                        if mtype == 5 and xid in self._dhcp_xid_ts:
+                            dora_ms = round((now_pc - self._dhcp_xid_ts[xid]) * 1000.0, 1)
+                            if 0.0 < dora_ms < 30000.0:
+                                self._last_dora_ms = dora_ms
             return
 
         # Check IPv6 Router Advertisement (ICMPv6 Type 134) & UDP/TCP exposure
@@ -741,6 +798,10 @@ class PassiveL2Sniffer:
                     pvid = struct.unpack("!H", val[4:6])[0]
                     if 1 <= pvid <= 4094:
                         info["native_vlan"] = str(pvid)
+                elif oui == b"\x00\x12\x0f" and sub == 2 and len(val) >= 7:
+                    poe_parsed = parse_lldp_dot3_poe_tlv(val)
+                    if poe_parsed:
+                        info["poe"] = poe_parsed
 
         if info.get("switch_name") or info.get("port_id"):
             with self._lock:
@@ -785,3 +846,205 @@ class PassiveL2Sniffer:
         if info.get("switch_name") or info.get("port_id"):
             with self._lock:
                 self._raw_neighbor.update(info)
+
+
+_DHCP_MAGIC = b"\x63\x82\x53\x63"
+
+
+def parse_lldp_dot3_poe_tlv(val: bytes) -> Optional[Dict[str, Any]]:
+    """Decode IEEE 802.3 Org-Specific Power-via-MDI LLDP TLV (OUI 00:12:0f, subtype 2).
+
+    Supports 7-byte (802.3af), 12-byte (802.3at PoE+), and 29-byte (802.3bt PoE++ Type 3/4) TLVs.
+    """
+    if len(val) < 7 or val[0:3] != b"\x00\x12\x0f" or val[3] != 2:
+        return None
+    mdi_cap = val[4]
+    supported = bool(mdi_cap & 0x02)
+    enabled = bool(mdi_cap & 0x04)
+    pairs_code = val[5]
+    cls_raw = val[6]
+    # IEEE 802.3 stores class as (class + 1) in legacy 802.3af/at byte 6: e.g. 5 -> class-4
+    legacy_cls = max(0, cls_raw - 1) if cls_raw >= 1 else 0
+    power_class = f"class-{legacy_cls}" if cls_raw >= 1 else "—"
+    power_pairs = "signal" if pairs_code == 1 else ("spare" if pairs_code == 2 else "4-pair")
+
+    req_w: Optional[float] = None
+    alloc_w: Optional[float] = None
+    pse_max_w: Optional[float] = None
+    four_pair = False
+    bt_class: Optional[int] = None
+    is_type2 = False
+
+    if len(val) >= 12:
+        ts_byte = val[7]
+        type_bits = (ts_byte >> 6) & 0x03
+        is_type2 = type_bits in (0, 1)  # 00=Type 2 PSE, 01=Type 2 PD
+        req_raw = struct.unpack("!H", val[8:10])[0]
+        alloc_raw = struct.unpack("!H", val[10:12])[0]
+        if req_raw > 0:
+            req_w = round(req_raw / 10.0, 1)
+        if alloc_raw > 0:
+            alloc_w = round(alloc_raw / 10.0, 1)
+
+    if len(val) >= 29:
+        req_a = struct.unpack("!H", val[12:14])[0]
+        req_b = struct.unpack("!H", val[14:16])[0]
+        alloc_a = struct.unpack("!H", val[16:18])[0]
+        alloc_b = struct.unpack("!H", val[18:20])[0]
+        pwr_status = struct.unpack("!H", val[20:22])[0]
+        pse_max_raw = struct.unpack("!H", val[23:25])[0]
+
+        cls_nibble = pwr_status & 0x0F
+        if 1 <= cls_nibble <= 8:
+            bt_class = cls_nibble
+            power_class = f"class-{cls_nibble}"
+        pair_stat = (pwr_status >> 8) & 0x03
+        if (alloc_a > 0 and alloc_b > 0) or pair_stat == 3 or (bt_class is not None and bt_class >= 5):
+            four_pair = True
+            power_pairs = "4-pair (Alt A+B)"
+        if (req_a + req_b) > 0:
+            req_w = round((req_a + req_b) / 10.0, 1)
+        if (alloc_a + alloc_b) > 0:
+            alloc_w = round((alloc_a + alloc_b) / 10.0, 1)
+        if 0 < pse_max_raw <= 1200:
+            pse_max_w = round(pse_max_raw / 10.0, 1)
+
+    eff_cls = bt_class if bt_class is not None else legacy_cls
+    if eff_cls in (7, 8) or (alloc_w is not None and alloc_w > 60.0) or (pse_max_w is not None and pse_max_w > 60.0):
+        standard = "802.3bt PoE++ (Type 4)"
+        poe_type = "Type 4 (4-pair)"
+        four_pair = True
+    elif eff_cls in (5, 6) or (alloc_w is not None and alloc_w > 30.0) or (pse_max_w is not None and pse_max_w > 30.0):
+        standard = "802.3bt PoE++ (Type 3)"
+        poe_type = "Type 3 (4-pair)"
+        four_pair = True
+    elif four_pair:
+        standard = "802.3bt PoE++ (Type 3)"
+        poe_type = "Type 3 (4-pair)"
+    elif is_type2 or eff_cls == 4 or (alloc_w is not None and alloc_w > 15.5):
+        standard = "802.3at PoE+"
+        poe_type = "Type 2 (2-pair)"
+    elif supported or enabled:
+        standard = "802.3af PoE"
+        poe_type = "Type 1 (2-pair)"
+    else:
+        return None
+
+    return {
+        "supported": supported or enabled or bool(alloc_w),
+        "enabled": enabled or bool(alloc_w),
+        "standard": standard,
+        "poe_type": poe_type,
+        "power_class": power_class,
+        "allocated_watts": alloc_w,
+        "requested_watts": req_w,
+        "pse_max_watts": pse_max_w,
+        "four_pair": four_pair,
+        "power_pairs": power_pairs,
+        "source_protocol": "LLDP 802.3bt/at MDI TLV",
+    }
+
+
+def parse_dhcp_packet_summary(ipv4_payload: bytes, src_mac_str: str) -> Optional[Dict[str, Any]]:
+    """Inspect a raw IPv4 payload for UDP 67/68 DHCP DISCOVER/OFFER/ACK telemetry."""
+    if len(ipv4_payload) < 20 + 8 + 240:
+        return None
+    ihl = (ipv4_payload[0] & 0x0F) * 4
+    if ihl < 20 or ipv4_payload[9] != 17 or len(ipv4_payload) < ihl + 8 + 240:
+        return None
+    sport, dport = struct.unpack("!HH", ipv4_payload[ihl : ihl + 4])
+    if {sport, dport} != {67, 68}:
+        return None
+
+    bootp = ipv4_payload[ihl + 8 :]
+    if len(bootp) < 240 or bootp[236:240] != _DHCP_MAGIC:
+        return None
+
+    op = bootp[0]
+    xid = struct.unpack("!I", bootp[4:8])[0]
+    yiaddr = socket.inet_ntoa(bootp[16:20])
+    siaddr = socket.inet_ntoa(bootp[20:24])
+    ip_src = socket.inet_ntoa(ipv4_payload[12:16])
+
+    msg_type = 0
+    server_id = ""
+    router_ip = ""
+    dns_ip = ""
+    subnet_mask = ""
+    lease_time_s: Optional[int] = None
+    domain_name = ""
+    ntp_server = ""
+    tftp_server = ""
+    boot_file = ""
+    vendor_opt43 = ""
+    wpad_url = ""
+
+    idx = 240
+    while idx < len(bootp):
+        opt = bootp[idx]
+        idx += 1
+        if opt == 0:
+            continue
+        if opt == 255 or idx >= len(bootp):
+            break
+        olen = bootp[idx]
+        idx += 1
+        oval = bootp[idx : idx + olen]
+        idx += olen
+
+        if opt == 53 and len(oval) >= 1:
+            msg_type = oval[0]
+        elif opt == 54 and len(oval) >= 4:
+            server_id = socket.inet_ntoa(oval[:4])
+        elif opt == 1 and len(oval) >= 4:
+            subnet_mask = socket.inet_ntoa(oval[:4])
+        elif opt == 3 and len(oval) >= 4:
+            router_ip = socket.inet_ntoa(oval[:4])
+        elif opt == 6 and len(oval) >= 4:
+            dns_ip = socket.inet_ntoa(oval[:4])
+        elif opt == 15 and oval:
+            domain_name = oval.decode("utf-8", errors="ignore").strip("\x00 ")
+        elif opt == 42 and len(oval) >= 4:
+            ntp_server = socket.inet_ntoa(oval[:4])
+        elif opt == 43 and oval:
+            printable = sum(1 for b in oval if 32 <= b <= 126)
+            if printable / len(oval) >= 0.7:
+                vendor_opt43 = oval.decode("ascii", errors="ignore").strip("\x00 ")
+            else:
+                vendor_opt43 = ":".join(f"{b:02X}" for b in oval[:16])
+        elif opt == 51 and len(oval) >= 4:
+            lease_time_s = struct.unpack("!I", oval[:4])[0]
+        elif opt == 66 and oval:
+            tftp_server = oval.decode("utf-8", errors="ignore").strip("\x00 ")
+        elif opt == 67 and oval:
+            boot_file = oval.decode("utf-8", errors="ignore").strip("\x00 ")
+        elif opt == 150 and len(oval) >= 4:
+            tftp_server = socket.inet_ntoa(oval[:4])
+        elif opt == 252 and oval:
+            wpad_url = oval.decode("utf-8", errors="ignore").strip("\x00 ")
+
+    if op == 1 and msg_type not in (1, 3):
+        return None
+    if op == 2 and msg_type not in (2, 5):
+        return None
+    if msg_type not in (1, 2, 3, 5):
+        return None
+
+    srv_ip = server_id or (siaddr if siaddr != "0.0.0.0" else ip_src)
+    return {
+        "msg_type": msg_type,
+        "xid": xid,
+        "server_ip": srv_ip,
+        "offered_ip": yiaddr if yiaddr != "0.0.0.0" else "—",
+        "server_mac": src_mac_str,
+        "router_ip": router_ip or "—",
+        "dns_ip": dns_ip or "—",
+        "subnet_mask": subnet_mask or "—",
+        "lease_time_s": lease_time_s,
+        "domain_name": domain_name or "—",
+        "ntp_server": ntp_server or "—",
+        "tftp_server": tftp_server or "—",
+        "boot_file": boot_file or "—",
+        "vendor_opt43": vendor_opt43 or "—",
+        "wpad_url": wpad_url or "—",
+    }

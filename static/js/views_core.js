@@ -26,7 +26,7 @@ export function drillAutoTestStep(key) {
   if (key === 'switch') { H.nav('sw'); H.setSwTab('panel'); return; }
   if (key === 'dhcp') { H.nav('sec'); H.setSecTab('forensics'); return; }
   if (key === 'gateway') { H.nav('diag'); H.setDiagTab('ping'); return; }
-  if (key === 'dns') { H.nav('diag'); H.setDiagTab('trace'); return; }
+  if (key === 'dns') { H.nav('diag'); H.setDiagTab('dns'); return; }
   if (key === 'wan') { H.nav('diag'); H.setDiagTab('speed'); return; }
   if (key === 'security') { H.nav('sec'); H.setSecTab('grade'); return; }
   if (key === 'poe_vlan') { H.nav('sw'); H.setSwTab('vlan'); }
@@ -1043,9 +1043,12 @@ export function renderSwitchView(s) {
   const elPoeBar = document.getElementById('sw-poe-bar-fill');
   if (s.poe.supported) {
     const std = String(s.poe.standard || '802.3at');
-    const maxW = std.includes('bt') ? 60 : (std.includes('af') ? 15.4 : 30);
     const allocW = Number(s.poe.allocated_watts || 0);
-    elPoe.textContent = std;
+    const maxW = s.poe.pse_max_watts
+      ? Number(s.poe.pse_max_watts)
+      : ((std.includes('Type 4') || allocW > 60) ? 90 : ((std.includes('bt') || s.poe.four_pair || allocW > 30) ? 60 : (std.includes('af') ? 15.4 : 30)));
+    const pairHint = s.poe.four_pair ? ' · 4-Pair' : '';
+    elPoe.textContent = `${std}${pairHint}`;
     if (elPoeW) elPoeW.textContent = allocW ? `${allocW}W / ${maxW}W` : `Max ${maxW}W`;
     if (elPoeBar) elPoeBar.style.width = `${allocW ? Math.min(100, Math.round((allocW / maxW) * 100)) : 50}%`;
   } else {

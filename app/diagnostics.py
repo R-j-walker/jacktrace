@@ -11,14 +11,19 @@ import subprocess
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from .dns_diag import run_dns_comparison
 from .models import (
     DiagnosticsState,
     DiscoveredService,
+    DnsDiagState,
     IperfState,
+    MtrHopStats,
+    MtrMonitorState,
     MtuTestState,
     PingMonitorState,
     PingSample,
@@ -26,6 +31,7 @@ from .models import (
     TracerouteHop,
     TracerouteState,
 )
+from .probes import _detect_iface_dns
 from .service_discovery import IperfMdnsAdvertiser
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -251,6 +257,88 @@ def parse_iperf3_json(raw_json: str) -> Tuple[Optional[float], Optional[float], 
     return tx_mbps, rx_mbps, retrans_int
 
 
+def parse_iperf3_result(raw_json: str, mode: str = "upload") -> Dict[str, Any]:
+    """Parse mode-aware `iperf3 -J` output into TX/RX Mbps, retransmits, and UDP jitter/loss."""
+    norm_mode = mode if mode in ("upload", "download", "bidir", "udp") else "upload"
+    data = json.loads(raw_json)
+    end = data.get("end", {}) or {}
+    sent = end.get("sum_sent", {}) or {}
+    recv = end.get("sum_received", {}) or {}
+    udp_sum = end.get("sum", {}) or {}
+    sent_rev = end.get("sum_sent_bidir_reverse", {}) or {}
+    recv_rev = end.get("sum_received_bidir_reverse", {}) or {}
+
+    def _bps_to_mbps(val: Any) -> Optional[float]:
+        return round(float(val) / 1_000_000.0, 1) if val is not None else None
+
+    if norm_mode == "download":
+        rx_bps = recv.get("bits_per_second")
+        if rx_bps is None:
+            rx_bps = sent.get("bits_per_second")
+        retrans = sent.get("retransmits")
+        if retrans is None:
+            retrans = recv.get("retransmits")
+        return {
+            "tx_mbps": None,
+            "rx_mbps": _bps_to_mbps(rx_bps),
+            "retransmits": int(retrans) if retrans is not None else None,
+            "jitter_ms": None,
+            "lost_packets": None,
+            "lost_percent": None,
+        }
+
+    if norm_mode == "bidir":
+        tx_mbps = _bps_to_mbps(sent.get("bits_per_second"))
+        rx_bps = recv_rev.get("bits_per_second")
+        if rx_bps is None:
+            rx_bps = sent_rev.get("bits_per_second")
+        if rx_bps is None:
+            rx_bps = recv.get("bits_per_second")
+        r_fwd = sent.get("retransmits") or 0
+        r_rev = sent_rev.get("retransmits") or 0
+        retrans_val = (
+            int(r_fwd) + int(r_rev)
+            if (sent.get("retransmits") is not None or sent_rev.get("retransmits") is not None)
+            else None
+        )
+        return {
+            "tx_mbps": tx_mbps,
+            "rx_mbps": _bps_to_mbps(rx_bps),
+            "retransmits": retrans_val,
+            "jitter_ms": None,
+            "lost_packets": None,
+            "lost_percent": None,
+        }
+
+    if norm_mode == "udp":
+        udp_src = udp_sum or recv or sent
+        bps = udp_src.get("bits_per_second")
+        if bps is None:
+            bps = sent.get("bits_per_second")
+        jit = udp_src.get("jitter_ms")
+        lost_pkts = udp_src.get("lost_packets")
+        lost_pct = udp_src.get("lost_percent")
+        return {
+            "tx_mbps": _bps_to_mbps(bps),
+            "rx_mbps": None,
+            "retransmits": None,
+            "jitter_ms": round(float(jit), 2) if jit is not None else None,
+            "lost_packets": int(lost_pkts) if lost_pkts is not None else None,
+            "lost_percent": round(float(lost_pct), 2) if lost_pct is not None else None,
+        }
+
+    # Default upload mode (client -> server only; never misreport TX ack rate as RX download)
+    retrans = sent.get("retransmits")
+    return {
+        "tx_mbps": _bps_to_mbps(sent.get("bits_per_second")),
+        "rx_mbps": None,
+        "retransmits": int(retrans) if retrans is not None else None,
+        "jitter_ms": None,
+        "lost_packets": None,
+        "lost_percent": None,
+    }
+
+
 def _sync_single_ping(target: str, iface: Optional[str] = None, timeout_s: float = 1.2) -> Optional[float]:
     if os.name == "nt":
         cmd = ["ping", "-n", "1", "-w", str(int(timeout_s * 1000)), target]
@@ -299,8 +387,11 @@ class DiagnosticsManager:
         self.speedtest = SpeedTestState()
         self.iperf = IperfState(saved_targets=list(self._saved_iperf_targets))
         self.mtu = MtuTestState()
+        self.mtr = MtrMonitorState()
+        self.dns = DnsDiagState()
 
         self._ping_task: Optional[asyncio.Task] = None
+        self._mtr_task: Optional[asyncio.Task] = None
         self._iperf_proc: Optional[subprocess.Popen] = None
         self._iperf_proc_lock = threading.Lock()
         self._iperf_mdns = IperfMdnsAdvertiser()
@@ -391,6 +482,8 @@ class DiagnosticsManager:
             speedtest=self.speedtest.model_copy(deep=True),
             iperf=self.iperf.model_copy(deep=True),
             mtu=self.mtu.model_copy(deep=True),
+            mtr=self.mtr.model_copy(deep=True),
+            dns=self.dns.model_copy(deep=True),
         )
 
     def reset_for_link_change(self, changed_iface: Optional[str] = None) -> None:
@@ -406,8 +499,29 @@ class DiagnosticsManager:
         )
         if not keep_ping:
             self.stop_ping(notify=False)
+        keep_mtr = (
+            self.mtr.running
+            and (
+                self.mtr.iface_mode == "wifi"
+                or (
+                    changed_iface is not None
+                    and self.mtr.egress_iface not in ("", "—", changed_iface)
+                )
+            )
+        )
+        if not keep_mtr:
+            self.stop_mtr(notify=False)
         self.traceroute = TracerouteState()
         self.mtu = MtuTestState()
+
+    def stop_mtr(self, notify: bool = True) -> None:
+        if self._mtr_task is not None and not self._mtr_task.done():
+            self._mtr_task.cancel()
+        self._mtr_task = None
+        self.mtr.running = False
+        self.mtr.discovering = False
+        if notify:
+            self._on_change()
 
     def stop_ping(self, notify: bool = True) -> None:
         if self._ping_task is not None and not self._ping_task.done():
@@ -635,6 +749,276 @@ class DiagnosticsManager:
         self.traceroute = await asyncio.to_thread(_exec)
         self._on_change()
         return self.traceroute
+
+    async def start_mtr(
+        self,
+        target: str,
+        iface: str,
+        demo_mode: bool,
+        iface_mode: str = "auto",
+        wifi_iface: str = "wlan0",
+    ) -> None:
+        clean_target = validate_host_target(target)
+        self.stop_mtr(notify=False)
+
+        norm_mode, eg_if, eg_ip, force_bind, err_msg = await asyncio.to_thread(
+            resolve_diag_egress, iface, wifi_iface, iface_mode, clean_target, demo_mode
+        )
+        if err_msg:
+            self.mtr = MtrMonitorState(
+                running=False,
+                discovering=False,
+                target=clean_target,
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip="—",
+                cycles=0,
+                error=err_msg,
+                hops=[],
+            )
+            self._on_change()
+            return
+
+        ping_iface = eg_if if force_bind else ""
+        self.mtr = MtrMonitorState(
+            running=True,
+            discovering=True,
+            target=clean_target,
+            iface_mode=norm_mode,
+            egress_iface=eg_if,
+            egress_ip=eg_ip,
+            cycles=0,
+            error="",
+            hops=[],
+        )
+        self._on_change()
+
+        def _discover_hops() -> List[TracerouteHop]:
+            if demo_mode:
+                return [
+                    TracerouteHop(hop=1, host="172.24.10.1", ip="172.24.10.1", rtt_ms=0.6),
+                    TracerouteHop(hop=2, host="100.64.0.1", ip="100.64.0.1", rtt_ms=4.3),
+                    TracerouteHop(hop=3, host="195.66.224.1", ip="195.66.224.1", rtt_ms=9.7),
+                    TracerouteHop(hop=4, host="*", ip="*", rtt_ms=None, loss=True),
+                    TracerouteHop(hop=5, host=clean_target, ip=clean_target, rtt_ms=13.4),
+                ]
+            if os.name == "nt":
+                cmds = [["tracert", "-d", "-h", "16", "-w", "900", clean_target]]
+            else:
+                tr_cmd = ["traceroute", "-n"]
+                if force_bind and eg_if not in ("", "—"):
+                    tr_cmd.extend(["-i", eg_if])
+                tr_cmd.extend(["-q", "1", "-w", "1", "-m", "16", clean_target])
+                cmds = [tr_cmd]
+                if not force_bind:
+                    cmds.append(["tracepath", "-n", "-m", "16", clean_target])
+
+            for cmd in cmds:
+                try:
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=18.0, check=False)
+                    parsed = parse_traceroute_output(proc.stdout or "")
+                    if parsed:
+                        return parsed
+                except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+                    continue
+            return [TracerouteHop(hop=1, host=clean_target, ip=clean_target, rtt_ms=None, loss=False)]
+
+        async def _loop() -> None:
+            my_task = asyncio.current_task()
+            try:
+                base_hops = await asyncio.to_thread(_discover_hops)
+                if not self.mtr.running or self._mtr_task is not my_task:
+                    return
+
+                hop_rtts: Dict[int, List[float]] = {h.hop: [] for h in base_hops}
+                hop_stats: List[MtrHopStats] = [
+                    MtrHopStats(hop=h.hop, ip=h.ip, host=h.host)
+                    for h in base_hops
+                ]
+                self.mtr = MtrMonitorState(
+                    running=True,
+                    discovering=False,
+                    target=clean_target,
+                    iface_mode=norm_mode,
+                    egress_iface=eg_if,
+                    egress_ip=eg_ip,
+                    cycles=0,
+                    error="",
+                    hops=hop_stats,
+                )
+                self._on_change()
+
+                cycle = 0
+                while cycle < 180 and self.mtr.running and self._mtr_task is my_task:
+                    cycle += 1
+                    t0 = time.monotonic()
+                    if demo_mode:
+                        await asyncio.sleep(0.05 if cycle == 1 else 0.95)
+                        rtts_by_hop: Dict[int, Optional[float]] = {}
+                        for h in base_hops:
+                            if h.ip == "*":
+                                rtts_by_hop[h.hop] = None
+                            elif h.rtt_ms is not None:
+                                rtts_by_hop[h.hop] = round(max(0.2, h.rtt_ms + random.uniform(-0.4, 1.8)), 2)
+                            else:
+                                rtts_by_hop[h.hop] = round(max(0.3, 12.0 + random.uniform(-0.5, 2.0)), 2)
+                    else:
+                        targets = [h.ip for h in base_hops if h.ip != "*"]
+
+                        def _probe_batch() -> Dict[str, Optional[float]]:
+                            if not targets:
+                                return {}
+                            with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+                                futs = {ip_s: pool.submit(_sync_single_ping, ip_s, ping_iface, 0.9) for ip_s in targets}
+                                return {ip_s: fut.result() for ip_s, fut in futs.items()}
+
+                        by_ip = await asyncio.to_thread(_probe_batch)
+                        rtts_by_hop = {h.hop: (by_ip.get(h.ip) if h.ip != "*" else None) for h in base_hops}
+
+                    if not self.mtr.running or self._mtr_task is not my_task:
+                        break
+
+                    updated: List[MtrHopStats] = []
+                    for cur in hop_stats:
+                        if cur.ip == "*":
+                            updated.append(MtrHopStats(hop=cur.hop, ip="*", host="*", sent=cycle, received=0, loss_percent=100.0))
+                            continue
+                        rtt = rtts_by_hop.get(cur.hop)
+                        sent_n = cur.sent + 1
+                        recv_n = cur.received + (1 if rtt is not None else 0)
+                        hist = hop_rtts[cur.hop]
+                        if rtt is not None:
+                            hist.append(rtt)
+                            if len(hist) > 60:
+                                del hist[:-60]
+                        if hist:
+                            mn = round(min(hist), 2)
+                            mx = round(max(hist), 2)
+                            av = round(sum(hist) / len(hist), 2)
+                            diffs = [abs(hist[i] - hist[i - 1]) for i in range(1, len(hist))]
+                            jit = round(sum(diffs) / len(diffs), 2) if diffs else 0.0
+                        else:
+                            mn = mx = av = jit = None
+                        loss_pct = round(((sent_n - recv_n) / max(1, sent_n)) * 100.0, 1)
+                        updated.append(
+                            MtrHopStats(
+                                hop=cur.hop,
+                                ip=cur.ip,
+                                host=cur.host,
+                                sent=sent_n,
+                                received=recv_n,
+                                loss_percent=loss_pct,
+                                last_ms=rtt if rtt is not None else cur.last_ms,
+                                min_ms=mn,
+                                avg_ms=av,
+                                max_ms=mx,
+                                jitter_ms=jit,
+                            )
+                        )
+                    hop_stats = updated
+                    self.mtr = MtrMonitorState(
+                        running=True,
+                        discovering=False,
+                        target=clean_target,
+                        iface_mode=norm_mode,
+                        egress_iface=eg_if,
+                        egress_ip=eg_ip,
+                        cycles=cycle,
+                        error="",
+                        hops=hop_stats,
+                    )
+                    self._on_change()
+                    elapsed = time.monotonic() - t0
+                    if not demo_mode and elapsed < 1.2:
+                        await asyncio.sleep(1.2 - elapsed)
+            except asyncio.CancelledError:
+                pass
+            finally:
+                if self._mtr_task is my_task:
+                    self._mtr_task = None
+                    self.mtr.running = False
+                    self.mtr.discovering = False
+                    self._on_change()
+
+        self._mtr_task = asyncio.create_task(_loop())
+
+    async def run_dns_lookup(
+        self,
+        query: str,
+        record_type: str,
+        iface: str,
+        demo_mode: bool,
+        iface_mode: str = "auto",
+        wifi_iface: str = "wlan0",
+        custom_resolver: str = "",
+        fallback_dns: str = "—",
+    ) -> DnsDiagState:
+        norm_mode, eg_if, eg_ip, force_bind, err_msg = await asyncio.to_thread(
+            resolve_diag_egress, iface, wifi_iface, iface_mode, "1.1.1.1", demo_mode
+        )
+        if err_msg:
+            self.dns = DnsDiagState(
+                running=False,
+                query=query,
+                record_type=record_type.upper(),
+                iface_mode=norm_mode,
+                egress_iface=eg_if,
+                egress_ip="—",
+                custom_resolver=custom_resolver.strip(),
+                completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+                consistent=False,
+                summary=err_msg,
+                results=[],
+            )
+            self._on_change()
+            return self.dns
+
+        self.dns = DnsDiagState(
+            running=True,
+            query=query.strip(),
+            record_type=record_type.upper(),
+            iface_mode=norm_mode,
+            egress_iface=eg_if,
+            egress_ip=eg_ip,
+            custom_resolver=custom_resolver.strip(),
+            summary=f"Querying resolvers via {eg_if}...",
+            results=[],
+        )
+        self._on_change()
+
+        sys_dns = (
+            await asyncio.to_thread(_detect_iface_dns, eg_if)
+            if (not demo_mode and eg_if not in ("", "—"))
+            else fallback_dns
+        )
+        if sys_dns in ("", "—") and fallback_dns not in ("", "—"):
+            sys_dns = fallback_dns
+        bind_if = eg_if if force_bind else ""
+
+        qname, norm_type, results, consistent, summary = await asyncio.to_thread(
+            run_dns_comparison,
+            query,
+            record_type,
+            sys_dns,
+            custom_resolver,
+            bind_if,
+            demo_mode,
+        )
+        self.dns = DnsDiagState(
+            running=False,
+            query=qname,
+            record_type=norm_type,
+            iface_mode=norm_mode,
+            egress_iface=eg_if,
+            egress_ip=eg_ip,
+            custom_resolver=custom_resolver.strip(),
+            completed_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+            consistent=consistent,
+            summary=summary,
+            results=results,
+        )
+        self._on_change()
+        return self.dns
 
     async def run_speedtest(
         self,
@@ -1042,14 +1426,33 @@ class DiagnosticsManager:
         port: int = 5201,
         bind_ip: str = "",
         subnet_cidr: str = "",
+        mode: str = "upload",
+        streams: int = 4,
+        udp_bitrate_mbps: int = 100,
     ) -> IperfState:
         clean_target = validate_host_target(target)
         dur = max(2, min(int(duration_sec), 20))
         clean_port = max(1, min(int(port or 5201), 65535))
+        norm_mode = mode if mode in ("upload", "download", "bidir", "udp") else "upload"
+        norm_streams = max(1, min(int(streams or 4), 8))
+        norm_udp_bw = max(1, min(int(udp_bitrate_mbps or 100), 2500))
         disp_target = f"{clean_target}:{clean_port}" if clean_port != 5201 else clean_target
+        mode_tag = {
+            "upload": f"TX -P {norm_streams}",
+            "download": f"RX -R -P {norm_streams}",
+            "bidir": f"BIDIR -P {norm_streams}",
+            "udp": f"UDP {norm_udp_bw}M",
+        }[norm_mode]
+
         self.iperf.client_running = True
         self.iperf.target = disp_target
-        self.iperf.status = f"Testing {disp_target} ({dur}s)..."
+        self.iperf.mode = norm_mode
+        self.iperf.streams = norm_streams
+        self.iperf.udp_bitrate_mbps = norm_udp_bw
+        self.iperf.jitter_ms = None
+        self.iperf.lost_packets = None
+        self.iperf.lost_percent = None
+        self.iperf.status = f"Testing {disp_target} ({mode_tag}, {dur}s)..."
         self.iperf.error = ""
         self._on_change()
 
@@ -1057,51 +1460,90 @@ class DiagnosticsManager:
             await asyncio.sleep(0.3)
             self.iperf.client_running = False
             self.iperf.completed_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
-            self.iperf.tx_mbps = 938.4
-            self.iperf.rx_mbps = 936.1
-            self.iperf.retransmits = 0
-            self.iperf.status = "PASS (Line-Rate 1GbE)"
+            if norm_mode == "upload":
+                self.iperf.tx_mbps = 938.4
+                self.iperf.rx_mbps = None
+                self.iperf.retransmits = 0
+                self.iperf.status = f"PASS TX {self.iperf.tx_mbps} Mbps (-P {norm_streams})"
+            elif norm_mode == "download":
+                self.iperf.tx_mbps = None
+                self.iperf.rx_mbps = 941.2
+                self.iperf.retransmits = 0
+                self.iperf.status = f"PASS RX {self.iperf.rx_mbps} Mbps (-R -P {norm_streams})"
+            elif norm_mode == "bidir":
+                self.iperf.tx_mbps = 918.7
+                self.iperf.rx_mbps = 924.5
+                self.iperf.retransmits = 2
+                self.iperf.status = f"PASS Bidir TX {self.iperf.tx_mbps} / RX {self.iperf.rx_mbps} Mbps"
+            else:
+                self.iperf.tx_mbps = float(norm_udp_bw)
+                self.iperf.rx_mbps = None
+                self.iperf.retransmits = None
+                self.iperf.jitter_ms = 0.08
+                self.iperf.lost_packets = 0
+                self.iperf.lost_percent = 0.0
+                self.iperf.status = f"PASS UDP {self.iperf.tx_mbps} Mbps • 0.08ms jitter • 0.0% loss"
             self._on_change()
             return self.iperf
 
         use_bind = self._should_bind_iperf_source(clean_target, bind_ip, subnet_cidr)
 
-        def _exec() -> Tuple[Optional[float], Optional[float], Optional[int], str]:
+        def _exec() -> Tuple[Dict[str, Any], str]:
             try:
                 cmd = ["iperf3", "-J", "-c", clean_target, "-p", str(clean_port), "-t", str(dur), "--connect-timeout", "3000"]
+                if norm_mode == "udp":
+                    cmd.extend(["-u", "-b", f"{norm_udp_bw}M"])
+                else:
+                    if norm_streams > 1:
+                        cmd.extend(["-P", str(norm_streams)])
+                    if norm_mode == "download":
+                        cmd.append("-R")
+                    elif norm_mode == "bidir":
+                        cmd.append("--bidir")
                 if use_bind:
                     cmd.extend(["-B", bind_ip.strip()])
                 proc = subprocess.run(
                     cmd,
                     capture_output=True,
                     text=True,
-                    timeout=dur + 10,
+                    timeout=dur + 12,
                     check=False,
                 )
                 if proc.stdout:
                     try:
                         data = json.loads(proc.stdout)
                         if "error" in data:
-                            return None, None, None, str(data["error"])
-                        tx, rx, ret = parse_iperf3_json(proc.stdout)
-                        return tx, rx, ret, ""
+                            return {}, str(data["error"])
+                        return parse_iperf3_result(proc.stdout, mode=norm_mode), ""
                     except json.JSONDecodeError:
                         pass
                 err = proc.stderr.strip() or f"iperf3 failed (exit {proc.returncode})"
-                return None, None, None, err
+                return {}, err
             except FileNotFoundError:
-                return None, None, None, "iperf3 not installed — run sudo bash scripts/setup_pi.sh"
+                return {}, "iperf3 not installed — run sudo bash scripts/setup_pi.sh"
             except subprocess.TimeoutExpired:
-                return None, None, None, "iperf3 connection timed out"
+                return {}, "iperf3 connection timed out"
 
-        tx, rx, ret, err = await asyncio.to_thread(_exec)
+        parsed, err = await asyncio.to_thread(_exec)
         self.iperf.client_running = False
         self.iperf.completed_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
-        self.iperf.tx_mbps = tx
-        self.iperf.rx_mbps = rx
-        self.iperf.retransmits = ret
+        self.iperf.tx_mbps = parsed.get("tx_mbps")
+        self.iperf.rx_mbps = parsed.get("rx_mbps")
+        self.iperf.retransmits = parsed.get("retransmits")
+        self.iperf.jitter_ms = parsed.get("jitter_ms")
+        self.iperf.lost_packets = parsed.get("lost_packets")
+        self.iperf.lost_percent = parsed.get("lost_percent")
         self.iperf.error = err
-        self.iperf.status = f"Error: {err[:48]}" if err else f"Completed TX {tx} / RX {rx} Mbps"
+        if err:
+            self.iperf.status = f"Error: {err[:48]}"
+        elif norm_mode == "udp":
+            self.iperf.status = f"UDP {self.iperf.tx_mbps} Mbps • {self.iperf.jitter_ms or 0}ms • {self.iperf.lost_percent or 0}% loss"
+        elif norm_mode == "download":
+            self.iperf.status = f"Completed RX {self.iperf.rx_mbps} Mbps (-R -P {norm_streams})"
+        elif norm_mode == "bidir":
+            self.iperf.status = f"Completed TX {self.iperf.tx_mbps} / RX {self.iperf.rx_mbps} Mbps (--bidir)"
+        else:
+            self.iperf.status = f"Completed TX {self.iperf.tx_mbps} Mbps (-P {norm_streams})"
         self._on_change()
         return self.iperf
 
@@ -1320,6 +1762,7 @@ class DiagnosticsManager:
 
     def shutdown(self) -> None:
         self.stop_ping(notify=False)
+        self.stop_mtr(notify=False)
         self._iperf_mdns.stop()
         with self._iperf_proc_lock:
             if self._iperf_proc is not None:

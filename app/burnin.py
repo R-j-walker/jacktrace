@@ -12,6 +12,9 @@ import csv
 import io
 import os
 import random
+import re
+import secrets
+import sqlite3
 import threading
 import time
 from collections import deque
@@ -19,9 +22,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Deque, List, Optional, Tuple
 
-from .audit import DATA_DIR, _csv_safe
+from .audit import DATA_DIR, DEFAULT_DB_PATH, _csv_safe
 from .diagnostics import _sync_single_ping, validate_host_target
-from .models import BurnInEvent, BurnInSample, BurnInState
+from .models import BurnInEvent, BurnInRunSummary, BurnInSample, BurnInState
+
+MAX_HISTORY_RUNS = 50
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,48}$")
 
 MIN_DURATION_MIN = 15
 MAX_DURATION_MIN = 1440  # 24 hours
@@ -89,11 +95,30 @@ class BurnInMonitor:
         self,
         on_change: Optional[Callable[[], None]] = None,
         csv_path: Optional[Path] = None,
+        db_path: Optional[Path] = None,
+        history_dir: Optional[Path] = None,
     ) -> None:
         self._on_change = on_change or (lambda: None)
-        self._csv_path: Path = Path(csv_path) if csv_path is not None else (DATA_DIR / "burnin_latest.csv")
+        self._fixed_csv_path: Optional[Path] = Path(csv_path) if csv_path is not None else None
+        if history_dir is not None:
+            self._history_dir = Path(history_dir)
+        elif self._fixed_csv_path is not None:
+            self._history_dir = self._fixed_csv_path.parent / "burnin_runs"
+        else:
+            self._history_dir = DATA_DIR / "burnin_runs"
+
+        if db_path is not None:
+            self._db_path = Path(db_path)
+        elif self._fixed_csv_path is not None:
+            self._db_path = self._fixed_csv_path.parent / "burnin_history.db"
+        else:
+            self._db_path = DEFAULT_DB_PATH
+
+        self._csv_path: Path = self._fixed_csv_path if self._fixed_csv_path is not None else (DATA_DIR / "burnin_latest.csv")
+        self._run_csv_path: Optional[Path] = None
         self._lock = threading.Lock()
         self._csv_lock = threading.Lock()
+        self._db_lock = threading.Lock()
         self._task: Optional[asyncio.Task] = None
 
         self.state = BurnInState()
@@ -110,32 +135,195 @@ class BurnInMonitor:
         self._start_mono: float = 0.0
         self._duration_sec: int = 3600
         self._demo_crc_acc: int = 0
+        self._history_cache: List[BurnInRunSummary] = []
+        self._init_db()
+        self._history_cache = self._load_history_from_db(limit=MAX_HISTORY_RUNS)
+
+    def _connect_db(self) -> sqlite3.Connection:
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self._db_path), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        return conn
+
+    def _init_db(self) -> None:
+        with self._db_lock:
+            try:
+                with self._connect_db() as conn:
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS burnin_runs (
+                            run_id TEXT PRIMARY KEY,
+                            iface TEXT NOT NULL,
+                            target TEXT NOT NULL,
+                            duration_min INTEGER NOT NULL,
+                            started_at TEXT NOT NULL,
+                            ended_at TEXT,
+                            elapsed_s INTEGER NOT NULL DEFAULT 0,
+                            samples_total INTEGER NOT NULL DEFAULT 0,
+                            link_flaps INTEGER NOT NULL DEFAULT 0,
+                            crc_delta_total INTEGER NOT NULL DEFAULT 0,
+                            loss_percent REAL NOT NULL DEFAULT 0.0,
+                            avg_rtt_ms REAL,
+                            max_rtt_ms REAL,
+                            jitter_ms REAL,
+                            verdict TEXT NOT NULL DEFAULT 'IDLE',
+                            csv_filename TEXT NOT NULL DEFAULT ''
+                        )
+                        """
+                    )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_burnin_runs_started ON burnin_runs(started_at DESC)"
+                    )
+            except sqlite3.Error:
+                pass
+
+    def _load_history_from_db(self, limit: int = 20) -> List[BurnInRunSummary]:
+        with self._db_lock:
+            try:
+                with self._connect_db() as conn:
+                    rows = conn.execute(
+                        "SELECT * FROM burnin_runs ORDER BY started_at DESC, rowid DESC LIMIT ?",
+                        (max(1, min(int(limit), MAX_HISTORY_RUNS)),),
+                    ).fetchall()
+                return [
+                    BurnInRunSummary(
+                        run_id=r["run_id"],
+                        iface=r["iface"],
+                        target=r["target"],
+                        duration_min=int(r["duration_min"]),
+                        started_at=r["started_at"],
+                        ended_at=r["ended_at"],
+                        elapsed_s=int(r["elapsed_s"]),
+                        samples_total=int(r["samples_total"]),
+                        link_flaps=int(r["link_flaps"]),
+                        crc_delta_total=int(r["crc_delta_total"]),
+                        loss_percent=float(r["loss_percent"]),
+                        avg_rtt_ms=r["avg_rtt_ms"],
+                        max_rtt_ms=r["max_rtt_ms"],
+                        jitter_ms=r["jitter_ms"],
+                        verdict=r["verdict"],
+                        csv_filename=r["csv_filename"],
+                    )
+                    for r in rows
+                ]
+            except sqlite3.Error:
+                return []
+
+    def _persist_run_summary(self, summary: BurnInRunSummary) -> None:
+        with self._db_lock:
+            try:
+                with self._connect_db() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO burnin_runs (
+                            run_id, iface, target, duration_min, started_at, ended_at,
+                            elapsed_s, samples_total, link_flaps, crc_delta_total,
+                            loss_percent, avg_rtt_ms, max_rtt_ms, jitter_ms, verdict, csv_filename
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(run_id) DO UPDATE SET
+                            ended_at = excluded.ended_at,
+                            elapsed_s = excluded.elapsed_s,
+                            samples_total = excluded.samples_total,
+                            link_flaps = excluded.link_flaps,
+                            crc_delta_total = excluded.crc_delta_total,
+                            loss_percent = excluded.loss_percent,
+                            avg_rtt_ms = excluded.avg_rtt_ms,
+                            max_rtt_ms = excluded.max_rtt_ms,
+                            jitter_ms = excluded.jitter_ms,
+                            verdict = excluded.verdict,
+                            csv_filename = excluded.csv_filename
+                        """,
+                        (
+                            summary.run_id,
+                            summary.iface,
+                            summary.target,
+                            summary.duration_min,
+                            summary.started_at,
+                            summary.ended_at,
+                            summary.elapsed_s,
+                            summary.samples_total,
+                            summary.link_flaps,
+                            summary.crc_delta_total,
+                            summary.loss_percent,
+                            summary.avg_rtt_ms,
+                            summary.max_rtt_ms,
+                            summary.jitter_ms,
+                            summary.verdict,
+                            summary.csv_filename,
+                        ),
+                    )
+                    stale = conn.execute(
+                        "SELECT run_id, csv_filename FROM burnin_runs ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET ?",
+                        (MAX_HISTORY_RUNS,),
+                    ).fetchall()
+                    for st in stale:
+                        conn.execute("DELETE FROM burnin_runs WHERE run_id = ?", (st["run_id"],))
+                        if st["csv_filename"]:
+                            try:
+                                cand = (self._history_dir / st["csv_filename"]).resolve()
+                                if cand.parent == self._history_dir.resolve() and cand.is_file():
+                                    cand.unlink()
+                            except OSError:
+                                pass
+            except sqlite3.Error:
+                pass
+        self._history_cache = self._load_history_from_db(limit=MAX_HISTORY_RUNS)
+
+    def _current_summary_locked(self) -> BurnInRunSummary:
+        fname = self._run_csv_path.name if self._run_csv_path is not None else self._csv_path.name
+        return BurnInRunSummary(
+            run_id=self.state.run_id,
+            iface=self.state.iface,
+            target=self.state.target,
+            duration_min=self.state.duration_min,
+            started_at=self.state.started_at or "",
+            ended_at=self.state.ended_at,
+            elapsed_s=self.state.elapsed_s,
+            samples_total=self.state.samples_total,
+            link_flaps=self.state.link_flaps,
+            crc_delta_total=self.state.crc_delta_total,
+            loss_percent=self.state.loss_percent,
+            avg_rtt_ms=self.state.avg_rtt_ms,
+            max_rtt_ms=self.state.max_rtt_ms,
+            jitter_ms=self.state.jitter_ms,
+            verdict=self.state.verdict,
+            csv_filename=fname,
+        )
 
     def _init_csv_file(self) -> None:
+        targets = [self._csv_path]
+        if self._run_csv_path is not None and self._run_csv_path != self._csv_path:
+            targets.append(self._run_csv_path)
         with self._csv_lock:
-            try:
-                self._csv_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(self._csv_path, "w", encoding="utf-8", newline="") as fh:
-                    writer = csv.writer(fh, lineterminator="\n")
-                    writer.writerow(_CSV_HEADER)
-            except OSError:
-                pass
+            for p in targets:
+                try:
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    with open(p, "w", encoding="utf-8", newline="") as fh:
+                        writer = csv.writer(fh, lineterminator="\n")
+                        writer.writerow(_CSV_HEADER)
+                except OSError:
+                    pass
 
     def _append_csv_rows(self, rows: List[List[object]]) -> None:
         if not rows:
             return
+        targets = [self._csv_path]
+        if self._run_csv_path is not None and self._run_csv_path != self._csv_path:
+            targets.append(self._run_csv_path)
         with self._csv_lock:
-            try:
-                self._csv_path.parent.mkdir(parents=True, exist_ok=True)
-                write_hdr = not self._csv_path.is_file() or self._csv_path.stat().st_size == 0
-                with open(self._csv_path, "a", encoding="utf-8", newline="") as fh:
-                    writer = csv.writer(fh, lineterminator="\n")
-                    if write_hdr:
-                        writer.writerow(_CSV_HEADER)
-                    for row in rows:
-                        writer.writerow([_csv_safe(v) for v in row])
-            except OSError:
-                pass
+            safe_rows = [[_csv_safe(v) for v in row] for row in rows]
+            for p in targets:
+                try:
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    write_hdr = not p.is_file() or p.stat().st_size == 0
+                    with open(p, "a", encoding="utf-8", newline="") as fh:
+                        writer = csv.writer(fh, lineterminator="\n")
+                        if write_hdr:
+                            writer.writerow(_CSV_HEADER)
+                        writer.writerows(safe_rows)
+                except OSError:
+                    pass
 
     def _record_event_locked(
         self,
@@ -335,7 +523,10 @@ class BurnInMonitor:
                     "",
                 ]
             )
+            run_summary = self._current_summary_locked() if (self.state.run_id and (seq % 30 == 0 or seq == 1)) else None
         self._append_csv_rows(pending_csv)
+        if run_summary is not None:
+            self._persist_run_summary(run_summary)
         return sample
 
     async def start(
@@ -352,10 +543,15 @@ class BurnInMonitor:
         iv = max(MIN_INTERVAL_SEC, min(float(interval_sec), MAX_INTERVAL_SEC))
 
         self.stop(notify=False, record_stop=False)
+        now_utc = datetime.now(timezone.utc)
+        run_id = f"{now_utc.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(2)}"
+        self._run_csv_path = self._history_dir / f"burnin_{run_id}.csv"
+        if self._fixed_csv_path is None:
+            self._csv_path = self._run_csv_path
         self._init_csv_file()
 
         start_rows: List[List[object]] = []
-        started_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        started_str = now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
         with self._lock:
             self._samples_ring.clear()
             self._events_ring.clear()
@@ -372,6 +568,7 @@ class BurnInMonitor:
             self._duration_sec = dur_min * 60
 
             self.state = BurnInState(
+                run_id=run_id,
                 running=True,
                 iface=iface,
                 target=clean_target,
@@ -390,7 +587,9 @@ class BurnInMonitor:
                 0,
                 start_rows,
             )
+            run_summary = self._current_summary_locked()
         await asyncio.to_thread(self._append_csv_rows, start_rows)
+        await asyncio.to_thread(self._persist_run_summary, run_summary)
 
         self._on_change()
 
@@ -410,7 +609,10 @@ class BurnInMonitor:
                             self.state.ended_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
                             self._record_event_locked("COMPLETE", "INFO", "Burn-In duration completed", el, done_rows)
                             self.state.verdict = self._compute_verdict_locked()
+                            done_summary = self._current_summary_locked() if self.state.run_id else None
                         await asyncio.to_thread(self._append_csv_rows, done_rows)
+                        if done_summary is not None:
+                            await asyncio.to_thread(self._persist_run_summary, done_summary)
                         self._on_change()
                         break
 
@@ -467,6 +669,7 @@ class BurnInMonitor:
         if task is not None and not task.done():
             task.cancel()
         stop_rows: List[List[object]] = []
+        stop_summary: Optional[BurnInRunSummary] = None
         with self._lock:
             was_running = self.state.running
             self.state.running = False
@@ -477,7 +680,11 @@ class BurnInMonitor:
                     el = max(0, int(time.monotonic() - self._start_mono)) if self._start_mono > 0 else self.state.elapsed_s
                     self._record_event_locked("STOP", "INFO", "Burn-In stopped by operator", el, stop_rows)
             self.state.verdict = self._compute_verdict_locked()
+            if was_running and self.state.run_id:
+                stop_summary = self._current_summary_locked()
         self._append_csv_rows(stop_rows)
+        if stop_summary is not None:
+            self._persist_run_summary(stop_summary)
         if notify:
             self._on_change()
         return self.snapshot()
@@ -580,6 +787,82 @@ class BurnInMonitor:
         for i in range(0, len(data), chunk_size):
             yield data[i : i + chunk_size]
 
+    def list_history(self, limit: int = 20) -> List[BurnInRunSummary]:
+        rows = self._load_history_from_db(limit=limit)
+        self._history_cache = rows
+        return [r.model_copy() for r in rows]
+
+    def _resolve_run_csv_path(self, run_id: str) -> Optional[Path]:
+        if not _RUN_ID_RE.match(run_id or ""):
+            raise ValueError(f"Invalid burn-in run ID: {run_id!r}")
+        row_fname = f"burnin_{run_id}.csv"
+        with self._db_lock:
+            try:
+                with self._connect_db() as conn:
+                    row = conn.execute(
+                        "SELECT csv_filename FROM burnin_runs WHERE run_id = ?",
+                        (run_id,),
+                    ).fetchone()
+                    if row and row["csv_filename"]:
+                        row_fname = str(row["csv_filename"])
+            except sqlite3.Error:
+                pass
+        base_dir = self._history_dir.resolve()
+        candidate = (base_dir / os.path.basename(row_fname)).resolve()
+        if candidate.parent == base_dir and candidate.is_file():
+            return candidate
+        if self._run_csv_path is not None and self.state.run_id == run_id and self._run_csv_path.is_file():
+            return self._run_csv_path
+        if self._fixed_csv_path is not None and self.state.run_id == run_id and self._fixed_csv_path.is_file():
+            return self._fixed_csv_path
+        return None
+
+    def iter_run_csv_chunks(self, run_id: str, chunk_size: int = 32768):
+        """Stream a historical burn-in run CSV by `run_id`, validating path safety."""
+        csv_file = self._resolve_run_csv_path(run_id)
+        if csv_file is None:
+            raise FileNotFoundError(f"Burn-in CSV not found for run {run_id}")
+        with self._csv_lock:
+            with open(csv_file, "rb") as fh:
+                while True:
+                    chunk = fh.read(chunk_size)
+                    if not chunk:
+                        return
+                    yield chunk
+
+    def delete_run(self, run_id: str) -> bool:
+        if not _RUN_ID_RE.match(run_id or ""):
+            raise ValueError(f"Invalid burn-in run ID: {run_id!r}")
+        with self._lock:
+            if self.state.running and self.state.run_id == run_id:
+                raise RuntimeError("Cannot delete an active burn-in run")
+        deleted = False
+        fname = ""
+        with self._db_lock:
+            try:
+                with self._connect_db() as conn:
+                    row = conn.execute(
+                        "SELECT csv_filename FROM burnin_runs WHERE run_id = ?",
+                        (run_id,),
+                    ).fetchone()
+                    if row:
+                        fname = str(row["csv_filename"] or "")
+                        conn.execute("DELETE FROM burnin_runs WHERE run_id = ?", (run_id,))
+                        deleted = True
+            except sqlite3.Error:
+                pass
+        if fname:
+            try:
+                cand = (self._history_dir / os.path.basename(fname)).resolve()
+                if cand.parent == self._history_dir.resolve() and cand.is_file():
+                    cand.unlink()
+            except OSError:
+                pass
+        self._history_cache = self._load_history_from_db(limit=MAX_HISTORY_RUNS)
+        if deleted:
+            self._on_change()
+        return deleted
+
     def snapshot(self) -> BurnInState:
         with self._lock:
             snap = self.state.model_copy(deep=True)
@@ -589,6 +872,7 @@ class BurnInMonitor:
                 snap.remaining_s = max(0, self._duration_sec - el)
             snap.recent_samples = [s.model_copy() for s in list(self._samples_ring)[-MAX_RECENT_SAMPLES:]]
             snap.events = [e.model_copy() for e in list(self._events_ring)[-100:]]
+            snap.history = [h.model_copy() for h in self._history_cache[:20]]
             return snap
 
     def shutdown(self) -> None:

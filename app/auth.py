@@ -8,12 +8,34 @@ from collections import defaultdict, deque
 from typing import Deque, Dict, Optional
 
 from fastapi import Request, WebSocket
+from fastapi.responses import JSONResponse
 
 LOCAL_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
 SESSION_COOKIE_NAME = "jt_session"
 _MAX_FAILS_PER_MIN = 10
 _FAIL_WINDOW_SEC = 60.0
 _MAX_TRACKED_IPS = 256
+
+_PORTAL_PATHS = frozenset(
+    {
+        "/api/audit/report.pdf",
+        "/api/audit/report.csv",
+        "/api/audit/report.json",
+        "/api/audit/latest.pcap",
+        "/api/diag/burnin/export.csv",
+        "/api/mobile/summary",
+        "/api/mobile/blink",
+        "/api/mobile/save",
+        "/api/mobile/autotest",
+    }
+)
+_PUBLIC_API_PATHS = frozenset(
+    {
+        "/api/auth/status",
+        "/api/auth/login",
+        "/api/auth/logout",
+    }
+)
 
 
 def _is_tailcat_loopback_peer(tailcat_pid: int, client_port: int, web_port: int) -> bool:
@@ -250,3 +272,48 @@ class LanAuthManager:
             return self.verify_pin(qry_pin, client_host or "unknown")
         except PermissionError:
             return False
+
+    def is_portal_ws_authorized(
+        self,
+        ws: WebSocket,
+        tailcat_pid: Optional[int] = None,
+        web_port: int = 8080,
+    ) -> bool:
+        if self.is_ws_authorized(ws, tailcat_pid=tailcat_pid, web_port=web_port):
+            return True
+        tok = (ws.query_params.get("token") or "").strip()
+        return bool(tok and secrets.compare_digest(tok, self.portal_token))
+
+    @staticmethod
+    def is_portal_path(request: Request) -> bool:
+        path = request.url.path
+        if path in _PORTAL_PATHS:
+            return True
+        if request.method == "GET" and path.startswith("/api/diag/burnin/runs/") and path.endswith(".csv"):
+            return True
+        if request.method == "POST" and path.startswith("/api/mobile/port/") and path.endswith("/notes"):
+            return True
+        return False
+
+    def authorize_api_request(
+        self,
+        request: Request,
+        tailcat_pid: Optional[int] = None,
+        web_port: int = 8080,
+    ) -> Optional[JSONResponse]:
+        path = request.url.path
+        if not path.startswith("/api/") or path in _PUBLIC_API_PATHS:
+            return None
+        if self.is_portal_path(request):
+            if not self.is_portal_authorized(request, tailcat_pid=tailcat_pid, web_port=web_port):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Remote access PIN or QR portal token required", "auth_required": True},
+                )
+            return None
+        if not self.is_request_authorized(request, tailcat_pid=tailcat_pid, web_port=web_port):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Remote access PIN required", "auth_required": True},
+            )
+        return None

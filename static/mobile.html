@@ -47,6 +47,21 @@
         <div class="m-pcap-note" id="m-pcap-note">No PCAP recorded yet</div>
       </section>
 
+      <!-- LIVE FIELD REMOTE CONTROL -->
+      <section class="m-card" id="m-remote-card">
+        <div class="m-card-hdr">
+          <span>FIELD REMOTE CONTROL</span>
+          <span class="m-ws-badge" id="m-ws-badge">CONNECTING</span>
+        </div>
+        <div class="m-remote-grid">
+          <button class="m-btn" id="m-btn-blink" type="button">⚡ Blink LED</button>
+          <button class="m-btn" id="m-btn-autotest" type="button">▶ AutoTest</button>
+          <button class="m-btn m-btn-good" id="m-btn-save" type="button">💾 Save Drop</button>
+        </div>
+        <input class="m-input" id="m-save-note" type="text" maxlength="140" placeholder="Optional drop note before saving (e.g. IDF2 Jack A)..." />
+        <div class="m-remote-feedback hidden" id="m-remote-feedback"></div>
+      </section>
+
       <!-- LIVE PORT TELEMETRY -->
       <section class="m-card">
         <div class="m-card-hdr">
@@ -104,10 +119,10 @@
 
     <footer class="m-footer">
       <span id="m-updated">Updated —</span>
-      <span>Auto-refresh 5s</span>
+      <span id="m-conn-mode">WebSocket Live</span>
     </footer>
   </div>
 
-  <script src="/static/mobile.js?v=1.0"></script>
+  <script src="/static/mobile.js?v=2.0"></script>
 </body>
 </html>
