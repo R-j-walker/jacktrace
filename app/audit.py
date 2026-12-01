@@ -498,6 +498,9 @@ class AuditStore:
                 conn.execute("ALTER TABLE wall_ports ADD COLUMN dns_server TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_wall_ports_job_id ON wall_ports (job_name, id DESC)"
+            )
 
             conn.execute("INSERT OR IGNORE INTO meta_kv (k, v) VALUES ('job_name', 'West Wing Audit')")
             conn.execute("INSERT OR IGNORE INTO meta_kv (k, v) VALUES ('next_drop', '1')")
@@ -1022,8 +1025,49 @@ class AuditStore:
         wifi_iface: str = "wlan0",
         portal_token: str = "",
     ) -> AuditPortalState:
-        job_name, drop_prefix, next_num = self.get_job_full_meta()
         with contextlib.closing(self._connect()) as conn:
+            r_job = conn.execute("SELECT v FROM meta_kv WHERE k='job_name'").fetchone()
+            job_name = r_job["v"] if r_job else "West Wing Audit"
+            r_nxt = conn.execute("SELECT v FROM meta_kv WHERE k='next_drop'").fetchone()
+            fallback_nxt = int(r_nxt["v"]) if (r_nxt and str(r_nxt["v"]).isdigit()) else 1
+
+            job_rows = conn.execute(
+                """
+                SELECT j.name, j.prefix, j.next_drop, j.profile_json, j.baseline_json, COUNT(w.id) AS cnt
+                FROM audit_jobs j
+                LEFT JOIN wall_ports w ON w.job_name = j.name
+                GROUP BY j.name
+                ORDER BY j.created_at ASC, j.name ASC
+                """
+            ).fetchall()
+
+            drop_prefix = "W"
+            next_num = max(1, fallback_nxt)
+            active_profile = AutoTestJobProfile()
+            active_baseline: Optional[GoldenBaseline] = None
+            jobs: List[AuditJobSummary] = []
+
+            for jr in job_rows:
+                j_pref = self._sanitize_prefix(jr["prefix"])
+                j_nxt = max(1, int(jr["next_drop"]))
+                j_prof = self._parse_job_profile(jr["profile_json"])
+                j_base = self._parse_golden_baseline(jr["baseline_json"])
+                jobs.append(
+                    AuditJobSummary(
+                        name=jr["name"],
+                        prefix=j_pref,
+                        next_drop=j_nxt,
+                        count=int(jr["cnt"]),
+                        profile=j_prof,
+                        has_baseline=bool(j_base),
+                    )
+                )
+                if jr["name"] == job_name:
+                    drop_prefix = j_pref
+                    next_num = j_nxt
+                    active_profile = j_prof
+                    active_baseline = j_base
+
             cnt_row = conn.execute(
                 """
                 SELECT
@@ -1083,9 +1127,9 @@ class AuditStore:
             wifi_ip=wifi_ip,
             pcap=pcap_state,
             recent_ports=recent_ports,
-            jobs=self.list_jobs(),
-            profile=self.get_job_profile(job_name=job_name),
-            baseline=self.get_job_baseline(job_name=job_name),
+            jobs=jobs,
+            profile=active_profile,
+            baseline=active_baseline,
         )
 
     def generate_pdf_bytes(

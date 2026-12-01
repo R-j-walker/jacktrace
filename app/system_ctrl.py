@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import subprocess
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +18,12 @@ from .models import PlatformCapabilities, SystemHealthState
 DEFAULT_CMDLINE_PATH = Path("/boot/firmware/cmdline.txt")
 DSI_ROTATE_TOKEN = "video=DSI-1:800x480M@60,rotate=180"
 _NON_TDR_DRIVERS = frozenset({"r8169", "r8125", "r8152", "ax88179_178a", "cdc_ncm"})
+_PLATFORM_CACHE_TTL_SEC = 60.0
+_PLATFORM_HEALTH_CACHE: dict[Tuple[str, bool], Tuple[float, bool, Optional[str], PlatformCapabilities]] = {}
+
+
+def invalidate_platform_cache() -> None:
+    _PLATFORM_HEALTH_CACHE.clear()
 
 
 def detect_is_raspberry_pi(
@@ -371,9 +378,6 @@ def read_system_health(
     backlight_pct: Optional[int] = None
     battery_pct: Optional[int] = None
     battery_status = ""
-    is_pi = detect_is_raspberry_pi()
-    flipped = read_dsi_flipped() if (is_pi and screen_flipped is None) else bool(screen_flipped)
-    overlay_active, overlay_pending = read_overlayfs_state() if is_pi else (False, False)
 
     if os.name != "nt":
         cpu_temp = read_cpu_temp_c()
@@ -388,28 +392,39 @@ def read_system_health(
                 uptime_str = f"{hrs}h {mins}m" if hrs else f"{mins}m"
         except OSError:
             pass
-
-        # DSI / panel backlight percentage
-        bl_dir = _find_backlight_dir()
-        if bl_dir:
-            try:
-                with open(os.path.join(bl_dir, "brightness"), "r", encoding="utf-8") as fb:
-                    cur = int(fb.read().strip())
-                with open(os.path.join(bl_dir, "max_brightness"), "r", encoding="utf-8") as fm:
-                    mx = max(1, int(fm.read().strip()))
-                backlight_pct = int(round((cur / mx) * 100))
-            except OSError:
-                pass
     else:
         cpu_temp = 46.5
         uptime_str = "1h 14m"
         backlight_pct = 100
 
-    caps = detect_platform_capabilities(
-        active_iface=active_iface,
-        demo_mode=demo_mode,
-        battery_pct=battery_pct,
-    )
+    cache_key = (active_iface, demo_mode)
+    now_m = time.monotonic()
+    cached = _PLATFORM_HEALTH_CACHE.get(cache_key)
+    if cached and (now_m - cached[0]) < _PLATFORM_CACHE_TTL_SEC:
+        is_pi, bl_dir, base_caps = cached[1], cached[2], cached[3]
+        caps = base_caps.model_copy(update={"has_battery": (battery_pct is not None)})
+    else:
+        is_pi = detect_is_raspberry_pi() if (not demo_mode and os.name != "nt") else False
+        bl_dir = _find_backlight_dir() if os.name != "nt" else None
+        caps = detect_platform_capabilities(
+            active_iface=active_iface,
+            demo_mode=demo_mode,
+            battery_pct=battery_pct,
+        )
+        _PLATFORM_HEALTH_CACHE[cache_key] = (now_m, is_pi, bl_dir, caps)
+
+    if os.name != "nt" and bl_dir:
+        try:
+            with open(os.path.join(bl_dir, "brightness"), "r", encoding="utf-8") as fb:
+                cur = int(fb.read().strip())
+            with open(os.path.join(bl_dir, "max_brightness"), "r", encoding="utf-8") as fm:
+                mx = max(1, int(fm.read().strip()))
+            backlight_pct = int(round((cur / mx) * 100))
+        except OSError:
+            pass
+
+    flipped = read_dsi_flipped() if (is_pi and screen_flipped is None) else bool(screen_flipped)
+    overlay_active, overlay_pending = read_overlayfs_state() if is_pi else (False, False)
 
     return SystemHealthState(
         hostname=hostname,

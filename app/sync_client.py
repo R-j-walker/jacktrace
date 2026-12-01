@@ -200,6 +200,9 @@ class SyncManager:
                 )
                 """
             )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sync_queue_status_attempts ON sync_queue (status, attempts, id)"
+            )
             conn.commit()
 
     def _load_settings(self) -> None:

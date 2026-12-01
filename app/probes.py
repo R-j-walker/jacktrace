@@ -125,16 +125,19 @@ def parse_ethtool_module_dom(text: str) -> SfpDomState:
 
 
 def read_sfp_dom(iface: str, force: bool = False) -> SfpDomState:
-    """Read SFP/SFP+ DOM optics telemetry with 10s per-interface caching."""
+    """Read SFP/SFP+ DOM optics telemetry (10s positive cache, 120s negative copper-NIC cache)."""
     if os.name == "nt" or not iface:
         return SfpDomState()
     now_m = time.monotonic()
     cached = _SFP_DOM_CACHE.get(iface)
-    if not force and cached and (now_m - cached[0]) < 10.0:
-        return cached[1].model_copy(deep=True)
+    if not force and cached:
+        ttl = 10.0 if cached[1].present else 120.0
+        if (now_m - cached[0]) < ttl:
+            return cached[1].model_copy(deep=True)
 
     rc, out = _run_cmd(["ethtool", "-m", iface], timeout=2.0)
-    if rc != 0 and not out:
+    is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+    if rc != 0 and not out and not is_root:
         rc, out = _run_cmd(["sudo", "-n", "ethtool", "-m", iface], timeout=2.0)
     dom = parse_ethtool_module_dom(out) if rc == 0 else SfpDomState()
     _SFP_DOM_CACHE[iface] = (now_m, dom)

@@ -354,13 +354,16 @@ class DiagnosticsManager:
         iface: str = "",
         speed_mbps: Optional[int] = None,
     ) -> DiagnosticsState:
+        stopped_unexpectedly = False
         with self._iperf_proc_lock:
             if self._iperf_proc is not None and self._iperf_proc.poll() is not None:
                 self._iperf_proc = None
                 self.iperf.server_running = False
-                self._iperf_mdns.stop()
                 self.iperf.mdns_advertising = False
                 self.iperf.mdns_service_name = ""
+                stopped_unexpectedly = True
+        if stopped_unexpectedly:
+            threading.Thread(target=self._iperf_mdns.stop, daemon=True).start()
         self.iperf.server_bind_ip = bind_ip or "—"
         if self._iperf_mdns.active and self.iperf.server_running:
             self._iperf_mdns.update_metadata(

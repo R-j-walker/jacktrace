@@ -118,20 +118,23 @@
 
     // Golden Port Baseline Diff
     const driftBox = $('m-drift-box');
+    let driftCls = 'hidden';
+    let driftHtml = '';
     if (bdiff.active && bdiff.baseline) {
-      driftBox.classList.remove('hidden', 'match', 'drift');
       if (bdiff.status === 'MATCH') {
-        driftBox.classList.add('match');
-        driftBox.innerHTML = `<strong>★ GOLDEN PORT MATCH</strong> (${esc(bdiff.baseline.source_label || 'Baseline')})`;
+        driftCls = 'match';
+        driftHtml = `<strong>★ GOLDEN PORT MATCH</strong> (${esc(bdiff.baseline.source_label || 'Baseline')})`;
       } else if (bdiff.status === 'DRIFT') {
-        driftBox.classList.add('drift');
+        driftCls = 'drift';
         const items = (bdiff.drifts || []).map(x => `• ${esc(x.message)}`).join('<br>');
-        driftBox.innerHTML = `<strong>⚠ GOLDEN DRIFT (${bdiff.drift_count})</strong><br>${items}`;
-      } else {
-        driftBox.classList.add('hidden');
+        driftHtml = `<strong>⚠ GOLDEN DRIFT (${bdiff.drift_count})</strong><br>${items}`;
       }
-    } else {
-      driftBox.classList.add('hidden');
+    }
+    driftBox.classList.remove('hidden', 'match', 'drift');
+    driftBox.classList.add(driftCls);
+    if (window.__lastDriftHtml !== driftHtml) {
+      window.__lastDriftHtml = driftHtml;
+      driftBox.innerHTML = driftHtml;
     }
 
     $('m-kv-link').textContent = link.carrier_up ? `${link.speed_mbps || '?'}M ${link.duplex || ''}`.trim() : 'Link Down';
@@ -150,10 +153,9 @@
     // Saved wall drops list
     const listEl = $('m-drops-list');
     const drops = audit.recent_ports || [];
-    if (!drops.length) {
-      listEl.innerHTML = '<div class="m-empty">No wall drops saved in this job yet.</div>';
-    } else {
-      listEl.innerHTML = drops.map(r => {
+    const dropsHtml = !drops.length
+      ? '<div class="m-empty">No wall drops saved in this job yet.</div>'
+      : drops.map(r => {
         const swTxt = r.port_id && r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : r.switch_name;
         const hasDrift = r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK';
         const driftTag = hasDrift ? `<span class="m-tag drift">⚠ ${esc(r.baseline_drift)}</span>` : '';
@@ -174,6 +176,9 @@
           ${noteHtml}
         </article>`;
       }).join('');
+    if (window.__lastDropsHtml !== dropsHtml) {
+      window.__lastDropsHtml = dropsHtml;
+      listEl.innerHTML = dropsHtml;
     }
 
     $('m-updated').textContent = `Updated ${d.timestamp || 'now'}`;

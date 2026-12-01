@@ -173,6 +173,7 @@ export function applyThemeMode(mode = S.themeMode) {
 
 export function toggleThemeMode() {
   applyThemeMode(S.themeMode === 'sunlight' ? 'dark' : 'sunlight');
+  if (S.latestSnap) H.renderActiveView(S.latestSnap);
 }
 
 export const WIFI_PALETTE = ['#f59e0b', '#4ade80', '#fb7185', '#a78bfa', '#38bdf8', '#fb923c', '#e879f9', '#2dd4bf'];

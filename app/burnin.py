@@ -93,6 +93,7 @@ class BurnInMonitor:
         self._on_change = on_change or (lambda: None)
         self._csv_path: Path = Path(csv_path) if csv_path is not None else (DATA_DIR / "burnin_latest.csv")
         self._lock = threading.Lock()
+        self._csv_lock = threading.Lock()
         self._task: Optional[asyncio.Task] = None
 
         self.state = BurnInState()
@@ -111,27 +112,39 @@ class BurnInMonitor:
         self._demo_crc_acc: int = 0
 
     def _init_csv_file(self) -> None:
-        try:
-            self._csv_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._csv_path, "w", encoding="utf-8", newline="") as fh:
-                writer = csv.writer(fh)
-                writer.writerow(_CSV_HEADER)
-        except OSError:
-            pass
-
-    def _append_csv_row(self, row: List[object]) -> None:
-        try:
-            self._csv_path.parent.mkdir(parents=True, exist_ok=True)
-            write_hdr = not self._csv_path.is_file() or self._csv_path.stat().st_size == 0
-            with open(self._csv_path, "a", encoding="utf-8", newline="") as fh:
-                writer = csv.writer(fh)
-                if write_hdr:
+        with self._csv_lock:
+            try:
+                self._csv_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(self._csv_path, "w", encoding="utf-8", newline="") as fh:
+                    writer = csv.writer(fh, lineterminator="\n")
                     writer.writerow(_CSV_HEADER)
-                writer.writerow([_csv_safe(v) for v in row])
-        except OSError:
-            pass
+            except OSError:
+                pass
 
-    def _record_event_locked(self, kind: str, severity: str, detail: str, elapsed_s: int) -> BurnInEvent:
+    def _append_csv_rows(self, rows: List[List[object]]) -> None:
+        if not rows:
+            return
+        with self._csv_lock:
+            try:
+                self._csv_path.parent.mkdir(parents=True, exist_ok=True)
+                write_hdr = not self._csv_path.is_file() or self._csv_path.stat().st_size == 0
+                with open(self._csv_path, "a", encoding="utf-8", newline="") as fh:
+                    writer = csv.writer(fh, lineterminator="\n")
+                    if write_hdr:
+                        writer.writerow(_CSV_HEADER)
+                    for row in rows:
+                        writer.writerow([_csv_safe(v) for v in row])
+            except OSError:
+                pass
+
+    def _record_event_locked(
+        self,
+        kind: str,
+        severity: str,
+        detail: str,
+        elapsed_s: int,
+        csv_rows: Optional[List[List[object]]] = None,
+    ) -> BurnInEvent:
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         ev = BurnInEvent(
             ts=ts,
@@ -141,9 +154,9 @@ class BurnInMonitor:
             detail=detail[:180],
         )
         self._events_ring.append(ev)
-        self._append_csv_row(
-            ["EVENT", ts, ev.elapsed_s, "", "", "", "", "", "", "", "", ev.kind, ev.severity, ev.detail]
-        )
+        row: List[object] = ["EVENT", ts, ev.elapsed_s, "", "", "", "", "", "", "", "", ev.kind, ev.severity, ev.detail]
+        if csv_rows is not None:
+            csv_rows.append(row)
         return ev
 
     def _compute_verdict_locked(self) -> str:
@@ -173,6 +186,7 @@ class BurnInMonitor:
     ) -> BurnInSample:
         """Process one telemetry tick synchronously (used by background loop & unit tests)."""
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        pending_csv: List[List[object]] = []
         with self._lock:
             el = (
                 int(elapsed_s)
@@ -192,6 +206,7 @@ class BurnInMonitor:
                         "FAIL",
                         f"Link carrier lost on {self.state.iface} (flap #{self.state.link_flaps})",
                         el,
+                        pending_csv,
                     )
                 else:
                     self._record_event_locked(
@@ -199,6 +214,7 @@ class BurnInMonitor:
                         "WARN",
                         f"Link carrier restored on {self.state.iface} ({speed_mbps or '?'} Mbps)",
                         el,
+                        pending_csv,
                     )
             self._prev_carrier = carrier_up
 
@@ -217,6 +233,7 @@ class BurnInMonitor:
                         sev,
                         f"Link speed changed {self._prev_speed}M -> {speed_mbps}M",
                         el,
+                        pending_csv,
                     )
                 self._prev_speed = speed_mbps
 
@@ -232,6 +249,7 @@ class BurnInMonitor:
                     "FAIL" if crc_delta >= 3 else "WARN",
                     f"RX CRC errors +{crc_delta} (session total {self.state.crc_delta_total})",
                     el,
+                    pending_csv,
                 )
 
             # Ping stats & jitter
@@ -265,6 +283,7 @@ class BurnInMonitor:
                             "WARN",
                             f"Latency spike {ping_ms:.1f}ms vs {prev_baseline:.1f}ms baseline",
                             el,
+                            pending_csv,
                         )
                 else:
                     self.state.ping_lost += 1
@@ -274,6 +293,7 @@ class BurnInMonitor:
                             "WARN",
                             f"Ping timeout to {self.state.target} (seq #{seq})",
                             el,
+                            pending_csv,
                         )
                 self.state.loss_percent = round(
                     (self.state.ping_lost / max(1, self.state.ping_sent)) * 100.0, 2
@@ -297,7 +317,7 @@ class BurnInMonitor:
             self.state.remaining_s = max(0, self._duration_sec - el) if self.state.running else 0
             self.state.verdict = self._compute_verdict_locked()
 
-            self._append_csv_row(
+            pending_csv.append(
                 [
                     "SAMPLE",
                     now_ts,
@@ -315,7 +335,8 @@ class BurnInMonitor:
                     "",
                 ]
             )
-            return sample
+        self._append_csv_rows(pending_csv)
+        return sample
 
     async def start(
         self,
@@ -333,6 +354,7 @@ class BurnInMonitor:
         self.stop(notify=False, record_stop=False)
         self._init_csv_file()
 
+        start_rows: List[List[object]] = []
         started_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         with self._lock:
             self._samples_ring.clear()
@@ -366,7 +388,9 @@ class BurnInMonitor:
                 "INFO",
                 f"Burn-In started ({dur_min}m, {iv:g}s tick) on {iface} -> {clean_target}",
                 0,
+                start_rows,
             )
+        await asyncio.to_thread(self._append_csv_rows, start_rows)
 
         self._on_change()
 
@@ -379,12 +403,14 @@ class BurnInMonitor:
                     t0 = time.monotonic()
                     el = int(t0 - self._start_mono)
                     if el >= self._duration_sec:
+                        done_rows: List[List[object]] = []
                         with self._lock:
                             self.state.running = False
                             self.state.remaining_s = 0
                             self.state.ended_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-                            self._record_event_locked("COMPLETE", "INFO", "Burn-In duration completed", el)
+                            self._record_event_locked("COMPLETE", "INFO", "Burn-In duration completed", el, done_rows)
                             self.state.verdict = self._compute_verdict_locked()
+                        await asyncio.to_thread(self._append_csv_rows, done_rows)
                         self._on_change()
                         break
 
@@ -420,7 +446,7 @@ class BurnInMonitor:
 
                     if not self.state.running or self._task is not my_task:
                         break
-                    self.record_tick(carrier_up, speed, crc, rtt, elapsed_s=el)
+                    await asyncio.to_thread(self.record_tick, carrier_up, speed, crc, rtt, el)
                     self._on_change()
 
                     wait_s = max(0.05, iv - (time.monotonic() - t0))
@@ -440,6 +466,7 @@ class BurnInMonitor:
         self._task = None
         if task is not None and not task.done():
             task.cancel()
+        stop_rows: List[List[object]] = []
         with self._lock:
             was_running = self.state.running
             self.state.running = False
@@ -448,8 +475,9 @@ class BurnInMonitor:
                 self.state.ended_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
                 if record_stop:
                     el = max(0, int(time.monotonic() - self._start_mono)) if self._start_mono > 0 else self.state.elapsed_s
-                    self._record_event_locked("STOP", "INFO", "Burn-In stopped by operator", el)
+                    self._record_event_locked("STOP", "INFO", "Burn-In stopped by operator", el, stop_rows)
             self.state.verdict = self._compute_verdict_locked()
+        self._append_csv_rows(stop_rows)
         if notify:
             self._on_change()
         return self.snapshot()
@@ -458,72 +486,99 @@ class BurnInMonitor:
         clean = (label or "").strip()[:120]
         if not clean:
             raise ValueError("Event marker label cannot be empty")
+        marker_rows: List[List[object]] = []
         with self._lock:
             el = (
                 max(0, int(time.monotonic() - self._start_mono))
                 if self.state.running and self._start_mono > 0
                 else self.state.elapsed_s
             )
-            ev = self._record_event_locked("MARKER", "INFO", clean, el)
+            ev = self._record_event_locked("MARKER", "INFO", clean, el, marker_rows)
+        self._append_csv_rows(marker_rows)
         self._on_change()
         return ev
 
+    def _build_fallback_csv_text(self, samples: List[BurnInSample], events: List[BurnInEvent]) -> str:
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(_CSV_HEADER)
+        for s in samples:
+            writer.writerow(
+                [
+                    _csv_safe(v)
+                    for v in [
+                        "SAMPLE",
+                        s.ts,
+                        s.elapsed_s,
+                        s.seq,
+                        "1" if s.carrier_up else "0",
+                        s.speed_mbps if s.speed_mbps is not None else "",
+                        s.rx_crc_total,
+                        s.crc_delta,
+                        s.ping_ms if s.ping_ms is not None else "",
+                        s.jitter_ms if s.jitter_ms is not None else "",
+                        "1" if s.ping_ok else "0",
+                        "",
+                        "",
+                        "",
+                    ]
+                ]
+            )
+        for ev in events:
+            writer.writerow(
+                [
+                    _csv_safe(v)
+                    for v in [
+                        "EVENT",
+                        ev.ts,
+                        ev.elapsed_s,
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        ev.kind,
+                        ev.severity,
+                        ev.detail,
+                    ]
+                ]
+            )
+        return buf.getvalue()
+
     def export_csv(self) -> str:
         with self._lock:
+            samples = list(self._samples_ring)
+            events = list(self._events_ring)
+        with self._csv_lock:
             if self._csv_path.is_file():
                 try:
                     return self._csv_path.read_text(encoding="utf-8")
                 except OSError:
                     pass
-            # Fallback to in-memory ring buffers
-            buf = io.StringIO()
-            writer = csv.writer(buf)
-            writer.writerow(_CSV_HEADER)
-            for s in self._samples_ring:
-                writer.writerow(
-                    [
-                        _csv_safe(v)
-                        for v in [
-                            "SAMPLE",
-                            s.ts,
-                            s.elapsed_s,
-                            s.seq,
-                            "1" if s.carrier_up else "0",
-                            s.speed_mbps if s.speed_mbps is not None else "",
-                            s.rx_crc_total,
-                            s.crc_delta,
-                            s.ping_ms if s.ping_ms is not None else "",
-                            s.jitter_ms if s.jitter_ms is not None else "",
-                            "1" if s.ping_ok else "0",
-                            "",
-                            "",
-                            "",
-                        ]
-                    ]
-                )
-            for ev in self._events_ring:
-                writer.writerow(
-                    [
-                        _csv_safe(v)
-                        for v in [
-                            "EVENT",
-                            ev.ts,
-                            ev.elapsed_s,
-                            "",
-                            "",
-                            "",
-                            "",
-                            "",
-                            "",
-                            "",
-                            "",
-                            ev.kind,
-                            ev.severity,
-                            ev.detail,
-                        ]
-                    ]
-                )
-            return buf.getvalue()
+        return self._build_fallback_csv_text(samples, events)
+
+    def iter_csv_chunks(self, chunk_size: int = 32768):
+        """Yield UTF-8 CSV bytes in bounded chunks without holding self._lock or reading full files into RAM."""
+        with self._lock:
+            samples = list(self._samples_ring)
+            events = list(self._events_ring)
+        with self._csv_lock:
+            if self._csv_path.is_file():
+                try:
+                    with open(self._csv_path, "rb") as fh:
+                        while True:
+                            chunk = fh.read(chunk_size)
+                            if not chunk:
+                                return
+                            yield chunk
+                except OSError:
+                    pass
+        data = self._build_fallback_csv_text(samples, events).encode("utf-8")
+        for i in range(0, len(data), chunk_size):
+            yield data[i : i + chunk_size]
 
     def snapshot(self) -> BurnInState:
         with self._lock:

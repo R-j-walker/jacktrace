@@ -2,7 +2,8 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 
 from ..blinker import _exec_net_cmd
 from ..deps import get_runtime
@@ -241,10 +242,9 @@ async def api_diag_burnin_marker(req: BurnInMarkerRequest, rt=Depends(get_runtim
 
 @router.get("/api/diag/burnin/export.csv")
 async def api_diag_burnin_export(rt=Depends(get_runtime)):
-    csv_text = await asyncio.to_thread(rt.burnin.export_csv)
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    return Response(
-        content=csv_text,
+    return StreamingResponse(
+        rt.burnin.iter_csv_chunks(),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="JackTrace_BurnIn_{ts}.csv"'},
     )

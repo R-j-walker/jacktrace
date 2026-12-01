@@ -149,12 +149,14 @@ class TesterRuntime:
         self._last_broadcast_sig: Optional[str] = None
         self._last_broadcast_ts: float = 0.0
         self._last_broadcast_clients: frozenset = frozenset()
+        self._cached_snap_json_id: int = 0
+        self._cached_snap_json_str: str = ""
 
         self.sniffer = PassiveL2Sniffer(self.iface)
         self.blinker = PortLedBlinker(
             iface=self.iface,
             default_timeout_sec=settings.blink_timeout_sec,
-            on_change=lambda: self._push_event.set(),
+            on_change=self.trigger_push,
         )
         audit_init = self.audit_store.build_portal_state(
             port=settings.port,
@@ -820,7 +822,13 @@ class TesterRuntime:
     async def broadcast(self, snap: TesterSnapshot, force: bool = False) -> None:
         if not self.clients:
             return
-        payload = snap.model_dump_json()
+        snap_id = id(snap)
+        if snap_id == self._cached_snap_json_id and self._cached_snap_json_str:
+            payload = self._cached_snap_json_str
+        else:
+            payload = snap.model_dump_json()
+            self._cached_snap_json_id = snap_id
+            self._cached_snap_json_str = payload
         sig = re.sub(r'"timestamp":"[^"]*"', "", payload, count=1)
         clients_snap = frozenset(self.clients)
         now_m = time.monotonic()

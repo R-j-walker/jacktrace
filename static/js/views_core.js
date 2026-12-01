@@ -206,7 +206,8 @@ export function renderTdrSection(s) {
   if (scaleEl) {
     const mMax = Math.ceil(maxScaleM / 4) * 4;
     maxScaleM = mMax;
-    scaleEl.innerHTML = `<span>0m</span><span>${mMax * 0.25}m</span><span>${mMax * 0.5}m</span><span>${mMax * 0.75}m</span><span>${mMax}m SCALE</span>`;
+    const scaleHtml = `<span>0m</span><span>${mMax * 0.25}m</span><span>${mMax * 0.5}m</span><span>${mMax * 0.75}m</span><span>${mMax}m SCALE</span>`;
+    if (hasChanged('tdr-scale-labels', scaleHtml)) scaleEl.innerHTML = scaleHtml;
   }
 
   const rowsHtml = (hasTdr ? tdr.pairs : defaultSpecs).map((p, idx) => {
@@ -294,6 +295,7 @@ export function setLinkTab(tab) {
   const topActs = document.getElementById('tdr-top-acts');
   if (nvpBar) nvpBar.classList.toggle('hidden', S.linkActiveTab !== 'tdr');
   if (topActs) topActs.classList.toggle('hidden', S.linkActiveTab !== 'tdr');
+  if (S.latestSnap) H.renderActiveView(S.latestSnap);
 }
 
 export function resetPhyErrors() {
@@ -874,12 +876,14 @@ export function renderSwitchView(s) {
     : (s.link.carrier_up ? 'Unmanaged Switch / Listening' : 'No Switch Detected');
   const swMetaEl = document.getElementById('sw-meta');
   if (s.switch.detected) {
-    swMetaEl.innerHTML =
+    const metaHtml =
       `<span><b>${esc(s.switch.switch_name)}</b></span>` +
       `<span>·</span>` +
       `<span>${esc(s.switch.mgmt_ip)}</span>`;
+    if (hasChanged('sw-meta', metaHtml)) swMetaEl.innerHTML = metaHtml;
   } else {
-    swMetaEl.textContent = `${s.link.iface} (${s.link.mac_address})`;
+    const plainMeta = `${s.link.iface} (${s.link.mac_address})`;
+    if (hasChanged('sw-meta', ['plain', plainMeta])) swMetaEl.textContent = plainMeta;
   }
 
   document.getElementById('sw-port').textContent = s.switch.detected
@@ -979,8 +983,11 @@ export function renderSwitchView(s) {
 }
 
 export function renderLinkView(s) {
-  renderTdrSection(s);
-  renderWiremapSection(s);
+  if (S.linkActiveTab === 'wiremap') {
+    renderWiremapSection(s);
+  } else {
+    renderTdrSection(s);
+  }
 
   const phySpd = s.link.carrier_up
     ? (s.link.speed_mbps >= 2500 ? `${(s.link.speed_mbps / 1000).toFixed(1)}GbE` : `${s.link.speed_mbps || '?'} Mbps`)

@@ -52,7 +52,9 @@ async def mobile_companion():
 @router.get("/api/mobile/summary")
 async def api_mobile_summary(rt=Depends(get_runtime)):
     """Read-only mobile companion payload authorized by either session PIN or QR portal token."""
-    snap = await rt.collect_snapshot()
+    snap = rt.latest_snapshot
+    if not snap.timestamp:
+        snap = await rt.collect_snapshot()
     return {
         "timestamp": snap.timestamp,
         "mode": snap.mode,

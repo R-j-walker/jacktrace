@@ -1,3 +1,4 @@
+import ctypes
 import os
 import platform
 import socket
@@ -7,7 +8,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+from typing import Any, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 from .pentest_sniffer import PassiveExposureMonitor
 
@@ -15,7 +16,184 @@ SOL_PACKET = getattr(socket, "SOL_PACKET", 263)
 PACKET_AUXDATA = 8
 TP_STATUS_VLAN_VALID = 1 << 4
 TP_STATUS_VLAN_TPID_VALID = 1 << 6
+SO_ATTACH_FILTER = 26
+SO_DETACH_FILTER = 27
+SKF_AD_VLAN_TAG_PRESENT_OFFSET = 0xFFFFF030  # SKF_AD_OFF (-0x1000) + SKF_AD_VLAN_TAG_PRESENT (48)
 MAX_CONTINUOUS_PCAP_BYTES = 100 * 1024 * 1024
+
+# Classic BPF opcodes (linux/filter.h)
+_BPF_LD_W_ABS = 0x20
+_BPF_LD_H_ABS = 0x28
+_BPF_LD_B_ABS = 0x30
+_BPF_LD_H_IND = 0x48
+_BPF_LDX_B_MSH = 0xB1
+_BPF_JMP_JA = 0x05
+_BPF_JMP_JEQ_K = 0x15
+_BPF_JMP_JSET_K = 0x45
+_BPF_RET_K = 0x06
+
+_IDLE_BPF_UDP_PORTS = (67, 68, 137, 161, 162, 5060, 5353, 5355)
+_IDLE_BPF_TCP_PORTS = (21, 23, 25, 80, 110, 139, 143, 445, 587, 1883, 5060, 8000, 8080, 8081, 8888)
+
+
+class _SockFilter(ctypes.Structure):
+    _fields_ = [
+        ("code", ctypes.c_ushort),
+        ("jt", ctypes.c_ubyte),
+        ("jf", ctypes.c_ubyte),
+        ("k", ctypes.c_uint32),
+    ]
+
+
+class _SockFprog(ctypes.Structure):
+    _fields_ = [
+        ("len", ctypes.c_ushort),
+        ("filter", ctypes.c_void_p),
+    ]
+
+
+class _BpfAsm:
+    """Minimal label-resolving classic BPF assembler (forward jumps only)."""
+
+    def __init__(self) -> None:
+        self._ops: List[Tuple[int, Any, Any, int]] = []
+        self._labels: Dict[str, int] = {}
+
+    def label(self, name: str) -> None:
+        self._labels[name] = len(self._ops)
+
+    def emit(self, code: int, jt: Any = 0, jf: Any = 0, k: int = 0) -> None:
+        self._ops.append((code, jt, jf, k))
+
+    def jcmp(self, code: int, k: int, jt: Any = 0, jf: Any = 0) -> None:
+        self._ops.append((code, jt, jf, k))
+
+    def match_ports_abs_or_ind(
+        self,
+        ind: bool,
+        sport_off: int,
+        dport_off: int,
+        ports: Sequence[int],
+        accept_lbl: str,
+        drop_lbl: str,
+    ) -> None:
+        ld_op = _BPF_LD_H_IND if ind else _BPF_LD_H_ABS
+        self.emit(ld_op, 0, 0, sport_off)
+        for p in ports:
+            self.jcmp(_BPF_JMP_JEQ_K, p, jt=accept_lbl, jf=0)
+        self.emit(ld_op, 0, 0, dport_off)
+        for p in ports:
+            self.jcmp(_BPF_JMP_JEQ_K, p, jt=accept_lbl, jf=0)
+        self.emit(_BPF_JMP_JA, 0, 0, 0)
+        # Replace final JA with jump to drop_lbl via k field
+        self._ops[-1] = (_BPF_JMP_JA, drop_lbl, None, 0)
+
+    def build(self) -> List[Tuple[int, int, int, int]]:
+        out: List[Tuple[int, int, int, int]] = []
+        for idx, (code, jt, jf, k) in enumerate(self._ops):
+            if code == _BPF_JMP_JA and isinstance(jt, str):
+                target = self._labels[jt]
+                off = target - idx - 1
+                if off < 0:
+                    raise ValueError(f"Backward BPF jump to {jt}")
+                out.append((code, 0, 0, off))
+                continue
+            jt_off = (self._labels[jt] - idx - 1) if isinstance(jt, str) else int(jt)
+            jf_off = (self._labels[jf] - idx - 1) if isinstance(jf, str) else int(jf)
+            if jt_off < 0 or jt_off > 255 or jf_off < 0 or jf_off > 255:
+                raise ValueError(f"BPF branch offset out of range at {idx}: jt={jt_off}, jf={jf_off}")
+            out.append((code, jt_off, jf_off, k))
+        return out
+
+
+def build_idle_bpf_program() -> List[Tuple[int, int, int, int]]:
+    """
+    Build Linux cBPF filter for idle sniffer mode (when PCAP recording is inactive).
+    Accepts broadcast/multicast, kernel VLAN-tagged frames, non-IP L2 control frames
+    (ARP/LLDP/CDP/STP/EAPOL), IPv6 ICMPv6, and monitored cleartext/exposure L4 ports;
+    drops bulk unicast traffic (iPerf3, HTTPS, SSH) in kernel space.
+    """
+    a = _BpfAsm()
+    # 1. Accept any multicast/broadcast Ethernet frame (dst_mac[0] & 0x01)
+    a.emit(_BPF_LD_B_ABS, 0, 0, 0)
+    a.jcmp(_BPF_JMP_JSET_K, 0x01, jt="accept", jf=0)
+
+    # 2. Accept kernel-offloaded VLAN frames (802.1Q / 802.1ad)
+    a.emit(_BPF_LD_W_ABS, 0, 0, SKF_AD_VLAN_TAG_PRESENT_OFFSET)
+    a.jcmp(_BPF_JMP_JEQ_K, 0, jt=0, jf="accept")
+
+    # 3. Inspect EtherType
+    a.emit(_BPF_LD_H_ABS, 0, 0, 12)
+    a.jcmp(_BPF_JMP_JEQ_K, 0x8100, jt="accept", jf=0)
+    a.jcmp(_BPF_JMP_JEQ_K, 0x88A8, jt="accept", jf=0)
+    a.jcmp(_BPF_JMP_JEQ_K, 0x9100, jt="accept", jf=0)
+    a.jcmp(_BPF_JMP_JEQ_K, 0x0800, jt="ipv4", jf=0)
+    a.jcmp(_BPF_JMP_JEQ_K, 0x86DD, jt="ipv6", jf="accept")
+
+    # IPv4 (EtherType 0x0800)
+    a.label("ipv4")
+    a.emit(_BPF_LD_H_ABS, 0, 0, 20)
+    a.jcmp(_BPF_JMP_JSET_K, 0x1FFF, jt="drop", jf=0)
+    a.emit(_BPF_LD_B_ABS, 0, 0, 23)
+    a.jcmp(_BPF_JMP_JEQ_K, 17, jt="ipv4_udp", jf=0)
+    a.jcmp(_BPF_JMP_JEQ_K, 6, jt="ipv4_tcp", jf="drop")
+
+    a.label("ipv4_udp")
+    a.emit(_BPF_LDX_B_MSH, 0, 0, 14)
+    a.match_ports_abs_or_ind(True, 14, 16, _IDLE_BPF_UDP_PORTS, "accept", "drop")
+
+    a.label("ipv4_tcp")
+    a.emit(_BPF_LDX_B_MSH, 0, 0, 14)
+    a.match_ports_abs_or_ind(True, 14, 16, _IDLE_BPF_TCP_PORTS, "accept", "drop")
+
+    # IPv6 (EtherType 0x86DD)
+    a.label("ipv6")
+    a.emit(_BPF_LD_B_ABS, 0, 0, 20)
+    a.jcmp(_BPF_JMP_JEQ_K, 58, jt="accept", jf=0)
+    a.jcmp(_BPF_JMP_JEQ_K, 17, jt="ipv6_udp", jf=0)
+    a.jcmp(_BPF_JMP_JEQ_K, 6, jt="ipv6_tcp", jf="drop")
+
+    a.label("ipv6_udp")
+    a.match_ports_abs_or_ind(False, 54, 56, _IDLE_BPF_UDP_PORTS, "accept", "drop")
+
+    a.label("ipv6_tcp")
+    a.match_ports_abs_or_ind(False, 54, 56, _IDLE_BPF_TCP_PORTS, "accept", "drop")
+
+    a.label("accept")
+    a.emit(_BPF_RET_K, 0, 0, 65535)
+
+    a.label("drop")
+    a.emit(_BPF_RET_K, 0, 0, 0)
+    return a.build()
+
+
+_IDLE_BPF_INSNS = build_idle_bpf_program()
+
+
+def attach_idle_bpf(sock: Optional[socket.socket]) -> bool:
+    """Attach the idle kernel BPF filter to an AF_PACKET socket on Linux."""
+    if sock is None or platform.system() != "Linux":
+        return False
+    try:
+        arr = (_SockFilter * len(_IDLE_BPF_INSNS))(
+            *(_SockFilter(code=c, jt=jt, jf=jf, k=k) for c, jt, jf, k in _IDLE_BPF_INSNS)
+        )
+        fprog = _SockFprog(len=len(_IDLE_BPF_INSNS), filter=ctypes.cast(arr, ctypes.c_void_p))
+        sock.setsockopt(socket.SOL_SOCKET, SO_ATTACH_FILTER, bytes(fprog))
+        return True
+    except OSError:
+        return False
+
+
+def detach_bpf(sock: Optional[socket.socket]) -> bool:
+    """Remove any attached kernel BPF filter from a socket so full PCAP capture receives all frames."""
+    if sock is None or platform.system() != "Linux":
+        return False
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, SO_DETACH_FILTER, 0)
+        return True
+    except OSError:
+        return False
 
 PCAP_FILTER_PRESETS: Dict[str, str] = {
     "all": "Full Capture",
@@ -173,6 +351,8 @@ class PassiveL2Sniffer:
         self._exposure = PassiveExposureMonitor()
 
         # Phase 2: On-demand PCAP writer
+        self._sock: Optional[socket.socket] = None
+        self._pcap_active: bool = False
         self._pcap_path: Optional[str] = None
         self._pcap_end_mono: float = 0.0
         self._pcap_continuous: bool = False
@@ -232,6 +412,7 @@ class PassiveL2Sniffer:
             fh.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
             fh.flush()
             self._pcap_fh = fh
+            self._pcap_active = True
             self._pcap_path = out_path
             self._pcap_packets = 0
             self._pcap_bytes = 24
@@ -239,6 +420,7 @@ class PassiveL2Sniffer:
             self._pcap_filter_preset = norm_preset
             self._pcap_continuous = duration_sec <= 0
             self._pcap_end_mono = float("inf") if self._pcap_continuous else (time.monotonic() + duration_sec)
+            detach_bpf(self._sock)
 
     def stop_pcap_capture(self) -> None:
         with self._lock:
@@ -246,6 +428,8 @@ class PassiveL2Sniffer:
 
     def _close_pcap_locked(self) -> None:
         self._pcap_continuous = False
+        was_active = self._pcap_active or (self._pcap_fh is not None)
+        self._pcap_active = False
         if self._pcap_fh is not None:
             try:
                 self._pcap_fh.flush()
@@ -254,6 +438,8 @@ class PassiveL2Sniffer:
                 pass
             self._pcap_fh = None
             self._pcap_completed_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
+        if was_active and not self._stop_event.is_set():
+            attach_idle_bpf(self._sock)
 
     def pcap_status(self) -> dict:
         with self._lock:
@@ -324,34 +510,46 @@ class PassiveL2Sniffer:
         except OSError:
             return
 
-        with sock:
-            while not self._stop_event.is_set():
-                try:
-                    frame, ancdata, _flags, addr = sock.recvmsg(9216, 1024)
-                except socket.timeout:
-                    # Check pcap expiry even if quiet
-                    with self._lock:
-                        if (
-                            self._pcap_fh is not None
-                            and not self._pcap_continuous
-                            and time.monotonic() >= self._pcap_end_mono
-                        ):
-                            self._close_pcap_locked()
-                    continue
-                except OSError:
-                    break
+        with self._lock:
+            self._sock = sock
+            if not self._pcap_active:
+                attach_idle_bpf(sock)
 
-                vlan_meta = extract_auxdata_vlan(ancdata)
-                if vlan_meta is not None:
-                    frame = reinsert_vlan_tag(frame, vlan_meta[0], vlan_meta[1])
+        try:
+            with sock:
+                while not self._stop_event.is_set():
+                    try:
+                        frame, ancdata, _flags, addr = sock.recvmsg(9216, 1024)
+                    except socket.timeout:
+                        # Check pcap expiry even if quiet
+                        if self._pcap_active:
+                            with self._lock:
+                                if (
+                                    self._pcap_fh is not None
+                                    and not self._pcap_continuous
+                                    and time.monotonic() >= self._pcap_end_mono
+                                ):
+                                    self._close_pcap_locked()
+                        continue
+                    except OSError:
+                        break
 
-                # Record to active PCAP (both RX and TX frames)
-                self._record_pcap_frame(frame)
+                    vlan_meta = extract_auxdata_vlan(ancdata)
+                    if vlan_meta is not None:
+                        frame = reinsert_vlan_tag(frame, vlan_meta[0], vlan_meta[1])
 
-                # Ignore outgoing packets transmitted by us (PACKET_OUTGOING == 4) for L2 neighbor/ARP checks
-                if len(addr) >= 3 and addr[2] == 4:
-                    continue
-                self._inspect_frame(frame)
+                    # Record to active PCAP (only acquire lock when PCAP capture is active)
+                    if self._pcap_active:
+                        self._record_pcap_frame(frame)
+
+                    # Ignore outgoing packets transmitted by us (PACKET_OUTGOING == 4) for L2 neighbor/ARP checks
+                    if len(addr) >= 3 and addr[2] == 4:
+                        continue
+                    self._inspect_frame(frame)
+        finally:
+            with self._lock:
+                if self._sock is sock:
+                    self._sock = None
 
     def _record_pcap_frame(self, frame: bytes) -> None:
         with self._lock:
@@ -386,17 +584,18 @@ class PassiveL2Sniffer:
         eth_type_or_len = struct.unpack("!H", frame[12:14])[0]
         offset = 14
 
-        now_m = time.monotonic()
-        with self._lock:
-            cutoff = now_m - 10.0
-            while self._bcast_ts and self._bcast_ts[0] < cutoff:
-                self._bcast_ts.popleft()
-            while self._mcast_ts and self._mcast_ts[0] < cutoff:
-                self._mcast_ts.popleft()
-            if dst_mac == b"\xff\xff\xff\xff\xff\xff":
-                self._bcast_ts.append(now_m)
-            elif dst_mac[0] & 0x01:
-                self._mcast_ts.append(now_m)
+        if dst_mac[0] & 0x01:
+            now_m = time.monotonic()
+            with self._lock:
+                cutoff = now_m - 10.0
+                while self._bcast_ts and self._bcast_ts[0] < cutoff:
+                    self._bcast_ts.popleft()
+                while self._mcast_ts and self._mcast_ts[0] < cutoff:
+                    self._mcast_ts.popleft()
+                if dst_mac == b"\xff\xff\xff\xff\xff\xff":
+                    self._bcast_ts.append(now_m)
+                else:
+                    self._mcast_ts.append(now_m)
 
         # Check 802.1Q / 802.1ad VLAN tags
         while eth_type_or_len in (0x8100, 0x88A8, 0x9100) and len(frame) >= offset + 4:
