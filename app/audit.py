@@ -409,6 +409,28 @@ def format_baseline_drift_summary(diff: BaselineDiffState) -> str:
     return " | ".join(parts)
 
 
+class _AuditReportPDF(FPDF):
+    def __init__(self, job_name: str, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.job_name = job_name
+
+    def footer(self) -> None:
+        self.set_y(-11.5)
+        self.set_draw_color(214, 218, 224)
+        self.line(10, self.get_y(), 287, self.get_y())
+        self.set_y(-10.0)
+        self.set_font("Helvetica", "", 7.5)
+        self.set_text_color(113, 113, 122)
+        self.cell(
+            200,
+            5,
+            _pdf_safe(f"JackTrace Field Audit Report  |  {self.job_name}")[:110],
+            new_x="RIGHT",
+            new_y="TOP",
+        )
+        self.cell(77, 5, f"Page {self.page_no()}/{{nb}}", align="R")
+
+
 class AuditStore:
     def __init__(self, db_path: Path = DEFAULT_DB_PATH):
         self.db_path = Path(db_path)
@@ -1143,8 +1165,9 @@ class AuditStore:
         warn_cnt = len(ports) - pass_cnt
         generated_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
-        pdf = FPDF(orientation="L", unit="mm", format="A4")
-        pdf.set_auto_page_break(auto=True, margin=12)
+        pdf = _AuditReportPDF(job_name=job_name, orientation="L", unit="mm", format="A4")
+        pdf.alias_nb_pages()
+        pdf.set_auto_page_break(auto=True, margin=15)
         pdf.add_page()
 
         # Bench Instrument Header Banner (Matte Graphite + Safety Amber Accent)
@@ -1246,13 +1269,16 @@ class AuditStore:
             ("MGMT IP", 24),
             ("CLIENT IP", 29),
         ]
-        pdf.set_draw_color(205, 210, 218)
-        pdf.set_fill_color(30, 32, 38)
-        pdf.set_text_color(245, 158, 11)
-        pdf.set_font("Helvetica", "B", 7.8)
-        for cname, cw in cols:
-            pdf.cell(cw, 8, cname, border=1, fill=True, align="C")
-        pdf.ln()
+        def _draw_table_header() -> None:
+            pdf.set_draw_color(205, 210, 218)
+            pdf.set_fill_color(30, 32, 38)
+            pdf.set_text_color(245, 158, 11)
+            pdf.set_font("Helvetica", "B", 7.8)
+            for cname, cw in cols:
+                pdf.cell(cw, 8, cname, border=1, fill=True, align="C")
+            pdf.ln()
+
+        _draw_table_header()
 
         pdf.set_font("Courier", "", 7.5)
         if not ports:
@@ -1270,6 +1296,13 @@ class AuditStore:
             )
         else:
             for idx, r in enumerate(ports):
+                has_drift = bool(r.baseline_drift and r.baseline_drift not in ("MATCH", "NO_LINK"))
+                note_txt = (r.notes or "").strip()
+                needed_h = 7.0 + (5.2 if has_drift else 0.0) + (5.2 if note_txt else 0.0)
+                if pdf.get_y() + needed_h > (pdf.h - pdf.b_margin):
+                    pdf.add_page()
+                    _draw_table_header()
+
                 if idx % 2 == 0:
                     pdf.set_fill_color(252, 252, 253)
                 else:
@@ -1300,7 +1333,7 @@ class AuditStore:
                 pdf.cell(29, 7, _pdf_safe(r.ip_cidr)[:17], border=1, fill=True, align="C")
                 pdf.ln()
 
-                if r.baseline_drift and r.baseline_drift not in ("MATCH", "NO_LINK"):
+                if has_drift:
                     pdf.set_fill_color(254, 242, 242)
                     pdf.set_text_color(185, 28, 28)
                     pdf.set_font("Helvetica", "B", 7.2)
@@ -1308,6 +1341,21 @@ class AuditStore:
                         277,
                         5.2,
                         _pdf_safe(f"  BASELINE DRIFT ({r.drop_label}): {r.baseline_drift}")[:150],
+                        border=1,
+                        fill=True,
+                        new_x="LMARGIN",
+                        new_y="NEXT",
+                    )
+                    pdf.set_font("Courier", "", 7.5)
+
+                if note_txt:
+                    pdf.set_fill_color(248, 250, 252)
+                    pdf.set_text_color(71, 85, 105)
+                    pdf.set_font("Helvetica", "I", 7.2)
+                    pdf.cell(
+                        277,
+                        5.2,
+                        _pdf_safe(f"  Note ({r.drop_label}): {note_txt}")[:155],
                         border=1,
                         fill=True,
                         new_x="LMARGIN",

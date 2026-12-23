@@ -79,6 +79,8 @@ logger = logging.getLogger("jacktrace")
 
 
 class TesterRuntime:
+    __test__ = False
+
     def __init__(self) -> None:
         self.iface: str = settings.iface
         self.wifi_iface: str = settings.wifi_iface

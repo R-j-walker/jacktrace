@@ -1132,9 +1132,26 @@ export function renderLinkView(s) {
   phySpdEl.className = 'pdf-stat-val ' + (!s.link.carrier_up ? 'v-bad' : (s.link.pair_downshift_suspected ? 'v-warn' : 'v-good'));
   const pw = s.link.phy_wiring || {};
   const mdixBadge = (pw.mdix_state && pw.mdix_state !== 'Unknown') ? ` · ${pw.mdix_state}` : '';
-  document.getElementById('phy-autoneg').textContent = s.link.carrier_up
-    ? `${s.link.autoneg ? 'Auto-Neg' : 'Forced'} · ${s.link.partner_supports_1g ? '1G+ Partner' : '10/100'}${mdixBadge}`
-    : 'No Carrier';
+  const phyAutonegEl = document.getElementById('phy-autoneg');
+  const pModes = Array.isArray(s.link.partner_advertised_modes) ? s.link.partner_advertised_modes : [];
+  if (s.link.carrier_up) {
+    let partnerTxt = s.link.partner_supports_1g ? '1G+ Partner' : '10/100';
+    if (pModes.length > 0) {
+      const compact = [];
+      for (const m of pModes) {
+        const lbl = m.endsWith('/FD') ? m.slice(0, -3) : m;
+        if (!compact.includes(lbl)) compact.push(lbl);
+      }
+      partnerTxt = `Partner: ${compact.join('/')}`;
+      phyAutonegEl.title = `Link partner advertised: ${pModes.join(', ')}`;
+    } else {
+      phyAutonegEl.removeAttribute('title');
+    }
+    phyAutonegEl.textContent = `${s.link.autoneg ? 'Auto-Neg' : 'Forced'} · ${partnerTxt}${mdixBadge}`;
+  } else {
+    phyAutonegEl.textContent = 'No Carrier';
+    phyAutonegEl.removeAttribute('title');
+  }
   document.getElementById('phy-frames').textContent =
     `${s.link.pair_downshift_suspected ? '2-Pair Downshift' : (s.link.carrier_up ? '4 Pairs Active' : 'Idle')} · ${s.link.rx_packets || 0} RX`;
 

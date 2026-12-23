@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import ClassVar, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -51,6 +51,7 @@ class LinkTelemetry(BaseModel):
     duplex: str = "Unknown"
     autoneg: bool = True
     partner_supports_1g: bool = False
+    partner_advertised_modes: List[str] = Field(default_factory=list)
     local_supports_1g: bool = True
     pair_downshift_suspected: bool = False
     pair_diagnostic_note: str = "Waiting for link..."
@@ -1083,6 +1084,7 @@ class SerialConsoleState(BaseModel):
 
 
 class TesterSnapshot(BaseModel):
+    __test__: ClassVar[bool] = False
     timestamp: str
     mode: str = "live"
     demo_scenario: str = "healthy_1g"

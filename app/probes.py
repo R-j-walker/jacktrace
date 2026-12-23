@@ -144,6 +144,26 @@ def read_sfp_dom(iface: str, force: bool = False) -> SfpDomState:
     return dom.model_copy(deep=True)
 
 
+def _parse_ethtool_modes(block: str) -> List[str]:
+    """Parse ethtool advertised link modes block into sorted human-readable labels."""
+    if not block:
+        return []
+    seen: set[Tuple[int, int]] = set()
+    parsed_items: List[Tuple[int, int, str]] = []
+    for spd_str, dup_raw in re.findall(r"\b(\d+)base[A-Za-z0-9_-]*/(Half|Full)\b", block, re.IGNORECASE):
+        spd = int(spd_str)
+        is_full = 1 if dup_raw.lower() == "full" else 0
+        key = (spd, is_full)
+        if key in seen:
+            continue
+        seen.add(key)
+        spd_lbl = f"{spd / 1000:g}G" if spd >= 1000 else f"{spd}M"
+        dup_lbl = "FD" if is_full else "HD"
+        parsed_items.append((spd, is_full, f"{spd_lbl}/{dup_lbl}"))
+    parsed_items.sort(key=lambda t: (t[0], t[1]))
+    return [t[2] for t in parsed_items]
+
+
 def parse_ethtool_output(text: str) -> dict:
     """Parse standard `ethtool <iface>` output including link partner capabilities."""
     speed_mbps: Optional[int] = None
@@ -206,6 +226,7 @@ def parse_ethtool_output(text: str) -> dict:
 
     multi_modes = ("1000baseT", "2500baseT", "5000baseT", "10000baseT")
     partner_1g = any(m in partner_block for m in multi_modes)
+    partner_modes = _parse_ethtool_modes(partner_block)
     local_1g = any(m in local_block for m in multi_modes) if local_block else True
 
     return {
@@ -214,6 +235,7 @@ def parse_ethtool_output(text: str) -> dict:
         "autoneg": autoneg,
         "link_detected": link_detected,
         "partner_supports_1g": partner_1g,
+        "partner_advertised_modes": partner_modes,
         "local_supports_1g": local_1g,
         "mdix_state": mdix_state,
         "master_slave": master_slave,
@@ -286,6 +308,7 @@ def read_link_telemetry(iface: str) -> LinkTelemetry:
         duplex=duplex if carrier_up else "Down",
         autoneg=parsed.get("autoneg", True),
         partner_supports_1g=partner_1g,
+        partner_advertised_modes=parsed.get("partner_advertised_modes", []) if carrier_up else [],
         local_supports_1g=local_1g,
         pair_downshift_suspected=downshift,
         pair_diagnostic_note=note,

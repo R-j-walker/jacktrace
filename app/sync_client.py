@@ -155,6 +155,8 @@ class SyncManager:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.settings_path.parent.mkdir(parents=True, exist_ok=True)
 
+        self._flush_lock_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._flush_lock: Optional[asyncio.Lock] = None
         self._syncing: bool = False
         self._last_sync_at: Optional[str] = None
         self._last_status: str = "Not configured"
@@ -386,74 +388,94 @@ class SyncManager:
 
         return False, f"Unknown sync target: {target}"
 
+    def _get_flush_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._flush_lock is None or self._flush_lock_loop is not loop:
+            self._flush_lock_loop = loop
+            self._flush_lock = asyncio.Lock()
+        return self._flush_lock
+
     async def flush_queue(self, demo_mode: bool) -> SyncState:
-        if self._syncing:
-            return self.snapshot()
-
-        self._syncing = True
-        self._notify()
-        sent_now = 0
-        failed_now = 0
-        last_err = ""
-
-        try:
-            def _fetch_pending() -> List[dict]:
-                with contextlib.closing(self._connect()) as conn:
-                    return [
-                        dict(r)
-                        for r in conn.execute(
-                            """
-                            SELECT * FROM sync_queue
-                            WHERE status='PENDING' OR (status='FAILED' AND attempts < ?)
-                            ORDER BY id ASC
-                            LIMIT 25
-                            """,
-                            (MAX_SYNC_ATTEMPTS,),
-                        ).fetchall()
-                    ]
-
-            rows = await asyncio.to_thread(_fetch_pending)
-
-            if not rows:
-                self._last_status = "Queue empty — nothing to sync"
-                return self.snapshot()
-
-            for row in rows:
-                ok, msg = await asyncio.to_thread(self._deliver_row_sync, row, demo_mode)
-                now = _now_utc_str()
-                next_attempts = int(row["attempts"]) + 1
-                next_status = "SENT" if ok else "FAILED"
-                err_txt = "" if ok else msg
-                if ok:
-                    sent_now += 1
-                else:
-                    failed_now += 1
-                    last_err = msg
-
-                def _mark_row(st=next_status, att=next_attempts, ts=now, err=err_txt, rid=row["id"]) -> None:
-                    with contextlib.closing(self._connect()) as conn, conn:
-                        conn.execute(
-                            """
-                            UPDATE sync_queue
-                            SET status=?, attempts=?, updated_at=?, last_error=?
-                            WHERE id=?
-                            """,
-                            (st, att, ts, err, rid),
-                        )
-                        conn.commit()
-
-                await asyncio.to_thread(_mark_row)
-
-            self._last_sync_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
-            if failed_now == 0:
-                self._last_status = f"Synced {sent_now} item(s) cleanly"
-            else:
-                self._last_status = f"Sent {sent_now}, {failed_now} retryable ({last_err[:55]})"
-        finally:
-            self._syncing = False
+        async with self._get_flush_lock():
+            self._syncing = True
             self._notify()
+            sent_now = 0
+            failed_now = 0
+            last_err = ""
+            attempted_ids: set[int] = set()
+            max_items = 200
 
-        return self.snapshot()
+            try:
+                def _fetch_pending(exclude_ids: set[int]) -> List[dict]:
+                    with contextlib.closing(self._connect()) as conn:
+                        if exclude_ids:
+                            placeholders = ",".join("?" for _ in exclude_ids)
+                            sql = f"""
+                                SELECT * FROM sync_queue
+                                WHERE (status='PENDING' OR (status='FAILED' AND attempts < ?))
+                                  AND id NOT IN ({placeholders})
+                                ORDER BY id ASC
+                                LIMIT 25
+                            """
+                            params = (MAX_SYNC_ATTEMPTS, *sorted(exclude_ids))
+                        else:
+                            sql = """
+                                SELECT * FROM sync_queue
+                                WHERE status='PENDING' OR (status='FAILED' AND attempts < ?)
+                                ORDER BY id ASC
+                                LIMIT 25
+                            """
+                            params = (MAX_SYNC_ATTEMPTS,)
+                        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+                while len(attempted_ids) < max_items:
+                    rows = await asyncio.to_thread(_fetch_pending, attempted_ids)
+                    if not rows:
+                        break
+
+                    for row in rows:
+                        if len(attempted_ids) >= max_items:
+                            break
+                        rid = int(row["id"])
+                        attempted_ids.add(rid)
+                        ok, msg = await asyncio.to_thread(self._deliver_row_sync, row, demo_mode)
+                        now = _now_utc_str()
+                        next_attempts = int(row["attempts"]) + 1
+                        next_status = "SENT" if ok else "FAILED"
+                        err_txt = "" if ok else msg
+                        if ok:
+                            sent_now += 1
+                        else:
+                            failed_now += 1
+                            last_err = msg
+
+                        def _mark_row(st=next_status, att=next_attempts, ts=now, err=err_txt, row_id=rid) -> None:
+                            with contextlib.closing(self._connect()) as conn, conn:
+                                conn.execute(
+                                    """
+                                    UPDATE sync_queue
+                                    SET status=?, attempts=?, updated_at=?, last_error=?
+                                    WHERE id=?
+                                    """,
+                                    (st, att, ts, err, row_id),
+                                )
+                                conn.commit()
+
+                        await asyncio.to_thread(_mark_row)
+
+                if not attempted_ids:
+                    self._last_status = "Queue empty — nothing to sync"
+                else:
+                    self._last_sync_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
+                    if failed_now == 0:
+                        self._last_status = f"Synced {sent_now} item(s) cleanly"
+                    else:
+                        self._last_status = f"Sent {sent_now}, {failed_now} retryable ({last_err[:55]})"
+            finally:
+                self._syncing = False
+                self._notify()
+
+            return self.snapshot()
 
     def push_webhook_event(
         self, event: str, data: dict, demo_mode: bool = False

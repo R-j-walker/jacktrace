@@ -309,6 +309,7 @@ def build_demo_snapshot(
             duplex="Full",
             autoneg=True,
             partner_supports_1g=True,
+            partner_advertised_modes=["10M/HD", "10M/FD", "100M/HD", "100M/FD", "1G/FD"],
             local_supports_1g=True,
             pair_downshift_suspected=True,
             pair_diagnostic_note="FAULT SUSPECTED: Switch advertises 1GbE but link downshifted to 100M (Pair D open @ 18.4m)",
@@ -413,6 +414,7 @@ def build_demo_snapshot(
             duplex="Full",
             autoneg=True,
             partner_supports_1g=True,
+            partner_advertised_modes=["10M/FD", "100M/FD", "1G/FD"],
             local_supports_1g=True,
             pair_diagnostic_note="All 4 TIA-568B pairs active (1000BASE-T verified)",
             rx_packets=64,
@@ -629,6 +631,11 @@ def build_demo_snapshot(
         duplex="Full",
         autoneg=True,
         partner_supports_1g=True,
+        partner_advertised_modes=(
+            ["100M/FD", "1G/FD", "2.5G/FD"]
+            if is_2500
+            else ["10M/HD", "10M/FD", "100M/HD", "100M/FD", "1G/FD"]
+        ),
         local_supports_1g=True,
         pair_diagnostic_note=(
             "All 4 TIA-568B pairs active (2.5GBASE-T multi-gig verified)"
