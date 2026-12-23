@@ -11,8 +11,8 @@ import {
   showToast,
   openConfirmModal,
   apiPost,
-} from './state.js?v=6.5';
-import { openTouchKeyboard } from './keyboard.js?v=6.5';
+} from './state.js?v=6.6';
+import { openTouchKeyboard } from './keyboard.js?v=6.6';
 
 // ==================== AUTH PIN MODAL ====================
 export function openAuthPinModal(msg = '') {
@@ -878,8 +878,8 @@ export function toggleSysModal() {
 }
 
 export function setSysTab(tab) {
-  S.sysTab = ['general', 'wifi', 'netcal', 'nics', 'remote'].includes(tab) ? tab : 'general';
-  ['general', 'wifi', 'netcal', 'nics', 'remote'].forEach(t => {
+  S.sysTab = ['general', 'wifi', 'netcal', 'nics', 'remote', 'update'].includes(tab) ? tab : 'general';
+  ['general', 'wifi', 'netcal', 'nics', 'remote', 'update'].forEach(t => {
     const btn = document.getElementById('systab-' + t);
     const pane = document.getElementById('sys-pane-' + t);
     if (btn) btn.classList.toggle('active', t === S.sysTab);
@@ -1637,6 +1637,286 @@ export function openSysNetCalTab() {
 export function openSysRemoteTab() {
   document.getElementById('sys-modal').classList.remove('hidden');
   setSysTab('remote');
+}
+
+export function openSysUpdateTab() {
+  document.getElementById('sys-modal').classList.remove('hidden');
+  setSysTab('update');
+}
+
+// ==================== OTA SOFTWARE UPDATE ====================
+let _restartPollTimer = null;
+let _restartSawDown = false;
+let _restartStartedAt = 0;
+
+function _fmtInlineMd(escapedLine) {
+  let out = escapedLine;
+  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return out;
+}
+
+export function formatReleaseNotesHtml(mdText) {
+  const raw = String(mdText || '').trim();
+  if (!raw) return '<div class="v-muted">No release notes provided for this release.</div>';
+  const lines = raw.split(/\r?\n/);
+  const parts = [];
+  let inList = false;
+
+  const closeList = () => {
+    if (inList) {
+      parts.push('</ul>');
+      inList = false;
+    }
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      closeList();
+      continue;
+    }
+    const hMatch = trimmed.match(/^(#{1,3})\s+(.*)$/);
+    if (hMatch) {
+      closeList();
+      parts.push(`<div class="upd-md-h">${_fmtInlineMd(esc(hMatch[2]))}</div>`);
+      continue;
+    }
+    const bMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+    if (bMatch) {
+      if (!inList) {
+        parts.push('<ul class="upd-md-list">');
+        inList = true;
+      }
+      parts.push(`<li>${_fmtInlineMd(esc(bMatch[1]))}</li>`);
+      continue;
+    }
+    closeList();
+    parts.push(`<p class="upd-md-p">${_fmtInlineMd(esc(trimmed))}</p>`);
+  }
+  closeList();
+  return parts.join('');
+}
+
+function _fmtBytesMb(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function startUpdateRestartPoller(detailMsg = '') {
+  const modal = document.getElementById('update-restart-modal');
+  const msgEl = document.getElementById('upd-restart-msg');
+  if (modal) modal.classList.remove('hidden');
+  if (msgEl && detailMsg) msgEl.textContent = detailMsg;
+  if (_restartPollTimer) return;
+
+  _restartSawDown = false;
+  _restartStartedAt = Date.now();
+  const elapsedEl = document.getElementById('upd-restart-elapsed');
+  _restartPollTimer = setInterval(async () => {
+    const secs = Math.round((Date.now() - _restartStartedAt) / 1000);
+    if (elapsedEl) elapsedEl.textContent = `Waiting for server (${secs}s)...`;
+    try {
+      const res = await fetch(`/api/auth/status?t=${Date.now()}`, { cache: 'no-store' });
+      if (res.ok && (_restartSawDown || secs >= 5)) {
+        clearInterval(_restartPollTimer);
+        _restartPollTimer = null;
+        window.location.reload();
+      }
+    } catch (_) {
+      _restartSawDown = true;
+    }
+  }, 2000);
+}
+
+export function renderUpdatePane(upd) {
+  if (!upd) return;
+  const curEl = document.getElementById('upd-cur-ver');
+  if (!curEl) return;
+
+  curEl.textContent = `Installed v${upd.current_version || '—'}`;
+  const badge = document.getElementById('upd-latest-badge');
+  const modeBadge = document.getElementById('upd-mode-badge');
+  const lastCheck = document.getElementById('upd-last-check');
+  const banner = document.getElementById('upd-banner');
+  const bannerTxt = document.getElementById('upd-banner-txt');
+  const progWrap = document.getElementById('upd-progress-wrap');
+  const progFill = document.getElementById('upd-progress-fill');
+  const progTxt = document.getElementById('upd-progress-txt');
+  const btnCheck = document.getElementById('btn-upd-check');
+  const btnInstall = document.getElementById('btn-upd-install');
+  const btnAuto = document.getElementById('btn-upd-auto');
+  const btnPre = document.getElementById('btn-upd-pre');
+  const btnRb = document.getElementById('btn-upd-rollback');
+  const notesHdr = document.getElementById('upd-notes-hdr');
+  const notesBody = document.getElementById('upd-notes-body');
+  const foot = document.getElementById('upd-status-foot');
+
+  if (badge) {
+    if (upd.update_available && upd.latest_version) {
+      const preTag = upd.is_prerelease ? ' (Pre)' : '';
+      badge.textContent = `⬆ v${upd.latest_version}${preTag} Available`;
+      badge.className = 'tile-stat upd-badge-avail';
+    } else if (upd.latest_version) {
+      badge.textContent = `✓ Up to date`;
+      badge.className = 'tile-stat upd-badge-ok';
+    } else {
+      badge.textContent = upd.last_checked_at ? 'No release' : 'Not checked';
+      badge.className = 'tile-stat';
+    }
+  }
+
+  if (modeBadge) {
+    const modeLabels = {
+      systemd: 'systemd',
+      overlayfs_ro: 'RO OverlayFS',
+      live_usb: 'Live USB (RAM)',
+      demo: 'Demo Mode',
+      local_dev: 'Local Dev',
+    };
+    modeBadge.textContent = modeLabels[upd.install_mode] || upd.install_mode || 'unknown';
+  }
+
+  if (lastCheck) {
+    const repoTxt = upd.repo || 'GitHub';
+    const checkedTxt = upd.last_checked_at ? `Checked ${upd.last_checked_at}` : 'Not checked yet';
+    lastCheck.textContent = `${repoTxt} • ${checkedTxt}`;
+  }
+
+  if (banner && bannerTxt) {
+    const errMsg = upd.error || '';
+    const blockMsg = upd.install_block_reason || '';
+    if (errMsg) {
+      banner.classList.remove('hidden');
+      banner.classList.add('upd-banner-err');
+      bannerTxt.textContent = `⚠ ${errMsg}`;
+    } else if (blockMsg) {
+      banner.classList.remove('hidden', 'upd-banner-err');
+      bannerTxt.textContent = blockMsg;
+    } else {
+      banner.classList.add('hidden');
+      banner.classList.remove('upd-banner-err');
+    }
+  }
+
+  const showProg = Boolean(upd.busy || upd.stage === 'restarting');
+  if (progWrap) progWrap.classList.toggle('hidden', !showProg);
+  if (progFill) progFill.style.width = `${Math.max(5, Number(upd.progress_pct) || 0)}%`;
+  if (progTxt) progTxt.textContent = upd.status_detail || 'Working...';
+
+  if (btnCheck) {
+    btnCheck.disabled = Boolean(upd.busy);
+    btnCheck.textContent = upd.stage === 'checking' ? '⏳ Checking...' : '↻ Check Now';
+  }
+
+  if (btnInstall) {
+    const canInstallNow = Boolean(upd.update_available && upd.can_install && !upd.busy && upd.stage !== 'restarting');
+    btnInstall.disabled = !canInstallNow;
+    btnInstall.classList.toggle('active', canInstallNow);
+    btnInstall.textContent = upd.busy && upd.stage !== 'checking'
+      ? `⏳ ${String(upd.stage || 'working').toUpperCase()}...`
+      : (upd.update_available && upd.latest_version ? `⬇ Install v${upd.latest_version}` : '✓ Up to Date');
+  }
+
+  if (btnAuto) {
+    btnAuto.classList.toggle('active', Boolean(upd.auto_check));
+    btnAuto.textContent = upd.auto_check ? 'Auto-Check: ON' : 'Auto-Check: OFF';
+  }
+  if (btnPre) {
+    btnPre.classList.toggle('active', Boolean(upd.include_prereleases));
+    btnPre.textContent = upd.include_prereleases ? 'Pre-releases: ON' : 'Pre-releases: OFF';
+  }
+  if (btnRb) {
+    const showRb = Boolean(upd.rollback_available);
+    btnRb.classList.toggle('hidden', !showRb);
+    btnRb.disabled = Boolean(upd.busy || !upd.can_install);
+    btnRb.textContent = upd.rollback_version ? `↩ Rollback v${upd.rollback_version}` : '↩ Rollback';
+  }
+
+  if (notesHdr && notesBody) {
+    if (upd.latest_version) {
+      const pubDate = upd.published_at ? String(upd.published_at).slice(0, 10) : '';
+      const sz = _fmtBytesMb(upd.asset_size_bytes);
+      const meta = [pubDate, sz].filter(Boolean).join(' • ');
+      notesHdr.textContent = `${upd.release_title || 'Release ' + upd.latest_tag}${meta ? ' — ' + meta : ''}`;
+      const notesHtml = formatReleaseNotesHtml(upd.release_notes);
+      if (hasChanged('upd-notes-body', notesHtml)) {
+        notesBody.innerHTML = notesHtml;
+      }
+    } else {
+      notesHdr.textContent = 'Release Notes';
+      const emptyHtml = 'Tap <b>Check Now</b> to check GitHub Releases for a newer version of JackTrace.';
+      if (hasChanged('upd-notes-body', emptyHtml)) {
+        notesBody.innerHTML = emptyHtml;
+      }
+    }
+  }
+
+  if (foot) {
+    foot.textContent = upd.error ? `Error: ${upd.error}` : (upd.status_detail || 'Ready');
+    foot.style.color = upd.error ? '#fda4af' : '';
+  }
+}
+
+export async function checkUpdatesNow() {
+  const btn = document.getElementById('btn-upd-check');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Checking...';
+  }
+  const snap = await apiPost('/api/update/check', {});
+  if (snap && snap.update) {
+    if (snap.update.error) showToast(snap.update.error, 'err', 2600);
+    else if (snap.update.update_available) showToast(`Update v${snap.update.latest_version} available!`, 'ok', 2600);
+    else showToast(`JackTrace v${snap.update.current_version} is up to date`, 'info', 2200);
+  }
+}
+
+export function installUpdateNow() {
+  const upd = (S.latestSnap && S.latestSnap.update) || {};
+  if (!upd.update_available || !upd.latest_version) return;
+  const isLive = upd.install_mode === 'live_usb';
+  const msg = isLive
+    ? `Download and install v${upd.latest_version} into RAM?\n\nNote: On Live USB, this update only lasts until reboot. Flash the latest Live ISO for permanent updates.`
+    : `Download, verify SHA-256 checksum, and install JackTrace v${upd.latest_version}?\n\nYour audit logs and settings in data/ will be preserved. The service will restart automatically.`;
+  openConfirmModal({
+    title: `INSTALL JACKTRACE v${upd.latest_version}`,
+    message: msg,
+    confirmText: `Install v${upd.latest_version}`,
+    danger: false,
+    onConfirm: async () => {
+      const snap = await apiPost('/api/update/install', { allow_ephemeral_live: isLive });
+      if (snap && snap.update) renderUpdatePane(snap.update);
+    }
+  });
+}
+
+export function rollbackUpdateNow() {
+  const upd = (S.latestSnap && S.latestSnap.update) || {};
+  if (!upd.rollback_available) return;
+  const ver = upd.rollback_version ? `v${upd.rollback_version}` : 'previous backup';
+  openConfirmModal({
+    title: 'ROLLBACK JACKTRACE',
+    message: `Restore JackTrace to ${ver} from the local backup and restart? Your data/ directory will not be modified.`,
+    confirmText: `Restore ${ver}`,
+    danger: true,
+    onConfirm: async () => {
+      const snap = await apiPost('/api/update/rollback', {});
+      if (snap && snap.update) renderUpdatePane(snap.update);
+    }
+  });
+}
+
+export function toggleAutoUpdateCheck() {
+  const cur = Boolean(S.latestSnap && S.latestSnap.update && S.latestSnap.update.auto_check);
+  apiPost('/api/update/config', { auto_check: !cur });
+}
+
+export function toggleUpdatePrereleases() {
+  const cur = Boolean(S.latestSnap && S.latestSnap.update && S.latestSnap.update.include_prereleases);
+  apiPost('/api/update/config', { include_prereleases: !cur });
 }
 
 export function openAuditFromTap() {

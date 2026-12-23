@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Optional, Tuple, Union
 
 from .models import PlatformCapabilities, SystemHealthState
+from .version import APP_VERSION
 
 DEFAULT_CMDLINE_PATH = Path("/boot/firmware/cmdline.txt")
 DSI_ROTATE_TOKEN = "video=DSI-1:800x480M@60,rotate=180"
@@ -428,6 +429,7 @@ def read_system_health(
 
     return SystemHealthState(
         hostname=hostname,
+        app_version=APP_VERSION,
         cpu_temp_c=cpu_temp,
         uptime_str=uptime_str,
         backlight_pct=backlight_pct,
@@ -528,6 +530,7 @@ def build_diagnostics_bundle_zip(
 
         sys_lines = [
             f"Generated: {ts}",
+            f"JackTrace Version: {APP_VERSION}",
             f"Hostname: {socket.gethostname()}",
             f"Platform: {platform.platform()}",
             f"Architecture: {platform.machine()}",

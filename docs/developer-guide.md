@@ -24,6 +24,7 @@ This document is for contributors, integrators, and power users who want to unde
 | `app/wifi_survey.py`, `app/wifi_client.py` | `iw` 2.4/5/6 GHz survey + 60-sample Signal Walk Meter, and `nmcli` Wi-Fi client manager |
 | `app/audit.py`, `app/sync_client.py`, `app/printer.py` | SQLite WAL wall-drop logger, baseline capture & drift checks, QR portal, formula-sanitized CSV + `fpdf2` PDF + JSON exports, Webhook/NetBox offline retry queue, and BlueZ RFCOMM thermal printer (`58 mm` ESC/POS & Orgbro X3 raster) |
 | `app/net_config.py`, `app/dot1x.py`, `app/nic_tap.py`, `app/serial_console.py`, `app/system_ctrl.py` | Non-persistent wired Static IPv4 & DHCP renew, ephemeral wired 802.1X PEAP/TTLS tester, Multi-NIC + `br0` Inline Tap, `pyserial` WebSocket Switch Console, and DSI/Wayland/OverlayFS/power/diag-zip controls |
+| `app/version.py`, `app/updater.py` | Single-source `APP_VERSION`, strict SemVer parsing/comparison (filtering out `os-*` ISO tags), periodic ETag-cached GitHub Release checker, SHA-256 verification, safe tarball extraction, staged install with smoke test + automatic rollback |
 | `app/pentest_mode.py`, `app/pentest_recon.py`, `app/pentest_sniffer.py`, `app/pentest_nac.py`, `app/pentest_wifi.py`, `app/tailcat_mgr.py` | Pentest Mode authorization gate, bounded `nmap`/TLS/SNMP recon, passive exposure & redacted cleartext analyzer, safe MAC clone/spoof with permanent MAC recovery, USB Wi-Fi rogue AP watch, and Tailcat tunnel manager |
 
 ### Frontend (`static/`)
@@ -62,6 +63,8 @@ Runtime configuration and logs are stored in `data/` (ignored by Git):
 - `data/vlan_settings.json` — Custom 802.1Q VLAN Trunk Prober presets
 - `data/snmp_settings.json` — Saved SNMPv2c/v3 settings (server-side only)
 - `data/original_macs.json` — Permanent hardware MAC addresses stored prior to any MAC spoofing for guaranteed recovery
+- `data/update_settings.json` — OTA updater preferences (`auto_check`, `include_prereleases`, `check_interval_hours`), cached GitHub `ETag`, and last-seen release metadata
+- `data/.rollback_backup/` — Previous managed application snapshot retained for one-tap manual or automatic rollback
 
 ---
 
@@ -80,6 +83,7 @@ Runtime configuration and logs are stored in `data/` (ignored by Git):
 | `NETTESTER_POLL_SEC` | `2.0` | Background link/LLDP/PHY poll interval (seconds) |
 | `NETTESTER_BLINK_MAX_SEC` | `180` | Auto-stop safety timeout for LED Port Blinker (seconds) |
 | `NETTESTER_TDR_TICKS_PER_M` | `97.4` | Base Broadcom ECD raw ticks per meter at `69%` NVP (`Cat5e`) |
+| `NETTESTER_UPDATE_REPO` | `R-j-walker/jacktrace` | Override GitHub `owner/repo` slug used by the OTA update checker |
 
 ---
 
@@ -97,6 +101,7 @@ Runtime configuration and logs are stored in `data/` (ignored by Git):
 | **Security & Forensics** | `POST /api/security/probe`, `POST /api/audit/pcap/start`, `POST /api/audit/pcap/stop`, `GET /api/audit/latest.pcap`, `POST /api/sniffer/clear-exposure` |
 | **Audit, Baselines, Sync & BT Printer** | `POST /api/audit/save`, `DELETE /api/audit/port/{row_id}`, `POST /api/audit/port/{row_id}/notes`, `POST /api/audit/baseline/capture`, `DELETE /api/audit/baseline`, `POST /api/audit/job`, `POST /api/audit/job/switch`, `DELETE /api/audit/job/{job_name}`, `GET /api/audit/job/profile`, `POST /api/audit/job/profile`, `POST /api/audit/prefix`, `GET /api/audit/report.pdf`, `GET /api/audit/report.csv`, `GET /api/audit/report.json`, `POST /api/audit/hotspot`, `POST /api/sync/config`, `POST /api/sync/test-netbox`, `POST /api/sync/push-job`, `POST /api/sync/flush`, `POST /api/sync/queue/clear`, `POST /api/printer/scan`, `POST /api/printer/select`, `POST /api/printer/print-live`, `POST /api/printer/print-port/{row_id}` |
 | **Network, 802.1X, Multi-NIC & System** | `POST /api/net/ipv4/static`, `POST /api/net/ipv4/dhcp`, `POST /api/net/dhcp-renew`, `POST /api/dot1x/start`, `POST /api/dot1x/stop`, `GET /api/nics/list`, `POST /api/nics/select`, `POST /api/tap/toggle`, `POST /api/system/backlight`, `POST /api/system/orientation`, `POST /api/system/overlayfs`, `POST /api/system/power`, `GET /api/system/diag.zip` |
+| **OTA Software Updates** | `GET /api/update/status`, `POST /api/update/check`, `POST /api/update/config`, `POST /api/update/install`, `POST /api/update/rollback` |
 | **Authorized Pentest Mode** *(requires `enable=true`)* | `GET /api/pentest/status`, `POST /api/pentest/mode`, `POST /api/pentest/preflight`, `POST /api/pentest/recon/start`, `POST /api/pentest/recon/stop`, `POST /api/pentest/recon/clear`, `POST /api/pentest/mac/spoof`, `POST /api/pentest/mac/restore`, `POST /api/pentest/wifi/watch` |
 | **Tailcat Remote Access** | `GET /api/tailcat/status`, `POST /api/tailcat/start`, `POST /api/tailcat/stop`, `POST /api/tailcat/webhook` |
 
@@ -118,3 +123,33 @@ The repository includes **153 automated tests** across 26 test modules in `tests
 ```bash
 python -m pytest -v
 ```
+
+---
+
+## 7. Publishing New Releases & OTA Updates
+
+JackTrace devices periodically check **GitHub Releases** for newer Semantic Version (`vX.Y.Z`) application releases. Live USB ISO releases (`os-latest`, `os-v*`) remain separate in `.github/workflows/build-iso.yml` and are automatically ignored by the in-app updater.
+
+### Publishing a Release
+1. Bump `APP_VERSION` in `app/version.py` (for example, `"2.2.0"` or `"2.2.0-rc.1"` for a beta pre-release) and commit/push to `main`.
+2. Trigger `.github/workflows/release.yml` using either method:
+   - **Option A — GitHub Web UI (easiest):** Open **Actions → Publish JackTrace Release → Run workflow**, enter the version (without leading `v`, e.g. `2.2.0`), optionally add custom release notes and toggle **prerelease**, then click **Run workflow**.
+   - **Option B — Git Tag:**
+     ```bash
+     git tag -a v2.2.0 -m "JackTrace v2.2.0"
+     git push origin v2.2.0
+     ```
+3. GitHub Actions automatically runs `pytest`, verifies `app/version.py` matches the release version, packages `jacktrace-v<VERSION>.tar.gz` + `jacktrace-v<VERSION>.tar.gz.sha256`, and publishes the GitHub Release with auto-generated release notes.
+
+### How Devices Update Safely
+- Devices poll `GET /repos/<owner>/<repo>/releases?per_page=20` every **6 hours** using `If-None-Match` ETags (`304 Not Modified` costs zero rate limit and fails quietly when offline).
+- When a newer version is available, a topbar pill (`⬆ vX.Y.Z`) and badge on `SYS → UPDATE` appear with the Markdown release notes.
+- During installation, the updater:
+  1. Enforces an HTTPS GitHub host allowlist and a `100 MB` size cap.
+  2. Verifies the downloaded archive against `.sha256` before extracting.
+  3. Rejects symlinks, device nodes, absolute paths, and `..` traversal while extracting to `data/.update_staging/`.
+  4. Runs `py_compile` across staged `app/*.py` and installs updated `requirements.txt` packages only if changed (before touching live files).
+  5. Backs up the existing managed files to `data/.rollback_backup/` without touching `data/` or `.venv/`, installs the update, and runs an import smoke test (`import app.main, app.version`).
+  6. Automatically rolls back if the smoke test fails; otherwise triggers `systemctl restart --no-block pi-nettester.service` and reloads the UI.
+- **Read-Only Root (OverlayFS)** on Raspberry Pi blocks installs until disabled and rebooted; **Live USB** warns that in-app installs are RAM-only until reboot.
+- Devices running versions older than `v2.1.0` need one final manual pull/SSH push to bootstrap the updater.

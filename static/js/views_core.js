@@ -12,8 +12,8 @@ import {
   getChartTheme,
   fmtDistance,
   toggleCableUnit,
-} from './state.js?v=6.5';
-import { openTouchKeyboard } from './keyboard.js?v=6.5';
+} from './state.js?v=6.6';
+import { openTouchKeyboard } from './keyboard.js?v=6.6';
 
 export { toggleCableUnit };
 

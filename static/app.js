@@ -1,6 +1,6 @@
 // JackTrace ES Module Entrypoint & Global Coordinator
 
-import { S, H, applyThemeMode, toggleThemeMode, acceptConfirmModal, closeConfirmModal } from './js/state.js?v=6.5';
+import { S, H, applyThemeMode, toggleThemeMode, acceptConfirmModal, closeConfirmModal } from './js/state.js?v=6.6';
 import {
   toggleKbVirtualKeys,
   closeTouchKeyboard,
@@ -19,7 +19,7 @@ import {
   renderCmdPaletteResults,
   runCmdPaletteIdx,
   onCmdPaletteKey,
-} from './js/keyboard.js?v=6.5';
+} from './js/keyboard.js?v=6.6';
 import {
   drillAutoTestStep,
   openLiveFaultAction,
@@ -44,7 +44,7 @@ import {
   openCustomNvp,
   toggleCableUnit,
   selectFaceplatePort,
-} from './js/views_core.js?v=6.5';
+} from './js/views_core.js?v=6.6';
 import {
   renderPingCanvas,
   renderBurnInCanvas,
@@ -135,7 +135,7 @@ import {
   openWifiSearch,
   clearWifiSearch,
   cycleWifiSort,
-} from './js/views_diag.js?v=6.5';
+} from './js/views_diag.js?v=6.6';
 import {
   openAuthPinModal,
   submitAuthPin,
@@ -226,6 +226,14 @@ import {
   openSysNicsTab,
   openSysNetCalTab,
   openSysRemoteTab,
+  openSysUpdateTab,
+  renderUpdatePane,
+  startUpdateRestartPoller,
+  checkUpdatesNow,
+  installUpdateNow,
+  rollbackUpdateNow,
+  toggleAutoUpdateCheck,
+  toggleUpdatePrereleases,
   openAuditFromTap,
   setBacklight,
   powerAction,
@@ -248,7 +256,7 @@ import {
   auditSheetPrint,
   auditSheetEditNotes,
   auditSheetDelete,
-} from './js/views_audit_sys.js?v=6.5';
+} from './js/views_audit_sys.js?v=6.6';
 import {
   applyPentestTheme,
   onModePillClick,
@@ -296,7 +304,7 @@ import {
   serialClearTerm,
   openSerialKeyboard,
   serialDownloadLog,
-} from './js/views_pentest_serial.js?v=6.5';
+} from './js/views_pentest_serial.js?v=6.6';
 
 export function toggleToolsDrawer() {
   const d = document.getElementById('tools-drawer');
@@ -454,6 +462,7 @@ export function renderActiveView(s) {
     else if (S.sysTab === 'netcal') renderSysNetCalPane(s);
     else if (S.sysTab === 'nics') renderNicsPane(s.hw_nics || {}, s.link || {});
     else if (S.sysTab === 'remote') renderTailcatUI(s);
+    else if (S.sysTab === 'update') renderUpdatePane(s.update || {});
   }
 }
 
@@ -509,7 +518,8 @@ export function renderSnapshot(s) {
       }
     }
 
-    document.getElementById('sys-host').textContent = `${s.system.hostname} • ${s.system.uptime_str}`;
+    const verTag = s.system.app_version ? `v${s.system.app_version} • ` : '';
+    document.getElementById('sys-host').textContent = `${s.system.hostname} • ${verTag}${s.system.uptime_str}`;
     document.getElementById('sys-temp').textContent = s.system.cpu_temp_c !== null ? `${s.system.cpu_temp_c} °C` : '—';
     const sysWlanIfEl = document.getElementById('sys-wlan-iface');
     if (sysWlanIfEl) sysWlanIfEl.textContent = sysWifiIf;
@@ -549,6 +559,21 @@ export function renderSnapshot(s) {
         optsLbl.textContent = 'Security & Testing Mode';
       }
     }
+  }
+
+  const upd = s.update || {};
+  const pillUpd = document.getElementById('pill-update');
+  if (pillUpd) {
+    const showUpd = Boolean(upd.update_available && upd.latest_version);
+    pillUpd.classList.toggle('hidden', !showUpd);
+    if (showUpd) pillUpd.textContent = `⬆ v${upd.latest_version}`;
+  }
+  const sysTabUpd = document.getElementById('systab-update');
+  if (sysTabUpd) sysTabUpd.classList.toggle('has-update', Boolean(upd.update_available));
+  const railSys = document.getElementById('rail-sys');
+  if (railSys) railSys.classList.toggle('has-update', Boolean(upd.update_available));
+  if (upd.stage === 'restarting') {
+    startUpdateRestartPoller(upd.status_detail || 'Restarting JackTrace...');
   }
 
   const drawer = document.getElementById('json-drawer');
@@ -848,6 +873,12 @@ const ACTIONS = Object.assign(window, {
   openSysNicsTab,
   openSysNetCalTab,
   openSysRemoteTab,
+  openSysUpdateTab,
+  checkUpdatesNow,
+  installUpdateNow,
+  rollbackUpdateNow,
+  toggleAutoUpdateCheck,
+  toggleUpdatePrereleases,
   openAuditFromTap,
   scanWifiClientNow,
   joinClientSavedIdx,

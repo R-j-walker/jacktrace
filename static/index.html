@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>JackTrace — Field Network Analyzer</title>
-  <link rel="stylesheet" href="/static/style.css?v=6.5">
+  <link rel="stylesheet" href="/static/style.css?v=6.6">
 </head>
 <body>
   <div class="bench-shell">
@@ -147,6 +147,7 @@
             </button>
             <span class="pill pill-bat hidden" id="pill-bat" title="Battery Status"></span>
             <button class="pill pill-btn pill-theme" id="pill-theme" data-action="toggleThemeMode" title="Switch to Sunlight High-Contrast Theme">☀</button>
+            <button class="pill pill-btn pill-update hidden" id="pill-update" data-action="openSysUpdateTab" title="Software Update Available — Tap to Review &amp; Install">⬆ UPDATE</button>
             <button class="pill pill-btn pill-temp" data-action="toggleSysModal" title="System, Wi-Fi, IP &amp; Calibration">
               <span id="pill-temp">SYS</span>
             </button>
@@ -2046,11 +2047,12 @@
             <button class="mini-btn" data-action="toggleSysModal">✕ Close</button>
           </div>
           <div class="sys-tabs" style="height:28px;">
-            <button class="diag-tab active" id="systab-general" data-action="setSysTab" data-arg="general">DISPLAY &amp; POWER</button>
+            <button class="diag-tab active" id="systab-general" data-action="setSysTab" data-arg="general">SYSTEM</button>
             <button class="diag-tab" id="systab-wifi" data-action="setSysTab" data-arg="wifi">WI-FI</button>
             <button class="diag-tab" id="systab-netcal" data-action="setSysTab" data-arg="netcal">IP &amp; CAL</button>
-            <button class="diag-tab" id="systab-nics" data-action="setSysTab" data-arg="nics">NICs &amp; TAP</button>
+            <button class="diag-tab" id="systab-nics" data-action="setSysTab" data-arg="nics">NICs</button>
             <button class="diag-tab" id="systab-remote" data-action="setSysTab" data-arg="remote">REMOTE</button>
+            <button class="diag-tab" id="systab-update" data-action="setSysTab" data-arg="update">UPDATE</button>
           </div>
 
           <div id="sys-pane-general" style="display:flex;flex-direction:column;gap:8px;">
@@ -2260,6 +2262,44 @@
             </div>
             <div class="audit-foot hidden" id="tc-error-lbl" style="color:#fda4af;"></div>
           </div>
+
+          <div id="sys-pane-update" class="hidden" style="display:flex;flex-direction:column;gap:7px;">
+            <div class="upd-bar">
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-size:12px;font-weight:800;" id="upd-cur-ver">Installed v—</span>
+                  <span class="tile-stat" id="upd-latest-badge">Not Checked</span>
+                  <span class="upd-mode-chip" id="upd-mode-badge">demo</span>
+                </div>
+                <div class="upd-sub" id="upd-last-check">GitHub Releases • Never checked</div>
+              </div>
+              <button class="mini-btn" id="btn-upd-check" data-action="checkUpdatesNow">↻ Check Now</button>
+            </div>
+
+            <div class="banner-card warn hidden" id="upd-banner" style="padding:5px 8px;">
+              <div class="banner-sub" id="upd-banner-txt" style="white-space:normal;line-height:1.35;"></div>
+            </div>
+
+            <div class="upd-progress-wrap hidden" id="upd-progress-wrap">
+              <div class="upd-progress-track">
+                <div class="upd-progress-fill" id="upd-progress-fill" style="width:0%"></div>
+              </div>
+              <div class="upd-progress-txt" id="upd-progress-txt">Preparing...</div>
+            </div>
+
+            <div class="upd-actions">
+              <button class="sys-btn upd-install-btn" id="btn-upd-install" data-action="installUpdateNow" disabled>⬇ Install Update</button>
+              <button class="mini-btn" id="btn-upd-auto" data-action="toggleAutoUpdateCheck">Auto-Check: ON</button>
+              <button class="mini-btn" id="btn-upd-pre" data-action="toggleUpdatePrereleases">Pre-releases: OFF</button>
+              <button class="mini-btn hidden" id="btn-upd-rollback" data-action="rollbackUpdateNow">↩ Rollback</button>
+            </div>
+
+            <div class="upd-notes-wrap">
+              <div class="upd-notes-hdr" id="upd-notes-hdr">Release Notes</div>
+              <div class="upd-notes-body" id="upd-notes-body">Tap <b>Check Now</b> to check GitHub Releases for a newer version of JackTrace.</div>
+            </div>
+            <div class="audit-foot" id="upd-status-foot">Ready</div>
+          </div>
         </div>
       </div>
 
@@ -2442,6 +2482,20 @@
       </div>
 
       <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+      <!-- SOFTWARE UPDATE RESTART OVERLAY -->
+      <div class="sys-modal hidden" id="update-restart-modal" style="z-index:70;">
+        <div class="sys-dialog confirm-dialog" style="width:390px;text-align:center;gap:10px;">
+          <div style="font-size:15px;font-weight:900;color:var(--accent-bright);letter-spacing:0.6px;">⬆ RESTARTING JACKTRACE</div>
+          <div style="font-size:11.5px;color:var(--text-soft);line-height:1.45;" id="upd-restart-msg">
+            Update installed. Restarting service and reloading automatically...
+          </div>
+          <div class="upd-progress-track">
+            <div class="upd-progress-fill upd-indeterminate" style="width:100%"></div>
+          </div>
+          <div class="stat-micro" id="upd-restart-elapsed">Waiting for server to come back online...</div>
+        </div>
+      </div>
     </main>
 
     <!-- Bench Controls Bar (Hidden automatically on 800x480 touchscreen or ?kiosk=1) -->
@@ -2481,6 +2535,6 @@
     <pre class="json-drawer hidden" id="json-drawer"></pre>
   </div>
 
-  <script type="module" src="/static/app.js?v=6.5"></script>
+  <script type="module" src="/static/app.js?v=6.6"></script>
 </body>
 </html>

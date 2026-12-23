@@ -1,6 +1,8 @@
 from typing import ClassVar, List, Optional
 from pydantic import BaseModel, Field
 
+from .version import APP_VERSION, DEFAULT_GITHUB_REPO
+
 
 class PhysicalPanelLocation(BaseModel):
     port_number: Optional[int] = None
@@ -184,6 +186,7 @@ class PlatformCapabilities(BaseModel):
 
 class SystemHealthState(BaseModel):
     hostname: str = "jacktrace"
+    app_version: str = APP_VERSION
     cpu_temp_c: Optional[float] = None
     uptime_str: str = "—"
     backlight_pct: Optional[int] = None
@@ -1083,6 +1086,35 @@ class SerialConsoleState(BaseModel):
     recent_output: str = ""
 
 
+class UpdateState(BaseModel):
+    current_version: str = APP_VERSION
+    repo: str = DEFAULT_GITHUB_REPO
+    install_mode: str = "demo"  # "systemd" | "overlayfs_ro" | "live_usb" | "demo" | "local_dev"
+    can_install: bool = False
+    install_block_reason: str = ""
+    auto_check: bool = True
+    include_prereleases: bool = False
+    check_interval_hours: int = 6
+    stage: str = "idle"  # "idle" | "checking" | "downloading" | "verifying" | "extracting" | "dependencies" | "installing" | "restarting" | "error"
+    busy: bool = False
+    progress_pct: int = 0
+    status_detail: str = "Ready"
+    error: str = ""
+    last_checked_at: Optional[str] = None
+    update_available: bool = False
+    latest_version: str = ""
+    latest_tag: str = ""
+    is_prerelease: bool = False
+    release_title: str = ""
+    release_notes: str = ""
+    published_at: Optional[str] = None
+    release_url: str = ""
+    asset_name: str = ""
+    asset_size_bytes: int = 0
+    rollback_available: bool = False
+    rollback_version: str = ""
+
+
 class TesterSnapshot(BaseModel):
     __test__: ClassVar[bool] = False
     timestamp: str
@@ -1120,3 +1152,4 @@ class TesterSnapshot(BaseModel):
     baseline_diff: BaselineDiffState = Field(default_factory=BaselineDiffState)
     burnin: BurnInState = Field(default_factory=BurnInState)
     services: ServiceBrowserState = Field(default_factory=ServiceBrowserState)
+    update: UpdateState = Field(default_factory=UpdateState)

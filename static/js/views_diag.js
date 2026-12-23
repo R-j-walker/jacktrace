@@ -16,8 +16,8 @@ import {
   WIFI_PALETTE,
   signalColor,
   signalQualityLabel,
-} from './state.js?v=6.5';
-import { openTouchKeyboard } from './keyboard.js?v=6.5';
+} from './state.js?v=6.6';
+import { openTouchKeyboard } from './keyboard.js?v=6.6';
 
 export function resolvedGateway(s) {
   if (s && s.l3 && s.l3.gateway_ip && s.l3.gateway_ip !== '—') return s.l3.gateway_ip;

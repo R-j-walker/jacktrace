@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from ..deps import get_runtime
-from ..models import L3Connectivity, NetworkHardwareState, TesterSnapshot
+from ..models import L3Connectivity, NetworkHardwareState, TesterSnapshot, UpdateState
 from ..net_config import validate_wired_iface
 from ..nic_tap import validate_eth_iface
 from ..schemas import (
@@ -17,6 +17,8 @@ from ..schemas import (
     PowerRequest,
     StaticIpRequest,
     TapToggleRequest,
+    UpdateConfigRequest,
+    UpdateInstallRequest,
 )
 from ..sniffer import PassiveL2Sniffer
 from ..system_ctrl import (
@@ -250,6 +252,100 @@ async def api_dot1x_start(req: Dot1xStartRequest, rt=Depends(get_runtime)):
 @router.post("/api/dot1x/stop", response_model=TesterSnapshot)
 async def api_dot1x_stop(rt=Depends(get_runtime)):
     await rt.dot1x_mgr.stop_test()
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.get("/api/update/status", response_model=UpdateState)
+async def api_update_status(rt=Depends(get_runtime)):
+    return rt.update_mgr.snapshot(
+        demo_mode=rt.demo_mode,
+        overlayfs_active=bool(rt.latest_snapshot.system.overlayfs_active),
+    )
+
+
+@router.post("/api/update/check", response_model=TesterSnapshot)
+async def api_update_check(rt=Depends(get_runtime)):
+    await rt.update_mgr.check_for_updates(force=True)
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/update/config", response_model=TesterSnapshot)
+async def api_update_config(req: UpdateConfigRequest, rt=Depends(get_runtime)):
+    rt.update_mgr.update_config(
+        auto_check=req.auto_check,
+        include_prereleases=req.include_prereleases,
+        check_interval_hours=req.check_interval_hours,
+    )
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/update/install", response_model=TesterSnapshot)
+async def api_update_install(req: UpdateInstallRequest, rt=Depends(get_runtime)):
+    if rt.nic_tap.tap.active:
+        raise HTTPException(status_code=409, detail="Stop Dual-NIC Inline Tap before installing an update")
+    if rt.burnin.state.running:
+        raise HTTPException(status_code=409, detail="Stop active Burn-In test before installing an update")
+    if rt.update_mgr.is_busy:
+        raise HTTPException(status_code=409, detail="An update operation is already in progress")
+
+    overlay_active = bool(rt.latest_snapshot.system.overlayfs_active)
+    cur = rt.update_mgr.snapshot(demo_mode=rt.demo_mode, overlayfs_active=overlay_active)
+    if not cur.can_install:
+        raise HTTPException(
+            status_code=400,
+            detail=cur.install_block_reason or "In-app install is not available in this environment",
+        )
+    if cur.install_mode == "live_usb" and not req.allow_ephemeral_live:
+        raise HTTPException(
+            status_code=400,
+            detail="Confirm ephemeral RAM-only update on Live USB before installing",
+        )
+    if not cur.update_available:
+        raise HTTPException(status_code=400, detail="No newer release is currently available")
+
+    asyncio.create_task(
+        rt.update_mgr.install_update(
+            demo_mode=rt.demo_mode,
+            overlayfs_active=overlay_active,
+            allow_ephemeral_live=req.allow_ephemeral_live,
+        )
+    )
+    snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/update/rollback", response_model=TesterSnapshot)
+async def api_update_rollback(rt=Depends(get_runtime)):
+    if rt.nic_tap.tap.active:
+        raise HTTPException(status_code=409, detail="Stop Dual-NIC Inline Tap before rolling back")
+    if rt.burnin.state.running:
+        raise HTTPException(status_code=409, detail="Stop active Burn-In test before rolling back")
+    if rt.update_mgr.is_busy:
+        raise HTTPException(status_code=409, detail="An update operation is already in progress")
+
+    overlay_active = bool(rt.latest_snapshot.system.overlayfs_active)
+    cur = rt.update_mgr.snapshot(demo_mode=rt.demo_mode, overlayfs_active=overlay_active)
+    if not cur.can_install:
+        raise HTTPException(
+            status_code=400,
+            detail=cur.install_block_reason or "Rollback is not available in this environment",
+        )
+    if not cur.rollback_available:
+        raise HTTPException(status_code=400, detail="No rollback backup available")
+
+    asyncio.create_task(
+        rt.update_mgr.rollback_update(
+            demo_mode=rt.demo_mode,
+            overlayfs_active=overlay_active,
+        )
+    )
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
     return snap

@@ -249,3 +249,13 @@ class BurnInStartRequest(BaseModel):
 
 class BurnInMarkerRequest(BaseModel):
     label: str = ""
+
+
+class UpdateConfigRequest(BaseModel):
+    auto_check: Optional[bool] = None
+    include_prereleases: Optional[bool] = None
+    check_interval_hours: Optional[int] = None
+
+
+class UpdateInstallRequest(BaseModel):
+    allow_ephemeral_live: bool = False

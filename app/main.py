@@ -69,6 +69,8 @@ from .sync_client import SyncManager  # noqa: E402
 from .system_ctrl import read_dsi_flipped, read_system_health  # noqa: E402
 from .tailcat_mgr import TailcatManager  # noqa: E402
 from .tdr import load_tdr_calibration, run_hardware_tdr_sync, save_tdr_calibration, synthesize_wiremap_verdict  # noqa: E402
+from .updater import UpdateManager  # noqa: E402
+from .version import APP_VERSION  # noqa: E402
 from .vlan_probe import VlanTrunkProber  # noqa: E402
 from .wifi_client import WifiClientManager  # noqa: E402
 from .wifi_survey import WifiSurveyManager  # noqa: E402
@@ -143,6 +145,7 @@ class TesterRuntime:
         self.mac_mgr = MacSpoofManager(on_change=self.trigger_push)
         self.wifi_audit_mgr = WifiAuditManager(on_change=self.trigger_push)
         self.serial_mgr = SerialConsoleManager(on_change=self.trigger_push)
+        self.update_mgr = UpdateManager(BASE_DIR, DATA_DIR, on_change=self.trigger_push, current_version=APP_VERSION)
         self._last_nic_poll_ts: float = 0.0
         self._cached_hw_nics: NetworkHardwareState = self.nic_tap.build_state(
             self.iface, demo_mode=self.demo_mode
@@ -229,6 +232,7 @@ class TesterRuntime:
         self.latest_snapshot.baseline_diff = evaluate_baseline_diff(
             self.latest_snapshot, audit_init.baseline
         )
+        self.latest_snapshot.update = self.update_mgr.snapshot(self.demo_mode, sys_init.overlayfs_active)
 
     def build_pentest_state(
         self,
@@ -438,6 +442,7 @@ class TesterRuntime:
             snap.serial = serial_state
             snap.burnin = burnin_state
             snap.services = services_state
+            snap.update = self.update_mgr.snapshot(True, sys_state.overlayfs_active)
             snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
             self.latest_snapshot = snap
             return snap
@@ -475,6 +480,7 @@ class TesterRuntime:
                     "serial": serial_state,
                     "burnin": burnin_state,
                     "services": services_state,
+                    "update": self.update_mgr.snapshot(False, sys_state.overlayfs_active),
                 }
             )
             frozen.baseline_diff = evaluate_baseline_diff(frozen, audit_state.baseline)
@@ -600,6 +606,7 @@ class TesterRuntime:
                 serial=serial_state,
                 burnin=burnin_state,
                 services=services_state,
+                update=self.update_mgr.snapshot(False, sys_state.overlayfs_active),
             )
             snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
             self.latest_snapshot = snap
@@ -719,6 +726,7 @@ class TesterRuntime:
             serial=serial_state,
             burnin=burnin_state,
             services=services_state,
+            update=self.update_mgr.snapshot(False, sys_state.overlayfs_active),
         )
         snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
 
@@ -937,13 +945,15 @@ async def lifespan(_app: FastAPI):
 
     worker_task = asyncio.create_task(poll_worker())
     sync_task = asyncio.create_task(sync_retry_worker())
+    update_task = asyncio.create_task(runtime.update_mgr.run_auto_check_loop(stop_flag))
     try:
         yield
     finally:
         stop_flag.set()
         worker_task.cancel()
         sync_task.cancel()
-        await asyncio.gather(worker_task, sync_task, return_exceptions=True)
+        update_task.cancel()
+        await asyncio.gather(worker_task, sync_task, update_task, return_exceptions=True)
         await runtime.blinker.stop(demo_mode=runtime.demo_mode)
         await runtime.dot1x_mgr.stop_test()
         await runtime.recon_mgr.stop()
@@ -960,8 +970,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="JackTrace Network Tester (v2.0 M4)",
-    version="2.0.4",
+    title="JackTrace Network Tester",
+    version=APP_VERSION,
     lifespan=lifespan,
 )
 
@@ -974,7 +984,11 @@ async def lan_auth_middleware(request: Request, call_next):
     )
     if denied is not None:
         return denied
-    return await call_next(request)
+    response = await call_next(request)
+    path = request.url.path
+    if path in ("/", "/mobile") or path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 if STATIC_DIR.is_dir():

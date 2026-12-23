@@ -2321,7 +2321,7 @@ body.app-mode .json-drawer {
 }
 .sys-tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 5px;
   height: 28px;
   flex-shrink: 0;
@@ -2652,6 +2652,212 @@ body.app-mode .json-drawer {
   background: #0f2933;
   border-color: #0284c7;
   color: #7dd3fc;
+}
+
+.pill-update {
+  background: #2b2108;
+  border-color: #f59e0b;
+  color: #fde68a;
+  font-weight: 800;
+}
+.diag-tab.has-update::after,
+.rail-btn.has-update::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.rail-btn.has-update {
+  position: relative;
+}
+.rail-btn.has-update::after {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  margin-left: 0;
+}
+
+.upd-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #1d2027;
+  border: 1px solid #2e323c;
+  border-radius: 5px;
+  padding: 7px 9px;
+}
+.upd-sub {
+  font-size: 9.5px;
+  color: #9ca3af;
+  margin-top: 2px;
+}
+.upd-mode-chip {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #252830;
+  border: 1px solid #3a3f4b;
+  color: #cbd5e1;
+  text-transform: uppercase;
+}
+.upd-badge-avail {
+  background: #2b2108;
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+.upd-badge-ok {
+  background: #0d2b1a;
+  border-color: #22c55e;
+  color: #86efac;
+}
+.upd-banner-err {
+  background: #2b1318 !important;
+  border-color: #ef4444 !important;
+}
+.upd-banner-err .banner-sub {
+  color: #fecaca !important;
+}
+.upd-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.upd-progress-track {
+  width: 100%;
+  height: 7px;
+  background: #252830;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid #343844;
+}
+.upd-progress-fill {
+  height: 100%;
+  background: #f59e0b;
+  transition: width 0.25s ease;
+}
+.upd-indeterminate {
+  animation: upd-pulse 1.2s ease-in-out infinite;
+}
+@keyframes upd-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+.upd-progress-txt {
+  font-size: 10px;
+  color: #fcd34d;
+  font-weight: 700;
+}
+.upd-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.upd-install-btn {
+  flex: 1.4;
+  padding: 6px 10px;
+  font-size: 11px;
+}
+.upd-notes-wrap {
+  display: flex;
+  flex-direction: column;
+  background: #121418;
+  border: 1px solid #2b2e36;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.upd-notes-hdr {
+  font-size: 10px;
+  font-weight: 800;
+  color: #d4d4d8;
+  background: #1a1d24;
+  border-bottom: 1px solid #2b2e36;
+  padding: 4px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.upd-notes-body {
+  padding: 7px 9px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+  max-height: 170px;
+  overflow-y: auto;
+}
+body.app-mode .upd-notes-body {
+  max-height: 260px;
+}
+.upd-md-h {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fbbf24;
+  margin: 5px 0 2px;
+}
+.upd-md-h:first-child { margin-top: 0; }
+.upd-md-p { margin: 0 0 4px; }
+.upd-md-list { margin: 2px 0 5px 16px; padding: 0; }
+.upd-md-list li { margin-bottom: 2px; }
+.upd-notes-body code {
+  background: #222630;
+  border: 1px solid #333845;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  color: #fde68a;
+}
+
+body.sunlight-mode .pill-update {
+  background: #fef3c7;
+  border-color: #b45309;
+  color: #78350f;
+}
+body.sunlight-mode .upd-bar,
+body.sunlight-mode .upd-notes-hdr {
+  background: #eceef2;
+  border-color: #b8bec8;
+  color: #111214;
+}
+body.sunlight-mode .upd-notes-wrap {
+  background: #ffffff;
+  border-color: #b8bec8;
+}
+body.sunlight-mode .upd-notes-body,
+body.sunlight-mode .upd-sub {
+  color: #1e293b;
+}
+body.sunlight-mode .upd-mode-chip {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+body.sunlight-mode .upd-md-h { color: #b45309; }
+body.sunlight-mode .upd-notes-body code {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #9a3412;
+}
+body.sunlight-mode .upd-badge-avail {
+  background: #fef3c7;
+  border-color: #b45309;
+  color: #78350f;
+}
+body.sunlight-mode .upd-badge-ok {
+  background: #dcfce7;
+  border-color: #15803d;
+  color: #14532d;
+}
+body.pentest-mode .pill-update {
+  background: #2b1519;
+  border-color: #f59e0b;
+  color: #fde68a;
 }
 
 .info-card.live-inspector,
