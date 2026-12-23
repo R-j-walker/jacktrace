@@ -1,222 +1,177 @@
-# JackTrace — Standard Mode Field Diagnostics & Features
+# User Guide: Field Diagnostics & Daily Tools
 
-This guide documents every instrument view, diagnostic test, export pipeline, and system control available in JackTrace Standard Mode (**9 main diagnostic/console views + AutoTest + 5-tab `SYS` modal**), designed for both an **`800×480` capacitive touchscreen** (zero vertical scrolling on primary views) and responsive desktop/UMPC split-pane mode (`?mode=app`).
+This guide explains how to use JackTrace for everyday network troubleshooting, cabling verification, Wi-Fi surveys, and site audits — in plain language without needing to know how the underlying code works.
 
-> Looking for Authorized Pentest Mode or Tailcat remote tunneling? See [**`docs/pentest-and-remote.md`**](pentest-and-remote.md).
-> Looking for BOMs, enclosures, Pi setup scripts, or the REST/WebSocket API? See [**`docs/hardware-and-setup.md`**](hardware-and-setup.md).
-
----
-
-## Navigation, Status Bar, Command Palette & Touch Keyboard
-
-### Topbar Badges & Status Pills
-| Pill | Function | Tap Action |
-| :--- | :--- | :--- |
-| **`JT`** | Compact monogram badge | Returns to `LIVE` (`home`) or `HUB` (`pt-hub`) |
-| **`● WS` / `● OFFLINE`** | Live WebSocket telemetry heartbeat (paired with an auto-reconnecting offline banner) | Click `Retry Now` on offline banner |
-| **`⌘K`** *(App Mode)* | Opens quick-jump Command Palette (`Ctrl+K` / `Cmd+K`) | Jumps to views, actions, hosts, or drops |
-| **`LIVE` / `PENTEST`** | Shows active instrument mode (`LIVE` / `DEMO` or crimson `PENTEST`) | Opens Pentest Authorization Gate (or exits Pentest Mode) |
-| **`TC`** | Appears when a Tailcat WireGuard/DERP tunnel is running | Jumps straight to `SYS → REMOTE` |
-| **`PoE`** | Appears when LLDP/CDP/MED advertises PoE / PoE+ power | Compact wattage readout (`⚡ PoE+ 25.5W`) |
-| **`eth0 • Speed`** | Live link speed, carrier dot, and active wired IPv4 (`App Mode` shows full IP) | Jumps to `PORT` (`view-sw`) |
-| **`Wi-Fi • SSID`** | Live `wlan0` SSID / IPv4 status dot (`wlo*` / `wlp*` on x86) | Jumps straight to `SYS → WI-FI` |
-| **`🔋 XX%`** | Battery status & charge state *(GPD Pocket 3 / laptops)* | Informational tooltip |
-| **`SYS`** | CPU temperature (`°C`) & quick settings shortcut | Opens the `SYS` hardware & settings modal |
-
-### Responsive Left Instrument Rail (`TOOLS` Drawer on Kiosk)
-- **`800×480` Touchscreen Kiosk:** Keeps the 6 highest-frequency views (`LIVE`, `PORT`, `TDR`, `PATH`, `WIFI`, `LOG`) at generous touch height (`48 px`) above **`TOOLS`** (`SCAN`, `SEC`, `CON`, `AUTO` popover drawer) and **`SYS`**.
-- **Desktop / UMPC App Mode (`min-height: 580 px`):** Automatically promotes `SCAN`, `SEC`, and `CON` directly onto the main rail alongside `SYS`.
-- **Resilience Feedback:** Failed API actions surface non-blocking dark toasts (`#toast-host`), and destructive actions use large touch-friendly confirmation dialogs (`#confirm-modal`) instead of native browser popups.
-
-### On-Screen Touch Keyboard & IP Numpad
-Because the Raspberry Pi runs headless Wayland `cage` with no hardware keyboard, tapping any text field (SSID passphrases, static IP/gateway/DNS, 802.1X credentials, target IP/CIDR, job names, drop notes, Webhook/NetBox URLs/tokens, SNMP community, or Bluetooth MACs) opens a built-in full-screen touch keyboard featuring:
-- **QWERTY + Shift + Symbol (`!@#`) layer**
-- **Dedicated IP / Numpad mode** (auto-selected for IP/CIDR/VLAN/port inputs, toggleable via `Mode:`)
-- **Password masking + `Show` toggle** and a **`Hide/Show Keys`** button for devices with physical keyboards (physical typing & clipboard paste supported)
+> - Looking for hardware choices, enclosures, or setup instructions? See the **[Hardware, Enclosures & Setup Guide](hardware-and-setup.md)**.
+> - Looking for Authorized Pentest Mode or Tailcat remote tunnels? See **[Security Auditing & Remote Access](pentest-and-remote.md)**.
+> - Looking for API endpoints, environment variables, or code architecture? See the **[Developer & Technical Reference](developer-guide.md)**.
 
 ---
 
-## `01` `LIVE` — Live Workbench, 7-Stage AutoTest & Split Inspector
+## Getting Around the Interface
+
+JackTrace runs the same live web interface across three screen layouts:
+
+- **Handheld Touchscreen Mode (5" Raspberry Pi 4):** Fixed `800×480` layout designed so primary screens fit without scrolling, with large touch targets and a hidden mouse cursor. The left rail holds the 6 most-used views (`LIVE`, `PORT`, `TDR`, `PATH`, `WIFI`, `LOG`), a **`TOOLS`** drawer for secondary views (`SCAN`, `SEC`, `CON`, `AUTO`), and **`SYS`** for settings.
+- **Laptop / UMPC App Mode (`?mode=app`, e.g., GPD Pocket 3):** Scales to fill larger screens with a normal mouse cursor, physical keyboard and clipboard paste support, all main tools expanded directly onto the left rail, a `Ctrl+K` / `⌘K` **Command Palette** for quick jumping, and side-by-side detail panels on `LIVE` and `WIFI`.
+- **Phone Mobile Companion (`/mobile`):** When you scan JackTrace's QR code from a smartphone (or open `/mobile` on the LAN), you get a portrait-friendly companion page to download PDF/CSV/JSON/PCAP/Burn-In exports, trigger a port LED blink, run AutoTest, save a wall drop, or add notes from your phone.
+
+### Top Status Bar & Controls
+Across the top of every screen, live status pills keep critical telemetry visible at a glance:
+- **`JT` Badge:** Returns to the main `LIVE` screen.
+- **Connection Indicator (`● WS` / `● OFFLINE`):** Shows whether live telemetry is streaming; automatically reconnects if the connection drops.
+- **`LIVE` / `PENTEST` Pill:** Shows the active mode. Tapping it opens the confirmation gate to switch into (or exit) Authorized Pentest Mode.
+- **`TC` & `PoE` Badges:** Appear automatically when a Tailcat remote tunnel is active or when the upstream switch advertises PoE / PoE+ power.
+- **Wired & Wi-Fi Pills:** Show live link speed, carrier status, active IP address, and connected Wi-Fi network. Tap the wired pill to jump to Switch/Port details, or tap the Wi-Fi pill to manage Wi-Fi connections.
+- **Battery Pill (`🔋`):** Shown automatically on laptops and UMPCs such as the GPD Pocket 3.
+- **Sunlight Theme Toggle (`☀`):** Switches between the default dark matte-graphite theme and a high-contrast light theme for bright rooms or outdoor use.
+- **`SYS` Button:** Displays CPU temperature and opens the System Settings modal.
+
+### Built-In Touch Keyboard
+On handheld touchscreen builds with no physical keyboard, tapping any text field opens a full-screen touch keyboard with a standard QWERTY layout, symbols, password masking (`Show` toggle), and an automatic **IP / Numpad** layout whenever you enter IP addresses, subnets, VLAN IDs, or port numbers. On laptops or the GPD Pocket 3, you can type directly with the physical keyboard or toggle virtual keys on and off.
+
+---
+
+## `LIVE` — Live Workbench & 7-Stage AutoTest
 
 <p align="center">
-  <img src="screenshots/01_live_workbench.png" alt="Live Workbench (800x480 Kiosk)" width="370">
+  <img src="screenshots/01_live_workbench.png" alt="Live Workbench on 5-inch Touchscreen" width="370">
   &nbsp;&nbsp;
   <img src="screenshots/10_app_mode_workbench.png" alt="App Mode Split-Pane Live Workbench" width="420">
 </p>
 
-### Live Workbench
-The default screen eliminates card duplication by pairing a **Switch Hero Strip with an embedded 7-Stage AutoTest Pipeline (`L1 · SW · IP · GW · DNS · WAN · SEC`)** above a scannable **`3×2` micro-visual grid**:
-1. **Hero Strip:** Large switch port badge (`PORT 17`), switch model, system name & port chip, `VLAN · IPv4 · GW` line, inline **7-stage pass/warn/fail pills + runtime**, and 1-tap **`⚡ BLINK LED`** / **`💾 LOG W-XX`** controls.
-2. **Cable & PHY:** Worst/average TDR length or active PHY rate, `MDI / Master-Slave` readout, and **4 live pair status pips** (`A/B/C/D`).
-3. **Speed & Path:** Latest Cloudflare throughput or gateway/ping RTT, bufferbloat badge (`BB A`), and an **inline SVG RTT sparkline**.
-4. **Wi-Fi Survey:** Associated SSID or survey count, recommended `2.4 GHz` channel badge (`BEST CH 11`), and a **color-graded RSSI signal bar**.
-5. **Subnet Hosts:** Active `/24` device count broken down into **`GW`**, **`SW/AP`**, and **`End` host role chips**.
-6. **Security L2:** Posture grade (`GRADE A`), `score/100`, DHCP clean / Rogue DHCP flag, and 802.1X / PCAP status.
-7. **Audit & Sync:** Active floor job name, saved count, next drop label, NetBox/Webhook queue depth, and paired BT printer status.
-- **Docked Live Inspector *(App Mode `>=1080 px`)*:** Docks all 7 AutoTest step details on the right alongside **one-click Quick Copy chips** for the active IPv4, Switch/Port, and Chassis/NIC MAC.
+`LIVE` is your home screen as soon as you plug into a wall jack. It summarizes the health of the port in one glance:
 
-### 7-Stage Plug-In AutoTest
-Automatically evaluates every newly plugged link across 7 stages, or runs manually on tap:
+- **Top Port Banner:** Shows the upstream switch port number (`PORT 17`), switch name and model, VLAN, IPv4 address, default gateway, a compact 7-step pass/warn/fail strip, and one-tap buttons to **Blink the switch port LED** or **Log the wall drop** to your current audit job.
+- **At-a-Glance Summary Tiles:** Six live tiles show Cable/PHY pair status, Speed/Ping latency with sparkline, Wi-Fi survey summary, discovered subnet host counts, Security grade, and current Audit Job progress. Tapping any tile jumps straight into its detailed view.
+- **Docked Inspector (Laptop / App Mode):** On wider screens, the full 7-step AutoTest breakdown and one-click copy buttons (IPv4, Switch/Port, MAC) appear docked on the right.
 
-| Stage | What It Verifies |
+### 7-Stage Plug-In AutoTest (`AUTO`)
+Every time you plug in an Ethernet cable (or tap **Run AutoTest**), JackTrace runs a 7-stage checklist:
+
+| Stage | What It Checks |
 | :--- | :--- |
-| **1. Physical Link** | Carrier up, negotiated speed/duplex, pair-downshift check, TDR fault summary, and PHY integrity warnings |
-| **2. Switch ID (LLDP/CDP)** | Upstream switch name, port ID, model, and discovery protocol (`LLDP`/`CDP`/`EDP`/`FDP`/`SONMP`) |
-| **3. IPv4 / DHCP** | Valid non-APIPA (`169.254.x.x`) lease or active static IPv4 configuration |
-| **4. Default Gateway** | ICMP ping reachability and latency warning above `50 ms` |
-| **5. DNS Resolver** | Forward DNS resolution check and response latency (`SKIP` in `LAN-Only` if no DNS) |
-| **6. Internet & Portal** | Outbound connectivity + HTTP captive portal redirect detection (`SKIP` in `LAN-Only`) |
-| **7. Security / NAC** | Security posture grade (`A`–`F`), Rogue DHCP offers, ARP conflicts, and 802.1X EAPOL state |
+| **1. Physical Link** | Link up, negotiated speed/duplex, pair downshift warnings, and cable/PHY error checks |
+| **2. Switch ID** | Upstream switch name, model, and port ID discovered via LLDP, CDP, EDP, FDP, or SONMP |
+| **3. IPv4 / DHCP** | Valid DHCP lease (flagging `169.254.x.x` self-assigned failures) or active static IP |
+| **4. Default Gateway** | Ping reachability to the gateway and latency warning above `50 ms` |
+| **5. DNS Resolver** | Confirms DNS resolution is working and measures response time |
+| **6. Internet & Captive Portal** | Tests outbound reachability and detects captive-portal login redirects |
+| **7. Security / NAC** | Checks overall L2 security score, Rogue DHCP alerts, ARP conflicts, and 802.1X status |
 
-- **Profiles:** Toggle between **Standard WAN** (full WAN & DNS validation) and **LAN-Only** (skips Internet check for air-gapped VLANs/cabinets).
-- **Auto-Log:** Optional toggle (`POST /api/autotest/config`) that automatically saves completed AutoTest drops into the active SQLite audit job.
+You can switch between **Standard WAN** mode (checks everything) and **LAN-Only** mode (skips Internet checks for isolated VLANs or comms cabinets), customize pass/fail expectations per audit job, and optionally turn on **Auto-Log** so every completed AutoTest is saved into your active floor audit automatically.
 
 ---
 
-## `02` `PORT` — Switch Faceplate, VLAN Prober & SNMPv2c
+## `PORT` — Switch Identification, Port Blinking, VLANs & SNMP
 
 <p align="center">
-  <img src="screenshots/02_switch_faceplate.png" alt="24-Port Switch Faceplate &amp; LLDP/CDP Telemetry" width="600">
+  <img src="screenshots/02_switch_faceplate.png" alt="Switch Faceplate and Port Intelligence" width="600">
 </p>
 
-Three sub-tabs organize upstream switch identification and cabinet tracing:
+Use `PORT` when you need to trace a cable back to a comms rack, check trunk VLANs, or pull deeper switch stats.
 
-### `FACEPLATE & ID`
-- **Multi-Protocol Neighbor Engine:** Combines `lldpd` (`LLDP`, `LLDP-MED`, `Cisco CDP`, `Extreme EDP`, `Foundry FDP`, `Nortel SONMP`) with JackTrace's native `AF_PACKET` raw Layer-2 sniffer (`app/sniffer.py`) for fast passive decoding.
-- **Full-Width Physical Switch Faceplate + 3-Card Intelligence Deck (`app/port_mapper.py`):** Parses switch port strings (e.g., `Gi1/0/24`, `Ethernet1/0/49`, `1/1/12`, `ge-0/0/8`) and highlights the exact port on a crisp full-width **8-, 16-, 24-, or 48-port** bezel with an explicit **`This Port` / `Active Peer` / `Down`** legend, paired below with three balanced cards: **`VLAN & TRUNK MATRIX`** (colored VLAN chips + 802.1X NAC state), **`LINK & PoE BUDGET`** (allocated-vs-budget PoE bar, PHY link speed, gateway RTT), and **`SWITCH IDENTITY`** (mgmt IP, chassis MAC, port/protocol, and 1-tap `📋 Copy`).
-- **Credential-Free LED Port Blinker (`app/blinker.py`):** Forces periodic link renegotiation (`speed-cycle` alternating `1G / 100M / Off`, or `link-pulse` toggling link `On / Off`) so the switch port LED blinks unmistakably in a patch rack — requiring zero switch credentials. Protected by a configurable safety timeout (`NETTESTER_BLINK_MAX_SEC`, default `180 s`).
-
-### `VLAN PROBE`
-- Discovers which tagged VLANs on a trunk port serve DHCP by creating ephemeral Linux 802.1Q subinterfaces (`eth0.<vid>`), sending a safe **non-lease `DHCPDISCOVER`** broadcast, listening for `DHCPOFFER` responses (including offered IP, DHCP server IP, gateway, DNS, and domain), and **unconditionally tearing down** `eth0.<vid>` after each probe.
-- Combines LLDP/CDP-observed tagged VLANs with customizable preset chips (default `[10, 40, 50, 100, 140, 210]`, editable via `POST /api/vlan/presets` and saved to `data/vlan_settings.json`).
-
-### `SNMPv2c`
-- Pure-Python standard-library **BER/ASN.1** SNMPv2c client (zero external `pysnmp` dependency) triggered on manual tap.
-- Defaults target IP to the discovered LLDP/CDP management IP or default gateway; supports custom community string (persisted in `data/snmp_settings.json`, masked/server-side).
-- Queries `sysName`, `sysDescr`, `sysUpTime`, interface `ifInErrors` / `ifOutErrors` counters, and IEEE PoE PSE power-budget MIBs (`POWER-ETHERNET-MIB`).
+- **`FACEPLATE & ID`:** Listens passively for switch discovery frames (**LLDP, LLDP-MED, Cisco CDP, Extreme EDP, Foundry FDP, Nortel SONMP**) and draws an **8-, 16-, 24-, or 48-port switch faceplate** highlighting the exact port you are plugged into. Below the faceplate, cards display VLAN & 802.1X details, PoE power allocation vs. budget, and switch management IP / chassis MAC.
+- **Credential-Free LED Port Blinker:** Tap **Blink LED** to pulse the Ethernet link (`1G / 100M / Off` or `On / Off`) so the physical port light flashes unmistakably on the switch — no switch login required. Automatically stops after a safety timeout (3 minutes by default).
+- **`VLAN PROBE`:** Tests which tagged VLANs on a trunk port hand out DHCP leases. JackTrace creates temporary 802.1Q VLAN subinterfaces, sends a safe non-lease DHCP discovery packet to read the offered IP, DHCP server, gateway, and DNS, and tears down the temporary subinterfaces immediately afterward. You can edit and save your own preset VLAN list.
+- **`SNMP v2c/v3`:** Queries the upstream switch (defaulting to the discovered management IP or gateway) on tap to fetch system description, uptime, interface error counters, and IEEE PoE budget data. Supports both SNMPv2c community strings and SNMPv3 credentials (stored server-side and masked from the UI).
 
 ---
 
-## `03` `TDR` — Hardware Cable TDR & Software Wiremap / PHY Integrity 
+## `TDR` — Cable Fault Distance & Live Wiremap
 
 <p align="center">
-  <img src="screenshots/03_cable_tdr_fault.png" alt="Broadcom Hardware TDR Broken Pair Fault" width="370">
+  <img src="screenshots/03_cable_tdr_fault.png" alt="Hardware Cable TDR Broken Pair Fault" width="370">
   &nbsp;&nbsp;
-  <img src="screenshots/04_wiremap_phy.png" alt="4-Pair Software Wiremap &amp; PHY Integrity" width="370">
+  <img src="screenshots/04_wiremap_phy.png" alt="4-Pair Wiremap and PHY Signal Integrity" width="370">
 </p>
 
-Two sub-tabs diagnose both dead wall cabling and live physical-layer signal integrity:
-
-### `CABLE TDR`
-- Drives the Raspberry Pi 4's onboard **Broadcom `BCM54213PE` Gigabit PHY (`0x600d84a2`)** Enhanced Cable Diagnostics registers (`0x0fc0..0x0fc5`) directly via Linux `SIOCGMIIREG` / `SIOCSMIIREG` MDIO ioctls.
-- Inspects all **4 TIA-568B pairs** (`Pair A` Pins `1–2` White/Orange, `Pair B` Pins `3–6` White/Green, `Pair C` Pins `4–5` Blue, `Pair D` Pins `7–8` White/Brown) with clean unobstructed bar tracks, a full-width unclipped fault banner, and right-aligned **`MEASUREMENT` pills** (`PASS · 24.8m`, `OPEN · 18.4m`, `SHORT`, `CROSS-SHORT`) — even when plugged into an **unpatched/dead wall socket**.
-- **Inline Cable Type / NVP Presets:** 1-tap inline presets right on the TDR toolbar (`Cat5e 69%`, `Cat6 72%`, `Cat6A 76%`), plus custom `55–85%` NVP scaling in `SYS → IP & CAL` (`POST /api/tdr/calibration`, stored in `data/tdr_settings.json`), linearly scaling Broadcom ECD ticks-per-meter (`DEFAULT_TICKS_PER_METER = 97.4` at `69%`).
-
-### `WIREMAP & PHY`
-- **Non-Disruptive Register Polling:** Safely reads IEEE `0x0A` (`MII_STAT1000`) and Broadcom `0x11` (`MII_BCM54XX_ESR`) plus read-to-clear counters `0x12`–`0x14` without ever writing MDIO or touching `0x1A` (ISR) during background polling.
-- **Multi-Gig USB NIC Fallback:** Clause 22 `0x0A` is gated strictly to `1000BASE-T` (`speed_mbps is None or speed_mbps == 1000`); `2.5GbE+` USB NICs (such as `r8152`) seamlessly use `ethtool` `MDI-X` and `master-slave status` fields.
-- **Live 4-Pair SVG Schematic:**
-  - Displays straight pair traces on healthy links (since modern Auto-MDIX switches + Auto-MDIX Pi PHYs randomly land ~50/50 on `MDI` or `MDI-X` over a straight-through patch cord) and reports pin role accurately as **`PHY: MDI (Auto)`** or **`PHY: MDI-X (Auto)`**.
-  - Overlays `OPEN`, `SHORT`, `CROSS-SHORT`, `100M 2-Pair Only` downshift, or PHY noise alerts directly onto affected pairs.
-- **Noise Suppression & Line Stress:**
-  - Applies automatic transient **settle windows** (`3.5 s` after link plug-in, `5.0 s` after Hardware TDR run, `4.0 s` after LED Blink stop) so RJ45 contact bounce and training transients never trigger false symbol/false-carrier errors.
-  - Tracks per-session RX CRC deltas rather than boot-lifetime totals, with a 1-tap **`RESET ERR`** button.
-  - Includes a **20-packet burst Line Stress** test measuring loss, RTT jitter, and `ethtool` / `sysfs` CRC error increments.
+- **`TDR` (Hardware Cable Diagnostics — Raspberry Pi 4 only):** Uses the Raspberry Pi 4's Broadcom Gigabit Ethernet chip to send diagnostic pulses down all 4 twisted pairs (`Pins 1–2`, `3–6`, `4–5`, `7–8`), reporting each pair as **OK**, **OPEN**, **SHORT**, or **CROSS-SHORT** along with the estimated distance to the fault in meters. Because it works at the physical chip level, it can measure broken cables even on **unpatched, dead wall sockets**.
+  - **Cable Calibration (NVP):** One-tap presets for **Cat5e (69%)**, **Cat6 (72%)**, and **Cat6A (76%)**, or a custom `55–85%` NVP value under `SYS → IP & CAL`.
+  - *Note on x86 laptops / GPD Pocket 3:* Non-Broadcom Ethernet chips do not support this hardware diagnostic. JackTrace detects the chip safely, disables hardware TDR writes, and shows a clear notice.
+- **`WIREMAP` (Live PHY Integrity & Line Stress):** Shows a 4-pair schematic of the live link, Auto-MDIX status, 100M 2-pair downshift alerts, and live signal/CRC error counts (with automatic transient settle windows on plug-in so contact bounce doesn't cause false alarms). Includes a one-tap **Line Stress** burst test to check for packet loss, jitter, and CRC increments under load.
 
 ---
 
-## `04` `PATH` — Ping, Trace/MTU, WAN Speed & LAN `iperf3` (`view-diag`)
+## `PATH` — Ping, Traceroute/MTR, Speed, iPerf3, Burn-In & DNS
 
 <p align="center">
-  <img src="screenshots/05_wan_speed.png" alt="Interface-Bound Cloudflare WAN Speed &amp; Bufferbloat" width="600">
+  <img src="screenshots/05_wan_speed.png" alt="WAN Speed and Bufferbloat Test" width="600">
 </p>
 
-Four sub-tabs cover end-to-end L3/WAN/LAN performance:
+Six sub-tabs cover end-to-end connectivity, throughput, and intermittent-fault hunting:
 
-1. **`LIVE PING`:** Continuous ICMP ping (`1.1.1.1`, gateway, or custom target) with a DPR-sharp responsive canvas RTT sparkline, packet loss %, min/avg/max latency, and jitter.
-2. **`TRACE & MTU`:** Hop-by-hop `traceroute` table plus **Path MTU / Jumbo Frame Discovery** (binary/stepped `ping -M do` probes from standard `1500` up to jumbo frames to find the exact unbroken MTU along the path).
-3. **`WAN SPEED` (Cloudflare + Bufferbloat + Interface Selector + Run Comparison):**
-   - Runs parallel HTTPS download/upload transfers against Cloudflare Edge alongside simultaneous RTT latency probes to display **scaled Download/Upload meters**, **Unloaded vs. Loaded RTT bars** with queue delta (`+ms`), and a **Bufferbloat Grade (`A+`–`F`)**.
-   - **Interface Selector (`Auto` | `ETH` | `Wi-Fi`):** Uses Linux **`SO_BINDTODEVICE`** + `source_address` socket binding (`BoundHTTPSConnection`) so `eth0` and `wlan0` speed tests deterministically traverse the chosen interface even when both NICs sit on the same subnet.
-   - **Recent Run Comparison (`eth0` vs `wlan0`):** Retains recent completed runs in the session so you can benchmark a wall drop and Wi-Fi desk coverage side by side.
-4. **`iPERF3 LAN`:** Bidirectional LAN throughput client with customizable saved target IP chips, configurable test duration, and a toggleable local **`iperf3 -s` (`:5201`)** server.
-
----
-
-## `05` `SCAN` — Subnet Scanner, Tap-a-Host Deep Dive & Wake-on-LAN
-
-- **Fast `/24` Subnet Sweep:** Runs `arp-scan` (with kernel ARP cache + ping sweep fallback), resolves MAC OUI vendors offline, performs reverse DNS and **NetBIOS (`UDP/137`)** hostname lookups, and classifies device roles (`Gateway / Firewall`, `Managed Switch`, `Wi-Fi AP`, `Domain Controller`, `NAS Storage`, `Network Printer`, `Rogue Router!`, etc.).
-- **Tap-a-Host Deep Dive:** Tapping any discovered row opens a detail modal that performs:
-  - Parallel async TCP connect scan across **17 common infrastructure ports** (`21, 22, 23, 53, 80, 139, 161, 443, 445, 554, 1883, 3389, 5000, 5001, 8080, 8443, 9100`)
-  - HTTP `<title>` banner grab on ports `80` / `8080`
-  - Service/mDNS hint inference (`_ssh._tcp`, `_http._tcp`, `_smb._tcp`, `_printer._tcp`, etc.)
-  - 1-tap **Ping Host**, **Traceroute**, **Re-Scan**, and **Wake-on-LAN** (`UDP/9` 102-byte magic packet).
+1. **`LIVE PING`:** Continuous ping to `1.1.1.1`, your gateway, or any custom host with a live latency graph, packet loss percentage, min/avg/max RTT, and jitter.
+2. **`TRACE/MTR`:** Run a hop-by-hop Traceroute, a continuous **MTR** monitor to spot packet loss at a specific hop over time, or **Path MTU / Jumbo Frame Discovery** to find the largest unfragmented packet size along the path.
+3. **`WAN SPEED`:** Benchmarks download and upload speeds against Cloudflare Edge while measuring unloaded vs. loaded latency to calculate a **Bufferbloat grade (`A+`–`F`)**. Use the **Interface Selector (`Auto` | `ETH` | `Wi-Fi`)** to test wired and wireless side-by-side even when both are on the same subnet, and compare recent runs directly on screen.
+4. **`iPERF3`:** Tests raw LAN throughput against saved target servers, auto-discovers local `_iperf3._tcp` servers on the subnet, or starts a local `:5201` `iperf3` server right on JackTrace so two testers (or a laptop) can benchmark a link end-to-end.
+5. **`BURN-IN`:** Leaves JackTrace plugged into a flaky port for anywhere from **15 minutes to 24 hours** to catch intermittent faults. Continuously records link flaps, speed downshifts, NIC CRC errors, and ping loss/jitter, lets you drop timestamped **event markers** (e.g., "wiggled patch cord"), stores run history, and exports full results to CSV.
+6. **`DNS`:** Tests `A`, `AAAA`, `PTR`, `SRV`, `TXT`, `CNAME`, `NS`, and `MX` lookups across multiple resolvers side-by-side (bound to the active interface) to catch split-horizon, hijacked, or slow DNS servers.
 
 ---
 
-## `06` `WIFI` — 2.4 / 5 / 6 GHz Site Survey
+## `SCAN` — Subnet Hosts & Local Service Discovery
+
+Two sub-tabs show what else is sharing the network:
+
+- **`SUBNET HOSTS`:** Sweeps the local `/24` subnet, identifies hardware vendors from MAC addresses offline, resolves hostnames via reverse DNS and NetBIOS, and infers device roles (Gateway, Switch, Access Point, NAS, Printer, etc.).
+  - **Tap any host** to open a **Deep Dive** modal that checks 17 common infrastructure ports, grabs HTTP page titles, shows service hints, and gives one-tap shortcuts to Ping, Traceroute, or send a **Wake-on-LAN** magic packet.
+- **`SERVICES (mDNS/SSDP)`:** Actively browses local **mDNS / Bonjour** and **SSDP / UPnP** broadcasts to list printers, IP cameras, NAS appliances, AirPlay/Cast endpoints, and local `iperf3` servers without needing to scan ports.
+
+---
+
+## `WIFI` — Wireless Site Survey & Signal Walk Meter
 
 <p align="center">
-  <img src="screenshots/06_wifi_channels.png" alt="2.4 GHz Wi-Fi Channel Overlap Graph" width="600">
+  <img src="screenshots/06_wifi_channels.png" alt="Wi-Fi Channel Overlap Graph" width="600">
 </p>
 
-Three sub-tabs powered by `iw dev <wlan> scan`:
-1. **`NETWORKS`:** Nearby AP table showing SSID, BSSID, OUI manufacturer, band/channel/width, security/Wi-Fi generation (`WPA3`/`WPA2`, `Wi-Fi 6E`/`6`), and live RSSI (`dBm`), with 1-tap `Join` shortcut for saved/open ESSIDs.
-2. **`CHANNEL GRAPH`:** DPR-sharp responsive canvas plotting overlapping `2.4 GHz`, `5 GHz`, and `6 GHz` (when supported) channel curves with **greedy collision-avoiding AP peak labels + leader stems** and a highlighted least-congested `2.4 GHz` channel recommendation (`Ch 1 / 6 / 11`). In App Mode (`>=1080 px`), a docked right **Surveyed APs** list lets you tap any AP to highlight its footprint.
-3. **`WALK METER`:** Tapping any BSSID opens a live **60-sample signal walk meter** for heat-mapping dead zones or tracing ceiling APs. *(Automatically guarded with a clear notice if the `JackTrace-AP` Field Hotspot is currently occupying `wlan0`.)*
+- **`NETWORKS`:** Lists nearby `2.4 GHz`, `5 GHz`, and `6 GHz` (Wi-Fi 6E on supported x86 adapters) access points with SSID, BSSID, vendor, channel/width, security/Wi-Fi generation, signal strength (`dBm`), and a quick **Join** shortcut.
+- **`CHANNEL GRAPH`:** Plots overlapping wireless channels and highlights the least congested `2.4 GHz` channel (`1`, `6`, or `11`). On wider App Mode screens, tap any AP in the right-hand list to highlight its channel footprint.
+- **`WALK METER`:** Tap any access point to track its signal strength live over a rolling 60-sample graph while you walk through a room or corridor to find dead spots or locate hidden ceiling APs. *(Unavailable while the `JackTrace-AP` hotspot is occupying the Wi-Fi radio.)*
 
 ---
 
-## `07` `SEC` — Security Grade, L2 Forensics & PCAP / Tap
-Three sub-tabs:
-1. **`SECURITY GRADE`:** Calculates an automated **`0–100` (`A`–`F`) Security Posture Score** across weighted metric bars, triggers an active non-lease **Rogue DHCP Broadcast Trap** (`DHCPDISCOVER` checking for unauthorized/multiple DHCP offers), and monitors passive **ARP Spoofing / Duplicate IP Conflicts**.
-2. **`L2 / DHCP`:** Displays decoded **STP / RSTP Root Bridge** MAC, priority, root cost, and hello/max-age timers; **Broadcast & Multicast PPS Storm** rates; **IPv6 RA Guard** tracking of `ICMPv6` Router Advertisement senders; and full **DHCP Options** breakdown (`Subnet Mask Opt 1`, `Router Opt 3`, `DNS Opt 6`, `Domain Opt 15`, `NTP Opt 42`, `Vendor Opt 43`, `Lease Opt 51`, `TFTP Opt 66/150`, `Bootfile Opt 67`, `Search Opt 119`, `WPAD Opt 252`).
-3. **`PCAP & TAP`:** Records Wireshark-compatible **`.pcap`** captures directly on the active wired interface (or `br0` when Inline Tap is enabled) in **`15s`**, **`60s`**, or **Continuous** (`100 MB` ring safety cap) modes, downloadable at `/api/audit/latest.pcap`, alongside live Dual-NIC Inline Tap status.
+## `SEC` — Security Grade, Layer-2 Forensics & Packet Capture
+
+- **`SECURITY GRADE`:** Computes a `0–100` (`A`–`F`) network hygiene score, lets you run a safe non-lease **Rogue DHCP Trap** to detect unauthorized DHCP servers on the LAN, and watches passively for duplicate-IP / ARP spoofing conflicts.
+- **`L2 / DHCP`:** Decodes **STP / RSTP Root Bridge** information, monitors **Broadcast / Multicast PPS storm** rates, tracks **IPv6 Router Advertisements**, and lists all received **DHCP options** (subnet mask, router, DNS, NTP, TFTP/PXE boot server, WPAD, lease time, and search domains).
+- **`PCAP & TAP`:** Records Wireshark-compatible `.pcap` captures (`15s`, `60s`, or continuous up to a `100 MB` safety cap) directly on the active wired interface — or across both sides of a **Dual-NIC Inline Tap** bridge — ready to download straight to your phone or laptop.
 
 ---
 
-## `08` `LOG` — Audit Log, Reports, Webhook / NetBox Sync & Bluetooth Printer
+## `LOG` — Floor Audits, Reports, NetBox Sync & Thermal Label Printing
 
 <p align="center">
   <img src="screenshots/09_audit_log.png" alt="Wall Port Audit Log with Baseline Drift Detection" width="600">
 </p>
 
-### `AUDIT LOG`
-- **Multi-Job SQLite Wall-Drop Database (`data/jacktrace_audit.db`):** Create, switch, rename, or delete floor audit jobs, auto-increment wall-drop IDs with quick prefix chips (`W-`, `AP-`, `CAM-`, `SW-`, `DESK-`), and attach freeform touch notes to any row.
-- **Job Baseline Drift Detection:** Once `2+` drops exist in a job, computes the dominant job link/VLAN norm (`Base: 1000M · V40 ...`) and automatically flags outlier drops (e.g. a `100M` pair fault or wrong VLAN) with an amber **`DRIFT`** badge.
-- **Touch-Safe Row Controls:** Larger, spaced row buttons (`Print`, `Notes`, `Del`) route deletions through a dark touch confirmation modal (`#confirm-modal`) to prevent accidental taps while scrolling.
-- **Multi-Format Exports:**
-  - **In-App Touch PDF Viewer + Landscape PDF (`/api/audit/report.pdf`)** generated via `fpdf2`
-  - **CSV (`/api/audit/report.csv`, formula-injection sanitized)** and **JSON (`/api/audit/report.json`)**
-- **Phone QR Portal & Opt-In Field Hotspot:** Displays a scannable cached `segno` QR code containing a single-boot portal token pointing to JackTrace's report server (`wlan0` IP or `JackTrace-AP` hotspot with per-device generated passphrase in `data/hotspot_pass.txt`).
-
-### `SYNC & NETBOX`
-- **Webhook (JSON):** Sends structured HTTP `POST` JSON payloads (with optional `Authorization: Bearer <token>`) on saved wall drops (`jacktrace.wall_port`) and Tailcat tunnel starts (`jacktrace.tailcat_session`).
-- **NetBox DCIM Sync:** Connects to a NetBox instance (`Authorization: Token <token>`), verifies connectivity via `/api/status/`, looks up the detected upstream switch by name/query via `/api/dcim/devices/`, locates the exact port via `/api/dcim/interfaces/?device_id=...&name=...`, and **patches the interface `description`** with `[DROP] VLAN | TDR | Speed`.
-- **Offline Retry Queue (`sync_queue`):** If JackTrace is in a comms cabinet with no upstream connectivity, failed pushes are queued in SQLite and retried automatically every `30 s` (up to `5` attempts), or pushed manually (`Push Job` / `Flush Queue`).
-- **Secret Masking:** Webhook Bearer tokens and NetBox API tokens stay in server-side `data/sync_settings.json` and are never broadcast in `/api/snapshot` or `/ws`.
-
-### `BT PRINTER`
-- Discovers and pairs Bluetooth Classic SPP thermal receipt/label printers via BlueZ (`AF_BLUETOOTH` RFCOMM), remembers the selected MAC, and shows the active protocol badge (`ESC/POS` or `ORGBRO X3`) in the UI.
-- **Compatible Printers:** Supports standard **58 mm ESC/POS** printers (`MTP-2`, `RPP02N`, `PT-210`, `POS-58`, Bixolon/Epson/Star/Zebra in ESC/POS mode) as well as the **Orgbro X3** 300 DPI / 80 mm sticker printer (auto-detected by `X3` / `ORGBRO` Bluetooth name and rendered as an `864 px` 1-bit raster bitmap). *(BLE-only GATT printers without Classic SPP are not supported.)*
-- **1-Tap Print Actions:** Prints either the **Last Saved Drop Label** (`Drop|Switch|Port|VLAN` QR code) or a **Live Port Diagnostic Receipt** (`Switch|Port|VLAN|IP` QR code) using hardware Epson `GS ( k` QR codes on ESC/POS or Pillow + `segno` raster QR codes on Orgbro X3, alongside an instant touchscreen text preview.
+- **`AUDIT LOG`:** Organize wall-drop tests into named floor or site jobs. Auto-increments port labels using quick prefixes (`W-`, `AP-`, `CAM-`, `SW-`, `DESK-`) and lets you attach freeform notes to any drop.
+  - **Baseline & Drift Detection:** Capture a known-good port as your job baseline (or let JackTrace infer the job's dominant link speed and VLAN once 2+ drops are saved). Any drop that falls short — such as a `100M` downshift or wrong VLAN — is automatically flagged with a **`DRIFT`** badge.
+  - **Exports & Phone QR Portal:** View a touch-friendly report right on screen or download **PDF**, **CSV**, and **JSON** exports. Scan the on-screen QR code from your phone (over your existing Wi-Fi or JackTrace's opt-in `JackTrace-AP` hotspot) to open the Mobile Companion and pull reports in one tap.
+- **`SYNC & NETBOX`:** Push saved drops automatically or in bulk to any **JSON Webhook** or directly to **NetBox DCIM** (matching the upstream switch and port to update its interface description). If you are in a comms room with no upstream internet, failed pushes wait in a local **offline retry queue** and sync automatically once connectivity returns. API tokens are stored server-side and never exposed in snapshots.
+- **`BT PRINTER`:** Pairs with compatible Bluetooth Classic thermal printers (**58 mm ESC/POS** receipt/label printers and the **Orgbro X3** 300 DPI sticker printer) to print wall-drop labels and live port receipts complete with scannable QR codes. See [Compatible Bluetooth Thermal Printers](hardware-and-setup.md#compatible-bluetooth-thermal-printers) before buying a printer.
 
 ---
 
-## `09` `CON` — RS-232 / USB Serial Switch Console
+## `CON` — Serial Switch Console
 
-- **Direct Switch CLI Access (`view-serial`):** Built-in `pyserial` + WebSocket (`/ws/serial`) terminal enumerating `/dev/ttyS*`, `/dev/ttyUSB*`, and `/dev/ttyACM*` (`9600`–`115200` baud), accessible from the `TOOLS` drawer on 480 px kiosks or directly from the rail in App Mode.
-- **Hardware & Touchscreen Friendly:** Strips ANSI escape sequences, batches output via `requestAnimationFrame` (`stripAnsi()` + rAF rendering), disconnects `/ws/serial` cleanly when leaving the view, supports physical keyboard typing, hardware `BREAK` (`250 ms`), `^C`, quick Cisco/Aruba/Juniper command chips (`show ver`, `show int`, `show lldp`, `show vlan`), and 1-tap `.TXT` session log export.
+Plug a USB-to-RJ45 console cable into a Raspberry Pi 4 or laptop — or use the modular **RS-232** expansion port on a **GPD Pocket 3** — to manage switches, routers, and firewalls directly from JackTrace's built-in terminal:
+
+- Auto-detects serial ports (`ttyS*`, `ttyUSB*`, `ttyACM*`) with selectable baud rates (`9600`–`115200`).
+- Supports physical keyboard typing, hardware `BREAK`, `Ctrl+C`, one-tap Cisco/Aruba/Juniper quick commands (`show ver`, `show int`, `show lldp`, `show vlan`), and `.TXT` session log downloads.
 
 ---
 
-## `⚙ SYS` — System, Wi-Fi, IP & Calibration, NICs/Tap & Remote Modal
+## `SYS` — Device & Network Settings
 
-1. **`DISPLAY & POWER`:** Hostname, uptime, Pi 4 CPU temperature, DSI backlight presets (`25%`, `50%`, `75%`, `100%`), `0°` / `180°` KMS DSI screen flip, **Read-Only Root (`OverlayFS`)** status & toggle, and safe **Reboot** / **Shutdown**.
-2. **`WI-FI`:** Full `nmcli` client Wi-Fi manager on `wlan0` — scan nearby SSIDs, connect to WPA2/WPA3 or hidden networks, switch saved profiles, disconnect, or forget networks without touching Ethernet test ports.
+Tapping **`SYS`** in the bottom-left rail opens five hardware and network tabs:
+
+1. **`DISPLAY & POWER`:** Hostname, uptime, CPU temperature, screen brightness presets, Diagnostic Bundle export (`.zip` for troubleshooting), safe Reboot/Shutdown, and — on Raspberry Pi 4 — `0°/180°` screen flip and Read-Only Root (`OverlayFS`) protection.
+2. **`WI-FI`:** Connect JackTrace's Wi-Fi adapter to a site or office network (WPA2/WPA3 or hidden SSIDs), switch saved networks, or forget old credentials without affecting the wired Ethernet test port.
 3. **`IP & CAL`:**
-   - **Temporary Wired Static IPv4:** Applies non-persistent `nmcli dev modify <iface> ipv4.method manual` (IPv4/CIDR, optional gateway and DNS) restricted strictly to wired NICs (`eth*`, `enx*`, `enp*`, `eno*` — never `wlan*`), with 1-tap **Revert to DHCP**.
-   - **TDR Cable Jacket / NVP Calibration:** `Cat5e (69%)`, `Cat6 (72%)`, `Cat6A (76%)`, or custom `55–85%`.
-   - **Wired 802.1X EAP-PEAP Supplicant Tester:** Launches `/sbin/wpa_supplicant -D wired` against an ephemeral `0600` config in `/tmp` for `PEAP` or `TTLS` validation, reporting real-time authentication state (`Authenticating...`, `Authenticated`, `Failed`) and unconditionally unlinking the temp credential file on completion or stop.
-4. **`NICs & TAP`:** Enumerates all physical wired adapters (`eth0` onboard Gigabit plus USB `2.5GbE+` dongles like `eth1` / `enx*`), switches the active test interface, and toggles the **Dual-NIC Inline Tap (`br0`)** bridging two wired interfaces with `group_fwd_mask=0x4008` (LLDP + 802.1X EAPOL passthrough) and `net.ipv4.ip_forward=0`.
-5. **`REMOTE`:** Tailcat WireGuard/DERP tunnel launcher — documented in [`docs/pentest-and-remote.md`](pentest-and-remote.md).
+   - **Temporary Wired Static IPv4** (with one-tap **Revert to DHCP** and **Renew DHCP**; restricted to wired interfaces so you never lose Wi-Fi access).
+   - **TDR Cable Jacket / NVP Calibration** (`Cat5e`, `Cat6`, `Cat6A`, or custom `55–85%`).
+   - **Wired 802.1X Supplicant Tester** (`PEAP` / `TTLS`) using temporary credentials deleted immediately on stop.
+4. **`NICs & TAP`:** Switch between the onboard Ethernet port and attached USB Ethernet adapters (such as a `2.5GbE` dongle), or toggle the **Dual-NIC Inline Tap** to bridge two wired ports transparently while forwarding LLDP and 802.1X traffic.
+5. **`REMOTE`:** Launch zero-account **Tailcat** remote tunnels (covered in [Security Auditing & Remote Access](pentest-and-remote.md#remote-access-tailcat-tunnels)) and view the current **Remote Access PIN** required for other browsers on the LAN.
