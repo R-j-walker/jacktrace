@@ -1,0 +1,5 @@
+# Enforce LF line endings for Linux scripts, live-build configs, systemd units, and CI workflows
+*.sh text eol=lf
+*.service text eol=lf
+os-image/config/** text eol=lf
+.github/workflows/** text eol=lf
