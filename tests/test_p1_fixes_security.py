@@ -219,8 +219,15 @@ def test_pcap_filename_has_date_and_stress_resets_on_error(monkeypatch, tmp_path
         assert re.match(r"^jacktrace_\d{8}_\d{6}(?:_\d{3})?\.pcap$", fname), fname
 
         # Stress test failure in live branch must clear running flag rather than lock out
+        from app.models import LinkTelemetry
+        prev_carrier = runtime._prev_carrier
+        runtime._prev_carrier = True
         runtime.demo_mode = False
         try:
+            monkeypatch.setattr(
+                "app.main.read_link_telemetry",
+                lambda iface: LinkTelemetry(iface=iface, carrier_up=True, operstate="up", speed_mbps=1000, duplex="Full"),
+            )
             monkeypatch.setattr("app.routers.core.run_line_stress_test", lambda *_a: (_ for _ in ()).throw(RuntimeError("boom")))
             r_st = client.post("/api/stress", json={"count": 5})
             assert r_st.status_code == 200
@@ -229,6 +236,7 @@ def test_pcap_filename_has_date_and_stress_resets_on_error(monkeypatch, tmp_path
             assert snap["stress"]["running"] is False
             assert "Error: boom" in snap["stress"]["verdict"]
         finally:
+            runtime._prev_carrier = prev_carrier
             runtime.demo_mode = True
             client.post("/api/mode", json={"demo_mode": True, "demo_scenario": "healthy_1g"})
 
