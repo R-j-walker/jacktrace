@@ -20,6 +20,11 @@ on:
         required: false
         default: false
         type: boolean
+      skip_iso:
+        description: "Skip building and attaching the Live USB ISO"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -31,6 +36,10 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
 
     steps:
       - name: Checkout repository
@@ -150,5 +159,68 @@ jobs:
                 fi
               } > dist/release-notes.md
               gh release edit "${TAG}" --notes-file dist/release-notes.md
+            fi
+          fi
+
+  build-iso:
+    needs: release
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_iso) }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: build-iso
+      cancel-in-progress: false
+
+    steps:
+      - name: Maximize runner disk space for Debian live-build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Checkout JackTrace repository
+        uses: actions/checkout@v4
+
+      - name: Build Debian 13 (Trixie) amd64 Live ISO via Docker
+        run: |
+          mkdir -p "${{ github.workspace }}/dist"
+          docker run --rm --privileged \
+            -e SRC_DIR=/src \
+            -e OUT_DIR=/src/dist \
+            -v "${{ github.workspace }}:/src" \
+            debian:trixie \
+            bash /src/os-image/build.sh
+
+      - name: Verify ISO output & checksum
+        run: |
+          ls -lh dist/jacktrace-os-amd64.iso dist/jacktrace-os-amd64.iso.sha256
+          cat dist/jacktrace-os-amd64.iso.sha256
+
+      - name: Attach Live ISO to versioned release (and update os-latest for stable)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+          IS_PRE: ${{ needs.release.outputs.prerelease }}
+        run: |
+          gh release upload "${TAG}" \
+            dist/jacktrace-os-amd64.iso \
+            dist/jacktrace-os-amd64.iso.sha256 \
+            --clobber
+
+          if [[ "${IS_PRE}" != "true" ]]; then
+            SHA="$(cat dist/jacktrace-os-amd64.iso.sha256)"
+            NOTES="JackTrace OS Live ISO (Debian 13 Trixie amd64) built from release ${TAG} (commit ${GITHUB_SHA})."$'\n\n'"SHA-256:"$'\n'"\`\`\`"$'\n'"${SHA}"$'\n'"\`\`\`"
+            if gh release view "os-latest" >/dev/null 2>&1; then
+              gh release upload "os-latest" \
+                dist/jacktrace-os-amd64.iso \
+                dist/jacktrace-os-amd64.iso.sha256 \
+                --clobber
+              gh release edit "os-latest" --notes "${NOTES}"
+            else
+              gh release create "os-latest" \
+                dist/jacktrace-os-amd64.iso \
+                dist/jacktrace-os-amd64.iso.sha256 \
+                --target "${GITHUB_SHA}" \
+                --title "JackTrace OS Live ISO (os-latest)" \
+                --notes "${NOTES}" \
+                --prerelease
             fi
           fi

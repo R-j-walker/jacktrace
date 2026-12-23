@@ -128,18 +128,20 @@ python -m pytest -v
 
 ## 7. Publishing New Releases & OTA Updates
 
-JackTrace devices periodically check **GitHub Releases** for newer Semantic Version (`vX.Y.Z`) application releases. Live USB ISO releases (`os-latest`, `os-v*`) remain separate in `.github/workflows/build-iso.yml` and are automatically ignored by the in-app updater.
+JackTrace devices periodically check **GitHub Releases** for newer Semantic Version (`vX.Y.Z`) application releases. Live USB ISO-only tags (`os-latest`, `os-v*`) are automatically ignored by the in-app updater, while every `v*.*.*` release automatically builds and attaches `jacktrace-os-amd64.iso` + `.sha256` alongside the app tarball.
 
 ### Publishing a Release
 1. Bump `APP_VERSION` in `app/version.py` (for example, `"2.2.0"` or `"2.2.0-rc.1"` for a beta pre-release) and commit/push to `main`.
 2. Trigger `.github/workflows/release.yml` using either method:
-   - **Option A — GitHub Web UI (easiest):** Open **Actions → Publish JackTrace Release → Run workflow**, enter the version (without leading `v`, e.g. `2.2.0`), optionally add custom release notes and toggle **prerelease**, then click **Run workflow**.
+   - **Option A — GitHub Web UI (easiest):** Open **Actions → Publish JackTrace Release → Run workflow**, enter the version (without leading `v`, e.g. `2.2.0`), optionally add custom release notes, toggle **prerelease** or **skip_iso**, then click **Run workflow**.
    - **Option B — Git Tag:**
      ```bash
      git tag -a v2.2.0 -m "JackTrace v2.2.0"
      git push origin v2.2.0
      ```
-3. GitHub Actions automatically runs `pytest`, verifies `app/version.py` matches the release version, packages `jacktrace-v<VERSION>.tar.gz` + `jacktrace-v<VERSION>.tar.gz.sha256`, and publishes the GitHub Release with auto-generated release notes.
+3. GitHub Actions runs two chained jobs:
+   - **`release` (~45s):** Runs `pytest`, verifies `app/version.py` matches the release version, packages `jacktrace-v<VERSION>.tar.gz` + `.sha256`, and publishes the GitHub Release immediately (so devices can OTA-update right away).
+   - **`build-iso` (~8–10 min, unless `skip_iso` is checked):** Builds `jacktrace-os-amd64.iso` + `.sha256` via `os-image/build.sh`, attaches them to the same `v<VERSION>` release, and updates the floating `os-latest` release on stable (non-prerelease) builds.
 
 ### How Devices Update Safely
 - Devices poll `GET /repos/<owner>/<repo>/releases?per_page=20` every **6 hours** using `If-None-Match` ETags (`304 Not Modified` costs zero rate limit and fails quietly when offline).
