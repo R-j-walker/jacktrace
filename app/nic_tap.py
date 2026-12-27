@@ -72,11 +72,18 @@ def validate_eth_iface(iface: str, require_exists: bool = False) -> str:
 
 def _is_wired_nic_dir(net_dir: str, name: str) -> bool:
     low = name.lower()
-    if low == "lo" or "." in name:
+    if low == "lo" or "." in name or "/" in name or "\\" in name:
         return False
     if low.startswith(("br", "docker", "veth", "virbr", "wlan", "wlp")):
         return False
-    base = os.path.join(net_dir, name)
+    try:
+        entries = os.listdir(net_dir)
+    except OSError:
+        return False
+    matched = next((e for e in entries if e == name), None)
+    if matched is None:
+        return False
+    base = os.path.join(net_dir, matched)
     if not os.path.exists(os.path.join(base, "device")):
         return False
     if os.path.exists(os.path.join(base, "wireless")) or os.path.exists(os.path.join(base, "phy80211")):

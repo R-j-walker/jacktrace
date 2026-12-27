@@ -193,22 +193,33 @@
     // Golden Port Baseline Diff
     const driftBox = $('m-drift-box');
     let driftCls = 'hidden';
-    let driftHtml = '';
+    let driftSig = '';
     if (bdiff.active && bdiff.baseline) {
       if (bdiff.status === 'MATCH') {
         driftCls = 'match';
-        driftHtml = `<strong>★ GOLDEN PORT MATCH</strong> (${esc(bdiff.baseline.source_label || 'Baseline')})`;
+        driftSig = `MATCH:${bdiff.baseline.source_label || 'Baseline'}`;
       } else if (bdiff.status === 'DRIFT') {
         driftCls = 'drift';
-        const items = (bdiff.drifts || []).map(x => `• ${esc(x.message)}`).join('<br>');
-        driftHtml = `<strong>⚠ GOLDEN DRIFT (${bdiff.drift_count})</strong><br>${items}`;
+        driftSig = `DRIFT:${Number(bdiff.drift_count || 0)}:${(bdiff.drifts || []).map(x => String(x.message || '')).join('|')}`;
       }
     }
     driftBox.classList.remove('hidden', 'match', 'drift');
     driftBox.classList.add(driftCls);
-    if (window.__lastDriftHtml !== driftHtml) {
-      window.__lastDriftHtml = driftHtml;
-      driftBox.innerHTML = driftHtml;
+    if (window.__lastDriftHtml !== driftSig) {
+      window.__lastDriftHtml = driftSig;
+      driftBox.replaceChildren();
+      if (driftCls === 'match') {
+        const strong = document.createElement('strong');
+        strong.textContent = '★ GOLDEN PORT MATCH';
+        driftBox.append(strong, document.createTextNode(` (${String(bdiff.baseline.source_label || 'Baseline')})`));
+      } else if (driftCls === 'drift') {
+        const strong = document.createElement('strong');
+        strong.textContent = `⚠ GOLDEN DRIFT (${Number(bdiff.drift_count || 0)})`;
+        driftBox.append(strong);
+        (bdiff.drifts || []).forEach(x => {
+          driftBox.append(document.createElement('br'), document.createTextNode(`• ${String(x.message || '')}`));
+        });
+      }
     }
 
     $('m-kv-link').textContent = link.carrier_up ? `${link.speed_mbps || '?'}M ${link.duplex || ''}`.trim() : 'Link Down';
@@ -228,35 +239,79 @@
     if (activeEditDropId === null) {
       const listEl = $('m-drops-list');
       const drops = audit.recent_ports || [];
-      const dropsHtml = !drops.length
-        ? '<div class="m-empty">No wall drops saved in this job yet.</div>'
-        : drops.map(r => {
-          const swTxt = r.port_id && r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : r.switch_name;
-          const hasDrift = r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK';
-          const driftTag = hasDrift ? `<span class="m-tag drift">⚠ ${esc(r.baseline_drift)}</span>` : '';
-          const noteHtml = r.notes ? `<div class="m-drop-sub">📝 ${esc(r.notes)}</div>` : '';
-          return `<article class="m-drop-card" data-drop-id="${r.id}">
-            <div class="m-drop-top">
-              <span class="m-drop-lbl">${esc(r.drop_label)}</span>
-              <div class="m-drop-actions">
-                <button class="m-mini-btn" type="button" data-edit-drop="${r.id}" data-cur-note="${esc(r.notes || '')}">✎ Note</button>
-                <span class="${chipClass(r.verdict)}">${esc(r.verdict)}</span>
-              </div>
-            </div>
-            <div class="m-drop-sub">${esc(swTxt)} • ${esc(r.saved_at || '')}</div>
-            <div class="m-drop-pills">
-              <span class="m-tag">${esc(r.speed_summary)}</span>
-              <span class="m-tag">${esc(r.vlan_summary)}</span>
-              <span class="m-tag">${esc(r.poe_summary)}</span>
-              ${r.tdr_summary && r.tdr_summary !== '—' ? `<span class="m-tag">${esc(r.tdr_summary)}</span>` : ''}
-              ${driftTag}
-            </div>
-            ${noteHtml}
-          </article>`;
-        }).join('');
-      if (window.__lastDropsHtml !== dropsHtml) {
-        window.__lastDropsHtml = dropsHtml;
-        listEl.innerHTML = dropsHtml;
+      const dropsSig = JSON.stringify(drops);
+      if (window.__lastDropsHtml !== dropsSig) {
+        window.__lastDropsHtml = dropsSig;
+        listEl.replaceChildren();
+        if (!drops.length) {
+          const empty = document.createElement('div');
+          empty.className = 'm-empty';
+          empty.textContent = 'No wall drops saved in this job yet.';
+          listEl.appendChild(empty);
+        } else {
+          const frag = document.createDocumentFragment();
+          drops.forEach(r => {
+            const dropId = String(Number(r.id));
+            const art = document.createElement('article');
+            art.className = 'm-drop-card';
+            art.dataset.dropId = dropId;
+
+            const top = document.createElement('div');
+            top.className = 'm-drop-top';
+            const lbl = document.createElement('span');
+            lbl.className = 'm-drop-lbl';
+            lbl.textContent = String(r.drop_label ?? '');
+            const acts = document.createElement('div');
+            acts.className = 'm-drop-actions';
+            const btn = document.createElement('button');
+            btn.className = 'm-mini-btn';
+            btn.type = 'button';
+            btn.dataset.editDrop = dropId;
+            btn.dataset.curNote = String(r.notes || '');
+            btn.textContent = '✎ Note';
+            const chip = document.createElement('span');
+            chip.className = chipClass(r.verdict);
+            chip.textContent = String(r.verdict ?? '');
+            acts.append(btn, chip);
+            top.append(lbl, acts);
+
+            const swTxt = r.port_id && r.port_id !== '—' ? `${r.switch_name} • ${r.port_id}` : String(r.switch_name ?? '');
+            const sub = document.createElement('div');
+            sub.className = 'm-drop-sub';
+            sub.textContent = `${swTxt} • ${r.saved_at || ''}`;
+
+            const pills = document.createElement('div');
+            pills.className = 'm-drop-pills';
+            [r.speed_summary, r.vlan_summary, r.poe_summary].forEach(val => {
+              const sp = document.createElement('span');
+              sp.className = 'm-tag';
+              sp.textContent = String(val ?? '');
+              pills.appendChild(sp);
+            });
+            if (r.tdr_summary && r.tdr_summary !== '—') {
+              const tdrSp = document.createElement('span');
+              tdrSp.className = 'm-tag';
+              tdrSp.textContent = String(r.tdr_summary);
+              pills.appendChild(tdrSp);
+            }
+            if (r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK') {
+              const drSp = document.createElement('span');
+              drSp.className = 'm-tag drift';
+              drSp.textContent = `⚠ ${String(r.baseline_drift)}`;
+              pills.appendChild(drSp);
+            }
+
+            art.append(top, sub, pills);
+            if (r.notes) {
+              const noteDiv = document.createElement('div');
+              noteDiv.className = 'm-drop-sub';
+              noteDiv.textContent = `📝 ${String(r.notes)}`;
+              art.appendChild(noteDiv);
+            }
+            frag.appendChild(art);
+          });
+          listEl.appendChild(frag);
+        }
       }
     }
 

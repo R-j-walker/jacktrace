@@ -216,6 +216,8 @@ class BoundHTTPSConnection(http.client.HTTPSConnection):
             else:
                 server_hostname = self.host
             ctx = getattr(self, "_context", None) or ssl.create_default_context()
+            if hasattr(ssl, "TLSVersion"):
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             self.sock = ctx.wrap_socket(sock, server_hostname=server_hostname)
         except Exception:
             sock.close()
