@@ -7,7 +7,7 @@ set -euo pipefail
 #   sudo bash scripts/setup_kiosk.sh --flip    # Flip display + touch 180 degrees
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KIOSK_USER="${SUDO_USER:-$(ls /home | head -n 1)}"
+KIOSK_USER="${SUDO_USER:-}"
 FLIP_180=0
 
 if [[ "${1:-}" == "--flip" ]]; then
@@ -16,6 +16,11 @@ fi
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Please run as root: sudo bash scripts/setup_kiosk.sh"
+  exit 1
+fi
+
+if [[ -z "${KIOSK_USER}" || "${KIOSK_USER}" == "root" ]] || ! id -u "${KIOSK_USER}" >/dev/null 2>&1; then
+  echo "ERROR: Run via sudo from a non-root user account (invalid KIOSK_USER='${KIOSK_USER}')" >&2
   exit 1
 fi
 
@@ -42,7 +47,11 @@ if ! apt-cache show chromium >/dev/null 2>&1; then
 fi
 apt-get install -y cage wlr-randr seatd libgl1-mesa-dri fonts-dejavu-core fonts-noto-color-emoji "${CHROME_PKG}"
 
-CHROME_BIN="$(command -v chromium || command -v chromium-browser)"
+CHROME_BIN="$(command -v chromium || command -v chromium-browser || true)"
+if [[ -z "${CHROME_BIN}" ]]; then
+  echo "ERROR: chromium binary not found after install" >&2
+  exit 1
+fi
 usermod -aG video,render,input,tty "${KIOSK_USER}" || true
 systemctl enable seatd || true
 systemctl start seatd || true
@@ -92,7 +101,14 @@ if [[ "${FLIP_180}" -eq 1 ]]; then
   (sleep 2 && wlr-randr --output DSI-1 --transform 180 2>/dev/null || true) &
 fi
 
-rm -rf /tmp/jacktrace-chromium
+PROFILE_BASE="\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}"
+if [[ -d "\${PROFILE_BASE}" && -w "\${PROFILE_BASE}" ]]; then
+  PROFILE_DIR="\${PROFILE_BASE}/jacktrace-chromium"
+  rm -rf "\${PROFILE_DIR}"
+  mkdir -p -m 0700 "\${PROFILE_DIR}"
+else
+  PROFILE_DIR="\$(mktemp -d)"
+fi
 exec "${CHROME_BIN}" \\
   --kiosk \\
   --ozone-platform=wayland \\
@@ -104,7 +120,7 @@ exec "${CHROME_BIN}" \\
   --disable-session-crashed-bubble \\
   --no-first-run \\
   --check-for-update-interval=31536000 \\
-  --user-data-dir=/tmp/jacktrace-chromium \\
+  --user-data-dir="\${PROFILE_DIR}" \\
   "http://127.0.0.1:8080/?kiosk=1"
 EOF
 chmod +x /usr/local/bin/jacktrace-kiosk-launch
@@ -165,8 +181,12 @@ fi
 # 4. Install systemd service on tty1
 echo "==> [4/4] Installing jacktrace-splash-handoff.service & jacktrace-kiosk.service for user '${KIOSK_USER}'..."
 cp "${APP_DIR}/systemd/jacktrace-splash-handoff.service" /etc/systemd/system/jacktrace-splash-handoff.service
-sed "s|__KIOSK_USER__|${KIOSK_USER}|g" \
-  "${APP_DIR}/systemd/jacktrace-kiosk.service" >/etc/systemd/system/jacktrace-kiosk.service
+python3 - "${APP_DIR}/systemd/jacktrace-kiosk.service" "/etc/systemd/system/jacktrace-kiosk.service" "${KIOSK_USER}" <<'PY'
+import pathlib, sys
+src, dst, user = sys.argv[1:4]
+txt = pathlib.Path(src).read_text(encoding="utf-8").replace("__KIOSK_USER__", user)
+pathlib.Path(dst).write_text(txt, encoding="utf-8")
+PY
 
 systemctl disable getty@tty1.service || true
 systemctl daemon-reload

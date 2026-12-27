@@ -141,4 +141,4 @@ BSS 02:11:22:33:44:55(on wlp0s20f3)
         html = r_idx.text
         assert 'id="pill-bat"' in html
         assert 'id="btn-kb-keys-toggle"' in html
-        assert 'enterAppMode()' in html
+        assert 'data-action="enterAppMode"' in html

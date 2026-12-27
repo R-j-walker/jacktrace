@@ -38,7 +38,7 @@ def test_auth_header_query_and_ws_pin_rate_limiting():
         bad = _fake_req(headers={"X-JackTrace-Pin": f"{i:06d}"})
         assert mgr.is_request_authorized(bad) is False
 
-    # 11th attempt must fail even with the valid PIN in header, query, or WS
+    # 11th attempt must fail even with the valid PIN in header, and ?pin= query auth is rejected
     valid_hdr = _fake_req(headers={"X-JackTrace-Pin": "654321"})
     valid_qry = _fake_req(query={"pin": "654321"})
     valid_ws = _fake_req(query={"pin": "654321"})
@@ -46,10 +46,13 @@ def test_auth_header_query_and_ws_pin_rate_limiting():
     assert mgr.is_request_authorized(valid_qry) is False
     assert mgr.is_ws_authorized(valid_ws) is False
 
-    # Different IP is unaffected and still rate-limited on WS ?pin= guesses
-    for j in range(10):
-        assert mgr.is_ws_authorized(_fake_req(host="192.0.2.77", query={"pin": f"9999{j:02d}"})) is False
-    assert mgr.is_ws_authorized(_fake_req(host="192.0.2.77", query={"pin": "654321"})) is False
+    # Even on a fresh IP, ?pin= query parameter authentication is no longer accepted
+    fresh_qry = _fake_req(host="192.0.2.77", query={"pin": "654321"})
+    fresh_ws = _fake_req(host="192.0.2.77", query={"pin": "654321"})
+    assert mgr.is_request_authorized(fresh_qry) is False
+    assert mgr.is_ws_authorized(fresh_ws) is False
+    # Header auth on a fresh IP succeeds
+    assert mgr.is_request_authorized(_fake_req(host="192.0.2.77", headers={"X-JackTrace-Pin": "654321"})) is True
 
 
 def test_auth_forwarded_loopback_detection(monkeypatch):

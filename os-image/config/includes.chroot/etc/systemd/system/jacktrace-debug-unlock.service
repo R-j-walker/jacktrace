@@ -1,0 +1,16 @@
+[Unit]
+Description=Unlock local JackTrace troubleshooting user when jacktrace.debug boot flag is set
+After=local-fs.target
+ConditionKernelCommandLine=jacktrace.debug
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/usermod -s /bin/bash jacktrace
+ExecStart=/usr/bin/passwd -u jacktrace
+RemainAfterExit=yes
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

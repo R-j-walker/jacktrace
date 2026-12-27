@@ -1,9 +1,11 @@
 import asyncio
+import logging
 import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
+from ..config import settings
 from ..deps import get_runtime
 from ..models import L3Connectivity, NetworkHardwareState, TesterSnapshot, UpdateState
 from ..net_config import validate_wired_iface
@@ -19,9 +21,11 @@ from ..schemas import (
     TapToggleRequest,
     UpdateConfigRequest,
     UpdateInstallRequest,
+    WiredUiRequest,
 )
 from ..sniffer import PassiveL2Sniffer
 from ..system_ctrl import (
+    apply_wired_ui_firewall,
     build_diagnostics_bundle_zip,
     detect_is_raspberry_pi,
     set_dsi_backlight,
@@ -31,6 +35,7 @@ from ..system_ctrl import (
     trigger_power_action,
 )
 
+logger = logging.getLogger("jacktrace.system")
 router = APIRouter()
 
 
@@ -56,12 +61,14 @@ async def api_system_orientation(req: OrientationRequest, rt=Depends(get_runtime
         if detect_is_raspberry_pi():
             ok, msg = await asyncio.to_thread(set_dsi_flipped, req.flipped)
             if not ok:
-                raise HTTPException(status_code=500, detail=msg)
+                logger.error("set_dsi_flipped failed: %s", msg)
+                raise HTTPException(status_code=500, detail="Failed to update display orientation")
             rt._orientation_reboot_required = True
         else:
             ok, msg = await asyncio.to_thread(set_wayland_flip, req.flipped)
             if not ok:
-                raise HTTPException(status_code=500, detail=msg)
+                logger.error("set_wayland_flip failed: %s", msg)
+                raise HTTPException(status_code=500, detail="Failed to update display orientation")
             rt._orientation_reboot_required = False
     else:
         rt._orientation_reboot_required = True
@@ -78,9 +85,24 @@ async def api_system_overlayfs(req: OverlayFsRequest, rt=Depends(get_runtime)):
     else:
         ok, msg = await asyncio.to_thread(set_overlayfs_enabled, req.enable)
         if not ok:
-            raise HTTPException(status_code=500, detail=msg)
+            logger.error("set_overlayfs_enabled failed: %s", msg)
+            raise HTTPException(status_code=500, detail="Failed to update OverlayFS setting")
         rt._orientation_reboot_required = True
     snap = await rt.collect_snapshot()
+    await rt.broadcast(snap)
+    return snap
+
+
+@router.post("/api/system/wired-ui", response_model=TesterSnapshot)
+async def api_system_wired_ui(req: WiredUiRequest, rt=Depends(get_runtime)):
+    allow = bool(req.allow)
+    if not rt.demo_mode and os.name != "nt":
+        ok, msg = await asyncio.to_thread(apply_wired_ui_firewall, rt.iface, settings.port, allow)
+        if not ok:
+            logger.warning("apply_wired_ui_firewall returned warning: %s", msg)
+    rt.wired_ui_allowed = allow
+    snap = await rt.collect_snapshot()
+    snap.system.wired_ui_allowed = allow
     await rt.broadcast(snap)
     return snap
 
@@ -112,7 +134,7 @@ async def api_nics_select(req: NicSelectRequest, rt=Depends(get_runtime)):
     if rt.nic_tap.tap.active:
         raise HTTPException(status_code=409, detail="Stop Dual-NIC Inline Tap before switching test NIC")
     try:
-        clean_if = validate_eth_iface(req.iface)
+        clean_if = validate_eth_iface(req.iface, require_exists=(not rt.demo_mode and os.name != "nt"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -139,6 +161,7 @@ async def api_nics_select(req: NicSelectRequest, rt=Depends(get_runtime)):
         rt._last_l3_probe_ts = 0.0
         if not rt.demo_mode and os.name != "nt":
             rt.sniffer.start()
+            await asyncio.to_thread(apply_wired_ui_firewall, clean_if, settings.port, rt.wired_ui_allowed)
 
     snap = await rt.collect_snapshot(force_l3=True, force_nics=True)
     await rt.broadcast(snap)
@@ -177,6 +200,7 @@ async def api_tap_toggle(req: TapToggleRequest, rt=Depends(get_runtime)):
         rt.sniffer = PassiveL2Sniffer(rt.iface)
         if not rt.demo_mode and os.name != "nt":
             rt.sniffer.start()
+            await asyncio.to_thread(apply_wired_ui_firewall, clean_if, settings.port, rt.wired_ui_allowed)
 
     snap = await rt.collect_snapshot(force_nics=True)
     await rt.broadcast(snap)
@@ -198,7 +222,8 @@ async def api_net_ipv4_static(req: StaticIpRequest, rt=Depends(get_runtime)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.exception("Static IP configuration failed")
+        raise HTTPException(status_code=500, detail="Failed to apply static IPv4 settings") from exc
     snap = await rt.collect_snapshot(force_l3=True)
     await rt.broadcast(snap)
     return snap
@@ -212,7 +237,8 @@ async def api_net_ipv4_dhcp(rt=Depends(get_runtime)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.exception("Revert DHCP failed")
+        raise HTTPException(status_code=500, detail="Failed to revert interface to DHCP") from exc
     snap = await rt.collect_snapshot(force_l3=True)
     await rt.broadcast(snap)
     return snap
@@ -226,7 +252,8 @@ async def api_net_dhcp_renew(rt=Depends(get_runtime)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.exception("DHCP renew failed")
+        raise HTTPException(status_code=500, detail="Failed to renew DHCP lease") from exc
     snap = await rt.collect_snapshot(force_l3=True)
     await rt.broadcast(snap)
     return snap
@@ -241,6 +268,8 @@ async def api_dot1x_start(req: Dot1xStartRequest, rt=Depends(get_runtime)):
             req.password,
             method=req.method,
             demo_mode=rt.demo_mode,
+            ca_cert=req.ca_cert,
+            domain_suffix_match=req.domain_suffix_match,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -309,6 +338,7 @@ async def api_update_install(req: UpdateInstallRequest, rt=Depends(get_runtime))
     if not cur.update_available:
         raise HTTPException(status_code=400, detail="No newer release is currently available")
 
+    rt.update_mgr.busy = True
     asyncio.create_task(
         rt.update_mgr.install_update(
             demo_mode=rt.demo_mode,
@@ -340,6 +370,7 @@ async def api_update_rollback(rt=Depends(get_runtime)):
     if not cur.rollback_available:
         raise HTTPException(status_code=400, detail="No rollback backup available")
 
+    rt.update_mgr.busy = True
     asyncio.create_task(
         rt.update_mgr.rollback_update(
             demo_mode=rt.demo_mode,

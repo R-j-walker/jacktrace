@@ -97,9 +97,9 @@ def test_priority3_master_detail_and_data_action_delegation():
     )
     used_actions = set(re.findall(r'data-action="([A-Za-z0-9_]+)"', all_markup))
     assert len(re.findall(r'data-action="', html)) >= 300
-    assert len(re.findall(r'onclick="', html)) <= 10
+    assert len(re.findall(r'onclick="', html)) == 0
 
-    m = re.search(r"const ACTIONS = Object\.assign\(window,\s*\{(.+?)\}\);", app_js, re.S)
+    m = re.search(r"const ACTIONS = Object\.assign\(Object\.create\(null\),\s*\{(.+?)\}\);", app_js, re.S)
     assert m is not None
     registered = set(re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*,?\s*$", m.group(1), re.M))
     missing = used_actions - registered

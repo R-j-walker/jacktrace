@@ -9,6 +9,10 @@ Type=oneshot
 RemainAfterExit=no
 TimeoutStartSec=20
 ExecStart=/usr/local/bin/jacktrace-kiosk-pre
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
 
 [Install]
 WantedBy=graphical.target multi-user.target

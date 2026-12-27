@@ -74,7 +74,8 @@ def _ascii_safe(text: str, max_len: int = 32) -> str:
         .replace("Ω", "Ohm")
     )
     encoded = clean.encode("ascii", errors="replace").decode("ascii")
-    return encoded[:max_len]
+    printable = "".join(ch for ch in encoded if 32 <= ord(ch) <= 126)
+    return printable[:max_len]
 
 
 def detect_printer_protocol(name: str, configured: str = "auto") -> str:
@@ -530,10 +531,16 @@ class BluetoothPrinterManager:
         self._save_settings()
 
         if not demo_mode and os.name != "nt":
+            known_macs = {d.mac.upper() for d in getattr(self.state, "discovered", [])}
+
             def _pair_sync() -> str:
                 ok, err = self._ensure_bt_powered_sync()
                 if not ok:
                     return err
+                if clean_mac.upper() not in known_macs:
+                    rc_i, out_i, _ = self._run_cmd(["bluetoothctl", "info", clean_mac], timeout=4.0)
+                    if rc_i != 0 or "00001101-0000-1000-8000-00805f9b34fb" not in (out_i or "").lower():
+                        return f"Skipped BT trust/pair: {clean_mac} not in scan results or missing SPP UUID"
                 self._run_cmd(["bluetoothctl", "trust", clean_mac], timeout=4.0)
                 rc, out, perr = self._run_cmd(["bluetoothctl", "pair", clean_mac], timeout=8.0)
                 if rc == 0 or "AlreadyExists" in (out + perr):

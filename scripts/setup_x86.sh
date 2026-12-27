@@ -13,7 +13,7 @@ export PATH="/usr/local/sbin:/usr/sbin:/sbin:${PATH}"
 #   sudo bash scripts/setup_x86.sh --profile gpd-pocket3 --mode kiosk
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KIOSK_USER="${SUDO_USER:-$(ls /home 2>/dev/null | head -n 1 || true)}"
+KIOSK_USER="${SUDO_USER:-}"
 IFACE=""
 MODE="desktop"
 PROFILE="generic"
@@ -90,13 +90,17 @@ detect_wifi_iface() {
 if [[ -z "${IFACE}" ]]; then
   IFACE="$(detect_wired_iface)"
 fi
+if [[ ! "${IFACE}" =~ ^[a-zA-Z][a-zA-Z0-9_-]{1,14}$ ]]; then
+  echo "ERROR: Invalid Ethernet interface name '${IFACE}'" >&2
+  exit 1
+fi
 WIFI_IFACE="$(detect_wifi_iface)"
 
 echo "==> [1/6] Installing Linux networking packages (iface=${IFACE}, wifi=${WIFI_IFACE}, profile=${PROFILE}, mode=${MODE})..."
 apt-get update -qq
 apt-get install -y \
   lldpd ethtool iproute2 iputils-ping tcpdump arp-scan ieee-data iw \
-  iperf3 traceroute bluez nmap network-manager python3-venv python3-pip curl
+  iperf3 traceroute bluez nmap nftables network-manager python3-venv python3-pip curl
 
 if apt-cache show firmware-iwlwifi >/dev/null 2>&1; then
   apt-get install -y firmware-iwlwifi || true
@@ -120,11 +124,17 @@ systemctl restart lldpd
 echo "==> [3/6] Enforcing ip_forward=0, anti-ARP-flux sysctls, NetworkManager wired management & fast boot..."
 sysctl -w net.ipv4.ip_forward=0 >/dev/null || true
 cat >/etc/sysctl.d/99-jacktrace-arp.conf <<'EOF'
-# Prevent Linux ARP flux when wired and Wi-Fi interfaces share an L2 subnet
+# Prevent Linux ARP flux when wired and Wi-Fi interfaces share an L2 subnet & harden L3
+net.ipv4.ip_forward = 0
+net.ipv6.conf.all.forwarding = 0
 net.ipv4.conf.all.arp_ignore = 1
 net.ipv4.conf.default.arp_ignore = 1
 net.ipv4.conf.all.arp_announce = 2
 net.ipv4.conf.default.arp_announce = 2
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv6.conf.all.accept_redirects = 0
 EOF
 sysctl -p /etc/sysctl.d/99-jacktrace-arp.conf >/dev/null || true
 mkdir -p /etc/NetworkManager/conf.d
@@ -136,42 +146,56 @@ systemctl reload NetworkManager 2>/dev/null || systemctl restart NetworkManager 
 systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
 
-echo "==> [4/6] Ensuring optional tailcat binary for ephemeral WireGuard/DERP tunnels..."
+echo "==> [4/6] Ensuring pinned tailcat v0.8.0 binary for ephemeral WireGuard/DERP tunnels..."
+TAILCAT_VERSION="0.8.0"
 if ! command -v tailcat >/dev/null 2>&1; then
   ARCH="$(uname -m)"
   case "${ARCH}" in
-    x86_64|amd64) TC_ARCH="amd64" ;;
-    aarch64|arm64) TC_ARCH="arm64" ;;
-    *) TC_ARCH="" ;;
+    x86_64|amd64)
+      TC_ARCH="amd64"
+      TC_SHA256="46a243659c28249f42702ecad4af136a388d5c8f7a77a7eaaa77f98495d5ba61"
+      ;;
+    aarch64|arm64)
+      TC_ARCH="arm64"
+      TC_SHA256="15146751ae42730c93fa13ebf609c462c8d167bcfda0b67f8f9c337eb4981e99"
+      ;;
+    *)
+      TC_ARCH=""
+      TC_SHA256=""
+      ;;
   esac
-  if [[ -n "${TC_ARCH}" ]]; then
-    TC_URL="$(curl -fsSL --max-time 8 https://api.github.com/repos/tailscale/tailcat/releases/latest 2>/dev/null \
-      | grep -Eo "https://[^\"]+linux[_-]${TC_ARCH}[^\"]*\\.tar\\.gz" | head -n1 || true)"
-    if [[ -n "${TC_URL}" ]]; then
-      TMP_TC="$(mktemp -d)"
-      if curl -fsSL --max-time 25 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz" && tar -xzf "${TMP_TC}/tailcat.tgz" -C "${TMP_TC}"; then
+  if [[ -n "${TC_ARCH}" && -n "${TC_SHA256}" ]]; then
+    TC_URL="https://github.com/tailscale/tailcat/releases/download/v${TAILCAT_VERSION}/tailcat_${TAILCAT_VERSION}_linux_${TC_ARCH}.tar.gz"
+    TMP_TC="$(mktemp -d)"
+    if curl -fsSL --max-time 30 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz"; then
+      if echo "${TC_SHA256}  ${TMP_TC}/tailcat.tgz" | sha256sum -c -; then
+        tar --no-same-owner --no-same-permissions -xzf "${TMP_TC}/tailcat.tgz" -C "${TMP_TC}"
         TC_BIN="$(find "${TMP_TC}" -type f -name tailcat | head -n1 || true)"
         if [[ -n "${TC_BIN}" ]]; then
           install -m 0755 "${TC_BIN}" /usr/local/bin/tailcat
-          echo "    Installed tailcat to /usr/local/bin/tailcat"
+          echo "    Installed tailcat v${TAILCAT_VERSION} to /usr/local/bin/tailcat"
         fi
       else
-        echo "    [warn] tailcat download failed (offline?) — skipping optional tailcat install"
+        echo "    [warn] tailcat SHA-256 verification failed — skipping install" >&2
       fi
-      rm -rf "${TMP_TC}"
     else
-      echo "    [warn] Could not resolve tailcat release for ${TC_ARCH} — skipping"
+      echo "    [warn] tailcat download failed (offline?) — skipping optional tailcat install"
     fi
+    rm -rf "${TMP_TC}"
   fi
 fi
 
 echo "==> [5/6] Setting up Python virtual environment & pi-nettester.service..."
 python3 -m venv "${APP_DIR}/.venv"
-"${APP_DIR}/.venv/bin/pip" install --upgrade pip -q
-"${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/requirements.txt" -q
+"${APP_DIR}/.venv/bin/pip" install --no-cache-dir -r "${APP_DIR}/requirements.txt" -q
 
-sed "s|__APP_DIR__|${APP_DIR}|g; s|__IFACE__|${IFACE}|g" \
-  "${APP_DIR}/systemd/pi-nettester.service" >/etc/systemd/system/pi-nettester.service
+python3 - "${APP_DIR}/systemd/pi-nettester.service" "/etc/systemd/system/pi-nettester.service" "${APP_DIR}" "${IFACE}" <<'PY'
+import pathlib, sys
+src, dst, app_dir, iface = sys.argv[1:5]
+txt = pathlib.Path(src).read_text(encoding="utf-8")
+txt = txt.replace("__APP_DIR__", app_dir).replace("__IFACE__", iface)
+pathlib.Path(dst).write_text(txt, encoding="utf-8")
+PY
 
 mkdir -p /etc/systemd/system/pi-nettester.service.d
 cat >/etc/systemd/system/pi-nettester.service.d/x86-env.conf <<EOF
@@ -236,8 +260,8 @@ Categories=Network;System;Utility;
 StartupNotify=true
 EOF
 else
-  if [[ -z "${KIOSK_USER}" ]]; then
-    echo "Cannot determine non-root kiosk user; create a user first and re-run with sudo."
+  if [[ -z "${KIOSK_USER}" || "${KIOSK_USER}" == "root" ]] || ! id -u "${KIOSK_USER}" >/dev/null 2>&1; then
+    echo "ERROR: Cannot determine non-root kiosk user; run via sudo from a non-root account." >&2
     exit 1
   fi
   CHROME_PKG="chromium"
@@ -245,7 +269,11 @@ else
     CHROME_PKG="chromium-browser"
   fi
   apt-get install -y cage wlr-randr seatd libgl1-mesa-dri fonts-dejavu-core fonts-noto-color-emoji "${CHROME_PKG}"
-  CHROME_BIN="$(command -v chromium || command -v chromium-browser)"
+  CHROME_BIN="$(command -v chromium || command -v chromium-browser || true)"
+  if [[ -z "${CHROME_BIN}" ]]; then
+    echo "ERROR: chromium binary not found after install" >&2
+    exit 1
+  fi
   usermod -aG video,render,input,tty "${KIOSK_USER}" || true
   systemctl enable seatd || true
   systemctl start seatd || true
@@ -266,7 +294,14 @@ for _ in {1..24}; do
 done
 
 ${ROTATE_CMD}
-rm -rf /tmp/jacktrace-chromium
+PROFILE_BASE="\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}"
+if [[ -d "\${PROFILE_BASE}" && -w "\${PROFILE_BASE}" ]]; then
+  PROFILE_DIR="\${PROFILE_BASE}/jacktrace-chromium"
+  rm -rf "\${PROFILE_DIR}"
+  mkdir -p -m 0700 "\${PROFILE_DIR}"
+else
+  PROFILE_DIR="\$(mktemp -d)"
+fi
 exec "${CHROME_BIN}" \\
   --kiosk \\
   --ozone-platform=wayland \\
@@ -277,7 +312,7 @@ exec "${CHROME_BIN}" \\
   --disable-session-crashed-bubble \\
   --no-first-run \\
   --check-for-update-interval=31536000 \\
-  --user-data-dir=/tmp/jacktrace-chromium \\
+  --user-data-dir="\${PROFILE_DIR}" \\
   "http://127.0.0.1:8080/?mode=app"
 EOF
   chmod +x /usr/local/bin/jacktrace-kiosk-launch
@@ -299,6 +334,12 @@ Environment="WLR_LIBINPUT_NO_DEVICES=1"
 ExecStart=/usr/bin/cage -s -- /usr/local/bin/jacktrace-kiosk-launch
 Restart=always
 RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
 
 [Install]
 WantedBy=graphical.target multi-user.target

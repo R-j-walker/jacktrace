@@ -88,17 +88,28 @@ def test_snmp_v2c_getbulk_encode_walk_and_getnext_fallback():
     sent_tags: list[int] = []
 
     class _FakeBulkSock:
+        def __init__(self):
+            self.last_req_id = 42
+
         def settimeout(self, _t):
             pass
 
         def sendto(self, data: bytes, _addr):
-            # Extract PDU tag by searching for 0xA5 vs 0xA1
+            # Extract PDU tag by searching for 0xA5 vs 0xA1 and echo request-id
             sent_tags.append(0xA5 if b"\xa5" in data else 0xA1)
+            from app.snmp_client import _dec_tlv, _dec_ber_value
+            _, msg_body, _ = _dec_tlv(data, 0)
+            pos = 0
+            _, _, pos = _dec_tlv(msg_body, pos)
+            _, _, pos = _dec_tlv(msg_body, pos)
+            _, pdu_body, _ = _dec_tlv(msg_body, pos)
+            t_req, v_req, _ = _dec_tlv(pdu_body, 0)
+            self.last_req_id = int(_dec_ber_value(t_req, v_req))
 
         def recvfrom(self, _bufsize: int):
             if len(sent_tags) == 1:
                 resp = _build_snmp_get_response(
-                    42,
+                    self.last_req_id,
                     [
                         ("1.3.6.1.2.1.2.2.1.2.1", "Gi1/0/1"),
                         ("1.3.6.1.2.1.2.2.1.2.2", "Gi1/0/2"),
@@ -106,7 +117,7 @@ def test_snmp_v2c_getbulk_encode_walk_and_getnext_fallback():
                     ],
                 )
                 return resp, ("10.0.0.1", 161)
-            return _build_snmp_get_response(42, []), ("10.0.0.1", 161)
+            return _build_snmp_get_response(self.last_req_id, []), ("10.0.0.1", 161)
 
     res_bulk, method_bulk = _snmp_walk_table(_FakeBulkSock(), "10.0.0.1", "public", "1.3.6.1.2.1.2.2.1.2")
     assert method_bulk == "GETBULK"
@@ -116,16 +127,27 @@ def test_snmp_v2c_getbulk_encode_walk_and_getnext_fallback():
     calls = {"n": 0}
 
     class _FakeFallbackSock:
-        def sendto(self, _data: bytes, _addr):
+        def __init__(self):
+            self.last_req_id = 1
+
+        def sendto(self, data: bytes, _addr):
             calls["n"] += 1
+            from app.snmp_client import _dec_tlv, _dec_ber_value
+            _, msg_body, _ = _dec_tlv(data, 0)
+            pos = 0
+            _, _, pos = _dec_tlv(msg_body, pos)
+            _, _, pos = _dec_tlv(msg_body, pos)
+            _, pdu_body, _ = _dec_tlv(msg_body, pos)
+            t_req, v_req, _ = _dec_tlv(pdu_body, 0)
+            self.last_req_id = int(_dec_ber_value(t_req, v_req))
 
         def recvfrom(self, _bufsize: int):
             idx = calls["n"]
             if idx == 1:
-                return _build_snmp_get_response(1, [], err_status=5), ("10.0.0.1", 161)
+                return _build_snmp_get_response(self.last_req_id, [], err_status=5), ("10.0.0.1", 161)
             if idx == 2:
-                return _build_snmp_get_response(2, [("1.3.6.1.2.1.2.2.1.2.5", "Eth1/5")]), ("10.0.0.1", 161)
-            return _build_snmp_get_response(3, [("1.3.6.1.2.1.2.2.1.3.1", 6)]), ("10.0.0.1", 161)
+                return _build_snmp_get_response(self.last_req_id, [("1.3.6.1.2.1.2.2.1.2.5", "Eth1/5")]), ("10.0.0.1", 161)
+            return _build_snmp_get_response(self.last_req_id, [("1.3.6.1.2.1.2.2.1.3.1", 6)]), ("10.0.0.1", 161)
 
     res_next, method_next = _snmp_walk_table(_FakeFallbackSock(), "10.0.0.1", "public", "1.3.6.1.2.1.2.2.1.2")
     assert method_next == "GETNEXT"
@@ -415,7 +437,7 @@ def test_frontend_es_modules_and_window_handler_completeness():
                     called.add(fn)
 
     app_js = (BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")
-    m_win = re.search(r"Object\.assign\(window,\s*\{(.*?)\}\s*\);", app_js, re.S)
+    m_win = re.search(r"Object\.assign\(Object\.create\(null\),\s*\{(.*?)\}\s*\);", app_js, re.S)
     assert m_win is not None
     exported = {tok.split(":")[0].strip() for tok in m_win.group(1).split(",") if tok.strip()}
     missing = sorted(called - exported)

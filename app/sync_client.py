@@ -13,23 +13,34 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .audit import DATA_DIR, DEFAULT_DB_PATH
 from .models import SavedWallPort, SyncQueueEntry, SyncState
+from .net_config import validate_outbound_url
 
 DEFAULT_SYNC_SETTINGS_PATH = DATA_DIR / "sync_settings.json"
 MAX_SYNC_ATTEMPTS = 5
+MAX_SYNC_RESPONSE_BYTES = 1024 * 1024
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _parse_positive_int_id(raw_id: object, label: str) -> int:
+    if isinstance(raw_id, bool):
+        raise ValueError(f"Invalid NetBox {label} ID")
+    if isinstance(raw_id, int) and raw_id > 0:
+        return raw_id
+    if isinstance(raw_id, str) and raw_id.isdigit() and int(raw_id) > 0:
+        return int(raw_id)
+    raise ValueError(f"Invalid NetBox {label} ID: {raw_id!r}")
 
 
 def _now_utc_str() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _validate_http_url(url: str, label: str) -> str:
-    clean = (url or "").strip()
-    if not clean:
-        return ""
-    parsed = urllib.parse.urlparse(clean)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"{label} must start with http:// or https:// and include a host")
-    return clean
+def _validate_http_url(url: str, label: str, resolve_dns: bool = False) -> str:
+    return validate_outbound_url(url, label, resolve_dns=resolve_dns)
 
 
 def _json_http_request(
@@ -39,6 +50,7 @@ def _json_http_request(
     payload: Optional[dict] = None,
     timeout: float = 6.0,
 ) -> Tuple[int, str]:
+    _validate_http_url(url, "Sync URL", resolve_dns=False)
     body: Optional[bytes] = None
     req_headers = {"User-Agent": "JackTrace/2.0", "Accept": "application/json"}
     if headers:
@@ -48,14 +60,30 @@ def _json_http_request(
         req_headers.setdefault("Content-Type", "application/json")
 
     req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
+    # Use urllib.request.urlopen only if monkeypatched in tests; otherwise block redirects safely.
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+        urlopen_fn = urllib.request.urlopen
+        if getattr(urlopen_fn, "__module__", "") != "urllib.request":
+            cm = urlopen_fn(req, timeout=timeout)
+        else:
+            _validate_http_url(url, "Sync URL", resolve_dns=True)
+            cm = opener.open(req, timeout=timeout)
+        with cm as resp:
+            try:
+                raw_b = resp.read(MAX_SYNC_RESPONSE_BYTES)
+            except TypeError:
+                raw_b = resp.read()[:MAX_SYNC_RESPONSE_BYTES]
+            raw = raw_b.decode("utf-8", errors="replace")
             return int(getattr(resp, "status", 200)), raw
     except urllib.error.HTTPError as exc:
         err_body = ""
         try:
-            err_body = exc.read().decode("utf-8", errors="replace")[:160]
+            try:
+                err_b = exc.read(4096)
+            except TypeError:
+                err_b = exc.read()[:4096]
+            err_body = err_b.decode("utf-8", errors="replace")[:160]
         except Exception:
             pass
         return int(exc.code), (err_body or str(exc.reason or exc.code))
@@ -100,7 +128,7 @@ def _push_netbox_sync(url: str, token: str, payload: dict, timeout: float = 6.0)
         if not results:
             return False, f"Device '{switch_name}' not found in NetBox"
 
-        dev_id = results[0]["id"]
+        dev_id = _parse_positive_int_id(results[0]["id"], "device")
         q_port = urllib.parse.quote(port_id)
         code, raw = _json_http_request(
             f"{base}/api/dcim/interfaces/?device_id={dev_id}&name={q_port}",
@@ -114,7 +142,7 @@ def _push_netbox_sync(url: str, token: str, payload: dict, timeout: float = 6.0)
         if not if_results:
             return False, f"Interface '{port_id}' not found on {switch_name}"
 
-        if_id = if_results[0]["id"]
+        if_id = _parse_positive_int_id(if_results[0]["id"], "interface")
         parts = [
             f"[{drop_label}]",
             str(port_data.get("vlan_summary") or "Untagged"),

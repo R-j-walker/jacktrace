@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 from .models import DiscoveredHost, SubnetScanState
+from .nic_tap import validate_eth_iface
 from .oui_db import lookup_mac_vendor
 
 PROBE_PORTS = (22, 23, 53, 80, 88, 139, 389, 443, 445, 554, 3389, 5000, 5001, 8006, 8080, 8443, 9100)
@@ -102,6 +103,10 @@ def _run_arp_scan(iface: str, cidr: str) -> Dict[str, Tuple[str, Optional[float]
     Use `arp-scan` if installed on Linux for fast, complete L2 host + MAC + RTT discovery.
     Returns dict: ip -> (mac, rtt_ms)
     """
+    try:
+        validate_eth_iface(iface)
+    except ValueError:
+        return {}
     found: Dict[str, Tuple[str, Optional[float]]] = {}
     for prefix in ([], ["sudo", "-n"]):
         try:
@@ -114,6 +119,7 @@ def _run_arp_scan(iface: str, cidr: str) -> Dict[str, Tuple[str, Optional[float]
                     "--quiet",
                     "--retry=2",
                     "--timeout=250",
+                    "--",
                     cidr,
                 ],
                 capture_output=True,

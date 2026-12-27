@@ -3,9 +3,10 @@ import contextlib
 import os
 import re
 import shutil
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 from .audit import make_qr_data_uri
 from .config import settings
@@ -31,13 +32,16 @@ def find_tailcat_binary() -> Optional[str]:
     return None
 
 
-def find_ssh_authorized_keys() -> Optional[str]:
-    """Locate an existing non-empty SSH authorized_keys file for public-key auth."""
-    candidates = [Path.home() / ".ssh" / "authorized_keys"]
+def find_ssh_authorized_keys_with_owner() -> Optional[Tuple[str, Optional[int], Optional[int]]]:
+    """Locate a safe, non-symlink, non-group/world-writable authorized_keys file and its (uid, gid)."""
+    candidates = [
+        Path("/etc/jacktrace/tailcat_authorized_keys"),
+        Path("/root/.ssh/authorized_keys"),
+        Path.home() / ".ssh" / "authorized_keys",
+    ]
     home_root = Path("/home")
     if home_root.is_dir():
         candidates.extend(sorted(home_root.glob("*/.ssh/authorized_keys")))
-    candidates.append(Path("/root/.ssh/authorized_keys"))
 
     seen = set()
     for cand in candidates:
@@ -46,11 +50,26 @@ def find_ssh_authorized_keys() -> Optional[str]:
             continue
         seen.add(cand_str)
         try:
-            if cand.is_file() and cand.stat().st_size > 0:
-                return cand_str
+            st = os.lstat(cand_str)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+                continue
+            if os.name != "nt":
+                if (st.st_mode & 0o022) != 0:
+                    continue
+                parent_st = os.lstat(str(cand.parent))
+                if stat.S_ISLNK(parent_st.st_mode) or (parent_st.st_mode & 0o022) != 0:
+                    continue
+                return cand_str, int(st.st_uid), int(st.st_gid)
+            return cand_str, None, None
         except OSError:
             continue
     return None
+
+
+def find_ssh_authorized_keys() -> Optional[str]:
+    """Locate an existing safe non-empty SSH authorized_keys file for public-key auth."""
+    found = find_ssh_authorized_keys_with_owner()
+    return found[0] if found else None
 
 
 def parse_tailcat_address(text: str) -> Optional[str]:
@@ -118,6 +137,7 @@ class TailcatManager:
         self._tailcat_proc: Optional[asyncio.subprocess.Process] = None
         self._tcpdump_proc: Optional[asyncio.subprocess.Process] = None
         self._reader_task: Optional[asyncio.Task] = None
+        self._lock = asyncio.Lock()
 
     def _notify(self) -> None:
         if self.on_change:
@@ -129,12 +149,21 @@ class TailcatManager:
         iface: str = "eth0",
         demo_mode: bool = False,
     ) -> TailcatState:
+        async with self._lock:
+            return await self._start_locked(mode, iface=iface, demo_mode=demo_mode)
+
+    async def _start_locked(
+        self,
+        mode: str,
+        iface: str = "eth0",
+        demo_mode: bool = False,
+    ) -> TailcatState:
         clean_mode = (mode or "").strip().lower()
         if clean_mode not in TAILCAT_MODES:
             raise ValueError(f"Unsupported Tailcat mode '{mode}'; expected one of {', '.join(TAILCAT_MODES)}")
 
-        target_iface = validate_capture_iface(iface) if clean_mode == "pcap_stream" else (iface or settings.iface)
-        await self.stop(notify=False)
+        target_iface = validate_capture_iface(iface or settings.iface)
+        await self._stop_locked(notify=False)
 
         if demo_mode or os.name == "nt":
             demo_addr = f"tcDemoJackTrace{clean_mode.upper()}WireGuardKey9xQ2mK7vP4nR8s"
@@ -184,13 +213,19 @@ class TailcatManager:
                     stderr=asyncio.subprocess.PIPE,
                 )
             elif clean_mode == "ssh":
-                ak_path = find_ssh_authorized_keys()
-                if not ak_path:
-                    msg = "No SSH authorized_keys found — add a public key before enabling Tailcat SSH"
+                ak_info = find_ssh_authorized_keys_with_owner()
+                if not ak_info:
+                    msg = "No safe SSH authorized_keys found — add a 0600 public key file before enabling Tailcat SSH"
                     self.state.status = "SSH Key Required"
                     self.state.error = msg
                     self._notify()
                     raise RuntimeError(msg)
+                ak_path, ak_uid, ak_gid = ak_info
+                drop_kwargs = {}
+                if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0 and ak_uid is not None and ak_uid != 0:
+                    drop_kwargs["user"] = ak_uid
+                    if ak_gid is not None:
+                        drop_kwargs["group"] = ak_gid
                 self._tailcat_proc = await asyncio.create_subprocess_exec(
                     bin_path,
                     "serve",
@@ -198,6 +233,7 @@ class TailcatManager:
                     "ssh",
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.PIPE,
+                    **drop_kwargs,
                 )
             elif clean_mode == "pcap_stream":
                 r_fd, w_fd = os.pipe()
@@ -226,11 +262,11 @@ class TailcatManager:
                     with contextlib.suppress(OSError):
                         os.close(w_fd)
         except RuntimeError:
-            await self.stop(notify=False)
+            await self._stop_locked(notify=False)
             raise
         except Exception as exc:
             err_msg = f"Failed to launch tailcat ({clean_mode}): {exc}"
-            await self.stop(notify=False)
+            await self._stop_locked(notify=False)
             self.state.error = err_msg
             self.state.status = "Start Failed"
             self._notify()
@@ -262,7 +298,7 @@ class TailcatManager:
                 break
 
         if not addr:
-            await self.stop(notify=False)
+            await self._stop_locked(notify=False)
             err_msg = last_err_line or f"Timed out waiting for tailcat address ({clean_mode})"
             self.state.error = err_msg[:160]
             self.state.status = "Address Timeout"
@@ -319,6 +355,10 @@ class TailcatManager:
             self._notify()
 
     async def stop(self, notify: bool = True) -> TailcatState:
+        async with self._lock:
+            return await self._stop_locked(notify=notify)
+
+    async def _stop_locked(self, notify: bool = True) -> TailcatState:
         task = self._reader_task
         self._reader_task = None
         if task and not task.done():

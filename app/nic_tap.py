@@ -8,7 +8,7 @@ from typing import Callable, List, Optional, Tuple
 from .config import settings
 from .models import InlineTapState, NetworkHardwareState, NicInterfaceInfo
 
-IFACE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{2,15}$")
+IFACE_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{1,14}$")
 
 
 def _resolve_bin(name: str) -> str:
@@ -56,13 +56,17 @@ def parse_ethtool_max_speed(ethtool_text: str) -> int:
     return 100
 
 
-def validate_eth_iface(iface: str) -> str:
+def validate_eth_iface(iface: str, require_exists: bool = False) -> str:
     clean = (iface or "").strip()
     if not IFACE_NAME_RE.match(clean):
         raise ValueError("Invalid Ethernet interface name")
     low = clean.lower()
     if low == "lo" or low.startswith(("br", "wlan", "wlp", "docker", "veth", "virbr")):
         raise ValueError(f"Interface '{clean}' cannot be used as a wired test port")
+    if require_exists and os.name != "nt":
+        net_dir = "/sys/class/net"
+        if not _is_wired_nic_dir(net_dir, clean):
+            raise ValueError(f"Interface '{clean}' does not exist as a physical wired NIC")
     return clean
 
 

@@ -444,7 +444,7 @@ async def api_host_inspect(req: HostInspectRequest, rt=Depends(get_runtime)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     existing = next((h for h in rt.latest_snapshot.scan.hosts if h.ip == clean_ip), None)
-    return await inspect_host_deep(clean_ip, existing, rt.demo_mode)
+    return await inspect_host_deep(clean_ip, existing, rt.demo_mode, iface=None if rt.demo_mode else rt.iface)
 
 
 @router.post("/api/host/wol")
@@ -454,7 +454,7 @@ async def api_host_wol(req: HostWolRequest, rt=Depends(get_runtime)):
             build_wol_magic_packet(req.mac)
             ok = True
         else:
-            ok = await asyncio.to_thread(send_wol_packet, req.mac)
+            ok = await asyncio.to_thread(send_wol_packet, req.mac, "255.255.255.255", rt.iface)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {

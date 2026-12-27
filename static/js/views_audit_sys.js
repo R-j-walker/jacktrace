@@ -409,7 +409,8 @@ export function renderAuditView(audit) {
   if (audit.companion_url) {
     try {
       const u = new URL(audit.companion_url);
-      relMobile = u.pathname + u.search;
+      const candidate = u.pathname + u.search;
+      relMobile = (candidate.startsWith('/') && !candidate.startsWith('//')) ? candidate : '/mobile';
     } catch (_) {
       relMobile = '/mobile';
     }
@@ -1049,12 +1050,23 @@ export async function startDot1xNow() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ identity: S.dot1xDraft.identity, password: S.dot1xDraft.password, method: 'PEAP' })
   });
+  S.dot1xDraft.password = '';
+  if (res.status === 401) {
+    openAuthPinModal('Remote access PIN required');
+    return;
+  }
   if (res.ok) {
     H.renderSnapshot(await res.json());
   } else {
     const err = await res.json().catch(() => ({}));
     document.getElementById('d1x-detail-lbl').textContent = err.detail || '802.1X start failed';
   }
+}
+
+export function toggleWiredUiAccess() {
+  const sys = (S.latestSnap && S.latestSnap.system) || {};
+  const nextAllow = !Boolean(sys.wired_ui_allowed);
+  apiPost('/api/system/wired-ui', { allow: nextAllow });
 }
 
 export function stopDot1xNow() {
@@ -1135,8 +1147,8 @@ export function renderWifiClientPane(wc) {
           <div class="wifi-sub-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</div>
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0;">
-          <button class="mini-btn ${p.active ? 'active' : ''}" ${busy || p.active ? 'disabled' : ''} onclick="joinClientSavedIdx(${idx})">${p.active ? 'Active' : 'Use'}</button>
-          <button class="del-btn" ${busy ? 'disabled' : ''} onclick="forgetClientIdx(${idx})" title="Forget network">×</button>
+          <button class="mini-btn ${p.active ? 'active' : ''}" ${busy || p.active ? 'disabled' : ''} data-action="joinClientSavedIdx" data-arg="${idx}" data-arg-type="num">${p.active ? 'Active' : 'Use'}</button>
+          <button class="del-btn" ${busy ? 'disabled' : ''} data-action="forgetClientIdx" data-arg="${idx}" data-arg-type="num" title="Forget network">×</button>
         </div>
       </div>
     `).join('');
@@ -1156,7 +1168,7 @@ export function renderWifiClientPane(wc) {
           <div style="font-size:11px;" class="wifi-ssid-txt ${n.in_use ? 'assoc' : ''}">${n.in_use ? '● ' : ''}${esc(n.ssid)}</div>
           <div class="wifi-sub-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(n.signal_pct)}% • ${esc(n.band)} • ${esc(n.security)}${tag}</div>
         </div>
-        <button class="mini-btn ${n.in_use ? 'active' : ''}" ${busy || n.in_use ? 'disabled' : ''} onclick="joinClientAvailIdx(${idx})">${n.in_use ? 'Connected' : 'Join'}</button>
+        <button class="mini-btn ${n.in_use ? 'active' : ''}" ${busy || n.in_use ? 'disabled' : ''} data-action="joinClientAvailIdx" data-arg="${idx}" data-arg-type="num">${n.in_use ? 'Connected' : 'Join'}</button>
       </div>`;
     }).join('');
   if (availEl && hasChanged('wcli-avail-list', availHtml)) {
@@ -1447,7 +1459,7 @@ export function renderPrinterPane(prt, audit) {
           <div style="font-size:11px;" class="wifi-ssid-txt">${esc(d.name)}</div>
           <div class="wifi-sub-txt mono">${esc(d.mac)} • ${badge}</div>
         </div>
-        <button class="mini-btn ${sel ? 'active' : ''}" onclick="selectPrinterByIdx(${idx})">${sel ? '✓ Active' : 'Pair / Use'}</button>
+        <button class="mini-btn ${sel ? 'active' : ''}" data-action="selectPrinterByIdx" data-arg="${idx}" data-arg-type="num">${sel ? '✓ Active' : 'Pair / Use'}</button>
       </div>`;
     }).join('');
   if (listEl && hasChanged('prt-dev-list', prtHtml)) {
@@ -1527,7 +1539,7 @@ export function renderNicsPane(hw, link) {
           <div style="font-size:11.5px;" class="wifi-ssid-txt">${esc(n.iface)} • <span class="v-amber">${spd}</span> (${usbTag} / ${esc(n.driver)} / ${capTag})</div>
           <div class="wifi-sub-txt mono">MAC: ${esc(n.mac)} • State: ${esc(n.operstate)}</div>
         </div>
-        <button class="mini-btn ${n.active ? 'active' : ''}" ${tap.active ? 'disabled' : ''} onclick="selectTestNic('${esc(n.iface)}')">${n.active ? '✓ Active' : 'Use Port'}</button>
+        <button class="mini-btn ${n.active ? 'active' : ''}" ${tap.active ? 'disabled' : ''} data-action="selectTestNic" data-arg="${esc(n.iface)}">${n.active ? '✓ Active' : 'Use Port'}</button>
       </div>`;
     }).join('');
   if (listEl && hasChanged('sys-nic-list', nicsHtml)) {

@@ -192,56 +192,56 @@ export function renderTouchKeyboard() {
 
   if (S.kbMode === 'ip') {
     const keys = [
-      { lbl: '1', fn: "kbType('1')" },
-      { lbl: '2', fn: "kbType('2')" },
-      { lbl: '3', fn: "kbType('3')" },
-      { lbl: '/', fn: "kbType('/')" },
-      { lbl: '4', fn: "kbType('4')" },
-      { lbl: '5', fn: "kbType('5')" },
-      { lbl: '6', fn: "kbType('6')" },
-      { lbl: ':', fn: "kbType(':')" },
-      { lbl: '7', fn: "kbType('7')" },
-      { lbl: '8', fn: "kbType('8')" },
-      { lbl: '9', fn: "kbType('9')" },
-      { lbl: 'HEX', cls: 'kb-key-alt', fn: 'toggleKbLayoutMode()' },
-      { lbl: '.', fn: "kbType('.')" },
-      { lbl: '0', fn: "kbType('0')" },
-      { lbl: '⌫', cls: 'kb-key-alt', fn: 'kbBackspace()' },
-      { lbl: '✓ DONE', cls: 'kb-key-alt', fn: 'kbSubmit()' }
+      { lbl: '1', act: 'kbType', arg: '1' },
+      { lbl: '2', act: 'kbType', arg: '2' },
+      { lbl: '3', act: 'kbType', arg: '3' },
+      { lbl: '/', act: 'kbType', arg: '/' },
+      { lbl: '4', act: 'kbType', arg: '4' },
+      { lbl: '5', act: 'kbType', arg: '5' },
+      { lbl: '6', act: 'kbType', arg: '6' },
+      { lbl: ':', act: 'kbType', arg: ':' },
+      { lbl: '7', act: 'kbType', arg: '7' },
+      { lbl: '8', act: 'kbType', arg: '8' },
+      { lbl: '9', act: 'kbType', arg: '9' },
+      { lbl: 'HEX', cls: 'kb-key-alt', act: 'toggleKbLayoutMode' },
+      { lbl: '.', act: 'kbType', arg: '.' },
+      { lbl: '0', act: 'kbType', arg: '0' },
+      { lbl: '⌫', cls: 'kb-key-alt', act: 'kbBackspace' },
+      { lbl: '✓ DONE', cls: 'kb-key-alt', act: 'kbSubmit' }
     ];
     container.innerHTML = `<div class="kb-numpad">${
-      keys.map(k => `<button class="kb-key ${k.cls || ''}" onclick="${k.fn}">${k.lbl}</button>`).join('')
+      keys.map(k => `<button class="kb-key ${k.cls || ''}" data-action="${k.act}"${k.arg !== undefined ? ` data-arg="${esc(k.arg)}"` : ''}>${k.lbl}</button>`).join('')
     }</div>`;
     return;
   }
 
   if (S.kbMode === 'hex') {
     const hexKeys = [
-      { lbl: '0', fn: "kbType('0')" },
-      { lbl: '1', fn: "kbType('1')" },
-      { lbl: '2', fn: "kbType('2')" },
-      { lbl: 'A', fn: "kbType('A')" },
-      { lbl: '3', fn: "kbType('3')" },
-      { lbl: '4', fn: "kbType('4')" },
-      { lbl: '5', fn: "kbType('5')" },
-      { lbl: 'B', fn: "kbType('B')" },
-      { lbl: '6', fn: "kbType('6')" },
-      { lbl: '7', fn: "kbType('7')" },
-      { lbl: '8', fn: "kbType('8')" },
-      { lbl: 'C', fn: "kbType('C')" },
-      { lbl: '9', fn: "kbType('9')" },
-      { lbl: ':', fn: "kbType(':')" },
-      { lbl: '-', fn: "kbType('-')" },
-      { lbl: 'D', fn: "kbType('D')" },
-      { lbl: 'E', fn: "kbType('E')" },
-      { lbl: 'F', fn: "kbType('F')" },
-      { lbl: '⌫', cls: 'kb-key-alt', fn: 'kbBackspace()' },
-      { lbl: '✓ DONE', cls: 'kb-key-alt', fn: 'kbSubmit()' },
-      { lbl: 'CLR', cls: 'kb-key-alt', fn: 'kbClear()' },
-      { lbl: 'ABC', cls: 'kb-key-alt', fn: 'toggleKbLayoutMode()' }
+      { lbl: '0', act: 'kbType', arg: '0' },
+      { lbl: '1', act: 'kbType', arg: '1' },
+      { lbl: '2', act: 'kbType', arg: '2' },
+      { lbl: 'A', act: 'kbType', arg: 'A' },
+      { lbl: '3', act: 'kbType', arg: '3' },
+      { lbl: '4', act: 'kbType', arg: '4' },
+      { lbl: '5', act: 'kbType', arg: '5' },
+      { lbl: 'B', act: 'kbType', arg: 'B' },
+      { lbl: '6', act: 'kbType', arg: '6' },
+      { lbl: '7', act: 'kbType', arg: '7' },
+      { lbl: '8', act: 'kbType', arg: '8' },
+      { lbl: 'C', act: 'kbType', arg: 'C' },
+      { lbl: '9', act: 'kbType', arg: '9' },
+      { lbl: ':', act: 'kbType', arg: ':' },
+      { lbl: '-', act: 'kbType', arg: '-' },
+      { lbl: 'D', act: 'kbType', arg: 'D' },
+      { lbl: 'E', act: 'kbType', arg: 'E' },
+      { lbl: 'F', act: 'kbType', arg: 'F' },
+      { lbl: '⌫', cls: 'kb-key-alt', act: 'kbBackspace' },
+      { lbl: '✓ DONE', cls: 'kb-key-alt', act: 'kbSubmit' },
+      { lbl: 'CLR', cls: 'kb-key-alt', act: 'kbClear' },
+      { lbl: 'ABC', cls: 'kb-key-alt', act: 'toggleKbLayoutMode' }
     ];
     container.innerHTML = `<div class="kb-hexpad">${
-      hexKeys.map(k => `<button class="kb-key ${k.cls || ''}" onclick="${k.fn}">${k.lbl}</button>`).join('')
+      hexKeys.map(k => `<button class="kb-key ${k.cls || ''}" data-action="${k.act}"${k.arg !== undefined ? ` data-arg="${esc(k.arg)}"` : ''}>${k.lbl}</button>`).join('')
     }</div>`;
     return;
   }
@@ -249,7 +249,7 @@ export function renderTouchKeyboard() {
   S.kbKeyChars = [];
   const renderRow = (arr) => arr.map(ch => {
     const idx = S.kbKeyChars.push(ch) - 1;
-    return `<button class="kb-key" onclick="kbTypeIdx(${idx})">${esc(ch)}</button>`;
+    return `<button class="kb-key" data-action="kbTypeIdx" data-arg="${idx}" data-arg-type="num">${esc(ch)}</button>`;
   }).join('');
 
   if (S.kbSymbols) {
@@ -263,11 +263,11 @@ export function renderTouchKeyboard() {
       <div class="kb-row">${renderRow(s3)}</div>
       <div class="kb-row">${renderRow(s4)}</div>
       <div class="kb-row">
-        <button class="kb-key kb-key-alt" onclick="kbToggleSymbols()">ABC</button>
-        <button class="kb-key kb-key-alt" onclick="kbClear()">CLR</button>
-        <button class="kb-key kb-key-space" onclick="kbType(' ')">SPACE</button>
-        <button class="kb-key kb-key-alt" onclick="kbBackspace()">⌫</button>
-        <button class="kb-key kb-key-alt" style="background:#16a34a;color:#fff;" onclick="kbSubmit()">✓ DONE</button>
+        <button class="kb-key kb-key-alt" data-action="kbToggleSymbols">ABC</button>
+        <button class="kb-key kb-key-alt" data-action="kbClear">CLR</button>
+        <button class="kb-key kb-key-space" data-action="kbType" data-arg=" ">SPACE</button>
+        <button class="kb-key kb-key-alt" data-action="kbBackspace">⌫</button>
+        <button class="kb-key kb-key-alt" style="background:#16a34a;color:#fff;" data-action="kbSubmit">✓ DONE</button>
       </div>
     `;
     return;
@@ -283,15 +283,15 @@ export function renderTouchKeyboard() {
     <div class="kb-row">${renderRow(row2)}</div>
     <div class="kb-row">${renderRow(row3)}</div>
     <div class="kb-row">
-      <button class="kb-key kb-key-alt" style="${S.kbShift ? 'background:#f59e0b;color:#111214;' : ''}" onclick="kbToggleShift()">⇧</button>
+      <button class="kb-key kb-key-alt" style="${S.kbShift ? 'background:#f59e0b;color:#111214;' : ''}" data-action="kbToggleShift">⇧</button>
       ${renderRow(row4Chars)}
     </div>
     <div class="kb-row">
-      <button class="kb-key kb-key-alt" onclick="kbToggleSymbols()">!@#</button>
-      <button class="kb-key kb-key-alt" onclick="kbClear()">CLR</button>
-      <button class="kb-key kb-key-space" onclick="kbType(' ')">SPACE</button>
-      <button class="kb-key kb-key-alt" onclick="kbBackspace()">⌫</button>
-      <button class="kb-key kb-key-alt" style="background:#16a34a;color:#fff;" onclick="kbSubmit()">✓ DONE</button>
+      <button class="kb-key kb-key-alt" data-action="kbToggleSymbols">!@#</button>
+      <button class="kb-key kb-key-alt" data-action="kbClear">CLR</button>
+      <button class="kb-key kb-key-space" data-action="kbType" data-arg=" ">SPACE</button>
+      <button class="kb-key kb-key-alt" data-action="kbBackspace">⌫</button>
+      <button class="kb-key kb-key-alt" style="background:#16a34a;color:#fff;" data-action="kbSubmit">✓ DONE</button>
     </div>
   `;
 }
@@ -352,7 +352,7 @@ export function renderCmdPaletteResults() {
   if (S.cmdPaletteActiveIdx >= S.cmdPaletteItems.length) S.cmdPaletteActiveIdx = 0;
 
   listEl.innerHTML = S.cmdPaletteItems.length
-    ? S.cmdPaletteItems.map((it, idx) => `<div class="cmdp-item ${idx === S.cmdPaletteActiveIdx ? 'active' : ''}" onclick="runCmdPaletteIdx(${idx})">
+    ? S.cmdPaletteItems.map((it, idx) => `<div class="cmdp-item ${idx === S.cmdPaletteActiveIdx ? 'active' : ''}" data-action="runCmdPaletteIdx" data-arg="${idx}" data-arg-type="num">
         <span>${esc(it.label)}</span><span class="cmdp-cat">${esc(it.cat)}</span>
       </div>`).join('')
     : '<div style="font-size:11px;color:#71717a;padding:12px;text-align:center;">No matching views, hosts, or drops</div>';

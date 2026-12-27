@@ -72,10 +72,10 @@ def test_parse_nmcli_connections_and_device_show():
     assert profs[1]["name"] == "Phone-Hotspot"
     assert profs[1]["active"] is False
 
-    dev_raw = "GENERAL.CONNECTION:netplan-wlan0-corp\nIP4.ADDRESS[1]:192.168.0.110/24\n"
+    dev_raw = "GENERAL.CONNECTION:netplan-wlan0-corp\nIP4.ADDRESS[1]:192.0.2.110/24\n"
     prof_name, ipv4 = parse_nmcli_device_show(dev_raw)
     assert prof_name == "netplan-wlan0-corp"
-    assert ipv4 == "192.168.0.110"
+    assert ipv4 == "192.0.2.110"
 
 
 def test_wifi_client_validation():

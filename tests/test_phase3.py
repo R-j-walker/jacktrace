@@ -160,7 +160,7 @@ def test_hardware_tdr_mdio_sequence_and_link_restore():
 
 
 def test_live_switch_flp_collision_handling():
-    # 1. Reproduce live Grandstream GWN7806P register dump (ctrl=0x0008, fault=0x0001, raw=0xFFFF/0x50B8)
+    # 1. Reproduce synthetic switch register dump (ctrl=0x0008, fault=0x0001, raw=0xFFFF/0x50B8)
     fake_phy = FakeBroadcomMdio(
         fault_code=0x0001,
         lengths_cm=(0xFFFF, 0xFFFF, 0xFFFF, 0x50B8),

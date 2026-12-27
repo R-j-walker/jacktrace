@@ -650,7 +650,7 @@ def run_hardware_tdr_sync(
             return netlink_res.model_copy(update={"cable_type": eff_type, "nvp_pct": eff_nvp})
 
         # Ensure interface is administratively UP so PHY clock is awake
-        subprocess.run(["ip", "link", "set", "dev", iface, "up"], capture_output=True, check=False)
+        subprocess.run(["ip", "link", "set", "dev", iface, "up"], capture_output=True, timeout=3.0, check=False)
 
     factory = mdio_factory or MdioBusAccessor
     try:
@@ -782,4 +782,4 @@ def run_hardware_tdr_sync(
                 pass
         mdio.close()
         if phy_modified and mdio_factory is None:
-            subprocess.run(["ethtool", "-s", iface, "autoneg", "on"], capture_output=True, check=False)
+            subprocess.run(["ethtool", "-s", iface, "autoneg", "on"], capture_output=True, timeout=3.0, check=False)

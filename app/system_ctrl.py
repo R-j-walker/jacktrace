@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any, Optional, Tuple, Union
 
 from .models import PlatformCapabilities, SystemHealthState
+from .nic_tap import validate_eth_iface
 from .version import APP_VERSION
 
 DEFAULT_CMDLINE_PATH = Path("/boot/firmware/cmdline.txt")
@@ -293,7 +295,20 @@ def set_dsi_flipped(
         tokens = [t for t in raw.split() if not t.startswith("video=DSI-1:")]
         if flipped:
             tokens.append(DSI_ROTATE_TOKEN)
-        p.write_text(" ".join(tokens) + "\n", encoding="utf-8")
+        content = " ".join(tokens) + "\n"
+        fd, tmp_name = tempfile.mkstemp(prefix=".cmdline_", suffix=".tmp", dir=str(p.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, p)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
         lbl = "180° Flipped" if flipped else "0° Normal"
         return True, f"DSI orientation set to {lbl} (reboot Pi to apply)"
     except OSError as exc:
@@ -473,14 +488,67 @@ def trigger_power_action(action: str) -> bool:
     return False
 
 
+def apply_wired_ui_firewall(iface: str, port: int, allow: bool) -> Tuple[bool, str]:
+    """Manage nftables table `inet jacktrace_fw` to block/allow Web UI access on the wired test NIC."""
+    try:
+        clean_if = validate_eth_iface(iface)
+    except ValueError as exc:
+        return False, str(exc)
+    port_i = int(port)
+    if port_i < 1 or port_i > 65535:
+        return False, f"Invalid port: {port}"
+    if os.name == "nt":
+        return True, "Demo/Windows mode — firewall rule simulated"
+    nft = shutil.which("nft") or ("/usr/sbin/nft" if os.path.isfile("/usr/sbin/nft") else None)
+    if not nft:
+        return False, "nft binary not available"
+    prefix = [] if (hasattr(os, "geteuid") and os.geteuid() == 0) else ["sudo", "-n"]
+    try:
+        if allow:
+            proc = subprocess.run(
+                prefix + ["nft", "delete", "table", "inet", "jacktrace_fw"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode == 0 or "No such file" in (proc.stderr or ""):
+                return True, f"Wired Web UI allowed on {clean_if}:{port_i}"
+            return False, (proc.stderr or "Failed to update nftables").strip()[:160]
+
+        ruleset = (
+            "add table inet jacktrace_fw\n"
+            "flush table inet jacktrace_fw\n"
+            "add chain inet jacktrace_fw input { type filter hook input priority -10; policy accept; }\n"
+            f'add rule inet jacktrace_fw input iifname "{clean_if}" ct state established,related accept\n'
+            f'add rule inet jacktrace_fw input iifname "{clean_if}" tcp dport {port_i} drop\n'
+        )
+        proc = subprocess.run(
+            prefix + ["nft", "-f", "-"],
+            input=ruleset,
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return True, f"Wired Web UI blocked on {clean_if}:{port_i}"
+        return False, (proc.stderr or "Failed to apply nftables rule").strip()[:160]
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, str(exc)[:160]
+
+
 _SECRET_KEY_TOKENS = ("token", "password", "secret", "pin", "community", "passphrase")
 _QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:token|pin|api_key|secret)=)[^&\s\"']+")
-_TAILCAT_ADDR_RE = re.compile(r"\btc[A-Za-z0-9]{16,}\b")
+_TAILCAT_ADDR_RE = re.compile(r"\btc[A-Za-z0-9_-]{16,}\b")
 
 
 def _scrub_secret_string(text: str) -> str:
     out = _QUERY_SECRET_RE.sub(r"\1***REDACTED***", text)
-    out = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._\-+/=]+", r"\1***REDACTED***", out)
+    out = re.sub(r"(?i)((?:Bearer|Token|Basic)\s+)[A-Za-z0-9._\-+/=]+", r"\1***REDACTED***", out)
+    out = re.sub(r"(?i)(X-JackTrace-Pin\s*[:=]\s*)\S+", r"\1***REDACTED***", out)
+    out = re.sub(r"(?i)(jt_(?:session|portal)=)[^;\s\"']+", r"\1***REDACTED***", out)
+    out = re.sub(r"(?i)(community\s+['\"])[^'\"]+(['\"])", r"\1***REDACTED***\2", out)
     return out
 
 
@@ -508,9 +576,9 @@ def _redact_secrets(obj: Any, parent_key: str = "") -> Any:
 
 
 def _redact_log_text(text: str) -> str:
-    """Scrub bearer tokens, PINs, URL query tokens, and Tailcat addresses from journal/diagnostic text."""
+    """Scrub bearer tokens, PINs, PSKs, URL query tokens, and Tailcat addresses from journal/diagnostic text."""
     out = _scrub_secret_string(text)
-    out = re.sub(r"(?i)(\b(?:PIN|pass|password|token)\s*[:=]\s*)\S+", r"\1***REDACTED***", out)
+    out = re.sub(r"(?i)(\b(?:PIN|pass|password|psk|token|community)\s*[:=]\s*)\S+", r"\1***REDACTED***", out)
     out = _TAILCAT_ADDR_RE.sub("tc***REDACTED***", out)
     return out
 
@@ -541,14 +609,23 @@ def build_diagnostics_bundle_zip(
         zf.writestr("system_info.txt", "\n".join(sys_lines) + "\n")
 
         if os.name != "nt":
+            try:
+                safe_iface = validate_eth_iface(iface)
+            except ValueError:
+                safe_iface = ""
             cmds = [
                 ("ip_addr.txt", ["ip", "addr"]),
                 ("ip_route.txt", ["ip", "route"]),
-                ("ethtool_iface.txt", ["ethtool", iface]),
-                ("ethtool_dom.txt", ["ethtool", "-m", iface]),
                 ("lldp_neighbors.txt", ["lldpcli", "show", "neighbors"]),
                 ("journal_pi_nettester.txt", ["journalctl", "-u", "pi-nettester", "-n", "150", "--no-pager"]),
             ]
+            if safe_iface:
+                cmds.extend(
+                    [
+                        ("ethtool_iface.txt", ["ethtool", safe_iface]),
+                        ("ethtool_dom.txt", ["ethtool", "-m", safe_iface]),
+                    ]
+                )
             for fname, cmd in cmds:
                 try:
                     proc = subprocess.run(

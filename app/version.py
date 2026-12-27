@@ -2,10 +2,10 @@ import os
 import re
 from typing import Optional, Tuple, Union
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.5"
 DEFAULT_GITHUB_REPO = "R-j-walker/jacktrace"
 
-_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}$")
 _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 
 PreReleasePart = Union[Tuple[int, int], Tuple[int, str]]
@@ -16,7 +16,9 @@ def get_github_repo() -> str:
     """Return the GitHub owner/repo slug for release checks, honoring NETTESTER_UPDATE_REPO."""
     override = (os.getenv("NETTESTER_UPDATE_REPO") or "").strip()
     if override and _REPO_RE.match(override):
-        return override
+        owner, repo = override.split("/", 1)
+        if ".." not in repo and not repo.startswith(".") and not repo.endswith("."):
+            return override
     return DEFAULT_GITHUB_REPO
 
 

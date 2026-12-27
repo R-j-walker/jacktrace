@@ -19,7 +19,8 @@ fi
 if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" && -d "/home/${SUDO_USER}" ]]; then
   KIOSK_USER="${SUDO_USER}"
 else
-  KIOSK_USER="$(ls /home | head -n 1)"
+  echo "ERROR: Run via sudo from a non-root user account." >&2
+  exit 1
 fi
 
 echo "==> [1/6] Installing Plymouth boot splash packages..."
@@ -36,9 +37,11 @@ LOGO_JPG="${APP_DIR}/branding/logos/concept_1_pinout_pulse.jpg"
 if [[ -f "${SPLASH_SRC}" ]]; then
   cp "${SPLASH_SRC}" "${THEME_DIR}/splash.png"
 elif [[ -f "${LOGO_JPG}" && -x "${APP_DIR}/.venv/bin/python" ]]; then
-  "${APP_DIR}/.venv/bin/python" - <<PY
+  "${APP_DIR}/.venv/bin/python" - "${LOGO_JPG}" "${THEME_DIR}/splash.png" <<'PY'
+import sys
 from PIL import Image
-src = Image.open("${LOGO_JPG}").convert("RGB")
+src_path, dst_path = sys.argv[1], sys.argv[2]
+src = Image.open(src_path).convert("RGB")
 w, h = src.size
 corners = [src.getpixel((8, 8)), src.getpixel((w - 9, 8)), src.getpixel((8, h - 9)), src.getpixel((w - 9, h - 9))]
 bg = tuple(round(sum(c[i] for c in corners) / 4) for i in range(3))
@@ -47,7 +50,7 @@ scale = min(800 / w, 480 / h)
 nw, nh = round(w * scale), round(h * scale)
 resized = src.resize((nw, nh), Image.Resampling.LANCZOS)
 canvas.paste(resized, ((800 - nw) // 2, (480 - nh) // 2))
-canvas.save("${THEME_DIR}/splash.png", "PNG", optimize=True)
+canvas.save(dst_path, "PNG", optimize=True)
 PY
 else
   echo "ERROR: Neither ${SPLASH_SRC} nor ${LOGO_JPG} found." >&2
@@ -157,8 +160,12 @@ chmod +x /usr/local/bin/jacktrace-kiosk-pre
 
 echo "==> [6/6] Installing jacktrace-splash-handoff.service & updating jacktrace-kiosk.service for user '${KIOSK_USER}'..."
 cp "${APP_DIR}/systemd/jacktrace-splash-handoff.service" /etc/systemd/system/jacktrace-splash-handoff.service
-sed "s|__KIOSK_USER__|${KIOSK_USER}|g" \
-  "${APP_DIR}/systemd/jacktrace-kiosk.service" >/etc/systemd/system/jacktrace-kiosk.service
+python3 - "${APP_DIR}/systemd/jacktrace-kiosk.service" "/etc/systemd/system/jacktrace-kiosk.service" "${KIOSK_USER}" <<'PY'
+import pathlib, sys
+src, dst, user = sys.argv[1:4]
+txt = pathlib.Path(src).read_text(encoding="utf-8").replace("__KIOSK_USER__", user)
+pathlib.Path(dst).write_text(txt, encoding="utf-8")
+PY
 systemctl daemon-reload
 systemctl enable jacktrace-splash-handoff.service
 systemctl enable jacktrace-kiosk.service

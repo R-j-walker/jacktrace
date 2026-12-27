@@ -204,7 +204,7 @@
                         <span>CABLE &amp; PHY</span>
                       </span>
                       <div class="bench-tile-right">
-                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('tdr')" title="Run Cable TDR / PHY Check">⚡ PULSE</button>
+                        <button class="tile-act-pill" data-action="quickHomeAction" data-arg="tdr" data-stop="1" title="Run Cable TDR / PHY Check">⚡ PULSE</button>
                         <span class="tile-stat" id="home-badge-03">TDR</span>
                       </div>
                     </div>
@@ -229,7 +229,7 @@
                         <span>SPEED &amp; PATH</span>
                       </span>
                       <div class="bench-tile-right">
-                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('ping')" title="Start Live Ping Monitor">▶ PING</button>
+                        <button class="tile-act-pill" data-action="quickHomeAction" data-arg="ping" data-stop="1" title="Start Live Ping Monitor">▶ PING</button>
                         <span class="tile-stat" id="home-badge-04">PING</span>
                       </div>
                     </div>
@@ -250,7 +250,7 @@
                         <span>WI-FI SURVEY</span>
                       </span>
                       <div class="bench-tile-right">
-                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('wifi')" title="Scan Nearby Wi-Fi">↻ SCAN</button>
+                        <button class="tile-act-pill" data-action="quickHomeAction" data-arg="wifi" data-stop="1" title="Scan Nearby Wi-Fi">↻ SCAN</button>
                         <span class="tile-stat" id="home-badge-06">SCAN</span>
                       </div>
                     </div>
@@ -271,7 +271,7 @@
                         <span>SUBNET HOSTS</span>
                       </span>
                       <div class="bench-tile-right">
-                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('scan')" title="Sweep Local /24 Subnet">↻ SWEEP</button>
+                        <button class="tile-act-pill" data-action="quickHomeAction" data-arg="scan" data-stop="1" title="Sweep Local /24 Subnet">↻ SWEEP</button>
                         <span class="tile-stat" id="home-badge-05">IDLE</span>
                       </div>
                     </div>
@@ -292,7 +292,7 @@
                         <span>SECURITY L2</span>
                       </span>
                       <div class="bench-tile-right">
-                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('pcap')" title="Open Forensics &amp; PCAP">PCAP</button>
+                        <button class="tile-act-pill" data-action="quickHomeAction" data-arg="pcap" data-stop="1" title="Open Forensics &amp; PCAP">PCAP</button>
                         <span class="tile-stat" id="home-badge-07">L2</span>
                       </div>
                     </div>
@@ -312,7 +312,7 @@
                         <span>AUDIT &amp; SYNC</span>
                       </span>
                       <div class="bench-tile-right">
-                        <button class="tile-act-pill" onclick="event.stopPropagation(); quickHomeAction('save')" title="Log Current Drop Now">💾 SAVE</button>
+                        <button class="tile-act-pill" data-action="quickHomeAction" data-arg="save" data-stop="1" title="Log Current Drop Now">💾 SAVE</button>
                         <span class="tile-stat" id="home-badge-08">0 LOGS</span>
                       </div>
                     </div>
@@ -1377,7 +1377,7 @@
                   <div class="card-hdr-flex" style="margin-bottom:3px;">
                     <div style="display:flex;align-items:center;gap:4px;min-width:0;">
                       <span>JOB:</span>
-                      <select id="sel-audit-job" class="job-select" onchange="switchAuditJob()"></select>
+                      <select id="sel-audit-job" class="job-select" data-change-action="switchAuditJob"></select>
                       <button class="mini-btn" data-action="openRenameJobKeyboard" title="Rename Active Job">✎</button>
                       <button class="mini-btn" data-action="openNewJobKeyboard" title="Create New Audit Job">+ New</button>
                       <button class="mini-btn" id="btn-job-profile" data-action="openJobProfileModal" title="Job AutoTest Spec">⚙ Spec</button>
@@ -1453,9 +1453,9 @@
                       <div class="qr-kv">Wi-Fi: <b id="audit-wifi-lbl">—</b></div>
                       <div class="qr-kv">PCAP: <b id="audit-pcap-lbl">None</b></div>
                       <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-top:4px;">
-                        <a id="btn-open-mobile" href="/mobile" target="_blank" class="mini-btn kiosk-hide">📱 Phone</a>
+                        <a id="btn-open-mobile" href="/mobile" target="_blank" rel="noopener noreferrer" class="mini-btn kiosk-hide">📱 Phone</a>
                         <a href="/api/audit/report.csv" class="mini-btn kiosk-hide">⬇ .CSV</a>
-                        <a href="/api/audit/report.json" target="_blank" class="mini-btn kiosk-hide">⬇ .JSON</a>
+                        <a href="/api/audit/report.json" target="_blank" rel="noopener noreferrer" class="mini-btn kiosk-hide">⬇ .JSON</a>
                         <a id="btn-dl-pcap" href="/api/audit/latest.pcap" class="mini-btn kiosk-hide hidden">⬇ .PCAP</a>
                         <button class="mini-btn" data-action="toggleHotspot" id="btn-hotspot">Field AP</button>
                       </div>
@@ -2245,6 +2245,9 @@
                   <div class="kv"><span class="k">Mode / NIC</span><span class="v" id="tc-mode-iface">—</span></div>
                 </div>
                 <div class="kv"><span class="k">Remote LAN Web PIN</span><span class="v v-amber mono" id="sys-remote-pin">—</span></div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button class="mini-btn" id="btn-sys-wired-ui" data-action="toggleWiredUiAccess" title="Allow or block Web UI (:8080) over the wired test Ethernet port">Wired Web UI: BLOCKED</button>
+                </div>
                 <div class="tc-field">
                   <span class="tc-lbl">TAILCAT ADDRESS</span>
                   <div class="tc-cmd-box mono" id="tc-addr">—</div>
@@ -2395,7 +2398,7 @@
           <div style="font-size:11.5px;color:var(--text-soft);line-height:1.45;">
             Enter the 6-digit PIN shown on the JackTrace screen (<span class="mono">SYS → REMOTE</span>) to unlock remote control over the LAN.
           </div>
-          <input type="password" id="auth-pin-input" class="pin-input-box" inputmode="numeric" maxlength="16" placeholder="••••••" onkeydown="if(event.key==='Enter') submitAuthPin()">
+          <input type="password" id="auth-pin-input" class="pin-input-box" inputmode="numeric" maxlength="16" placeholder="••••••" data-keydown-action="submitAuthPin" data-key="Enter">
           <div id="auth-pin-err" style="font-size:10.5px;color:var(--bad);min-height:14px;"></div>
           <div class="sys-btn-row">
             <button class="sys-btn confirm-btn active" data-action="submitAuthPin">Unlock Session</button>
@@ -2474,7 +2477,7 @@
         <div class="cmdp-box">
           <div class="cmdp-head">
             <span class="cmdp-k">⌘K</span>
-            <input type="text" id="cmd-palette-input" class="cmdp-input" placeholder="Jump to view, action, host IP, or saved drop..." oninput="renderCmdPaletteResults()" onkeydown="onCmdPaletteKey(event)">
+            <input type="text" id="cmd-palette-input" class="cmdp-input" placeholder="Jump to view, action, host IP, or saved drop..." data-input-action="renderCmdPaletteResults" data-keydown-action="onCmdPaletteKey">
             <button class="mini-btn" data-action="closeCmdPalette">ESC</button>
           </div>
           <div class="cmdp-list" id="cmd-palette-list"></div>
@@ -2502,7 +2505,7 @@
     <aside class="bench-bar" id="bench-bar">
       <div class="bench-group">
         <label class="bench-lbl">Source:</label>
-        <select id="sel-source" onchange="changeMode()">
+        <select id="sel-source" data-change-action="changeMode">
           <option value="live">Live Linux NIC (Hardware)</option>
           <option value="demo:healthy_1g">Demo: Aruba 2930F 1GbE + PoE+ (24.9m OK)</option>
           <option value="demo:pair_fault_100m">Demo: Broken Pair D @ 18.4m + Rogue DHCP</option>
@@ -2527,7 +2530,7 @@
 
       <div class="bench-group">
         <button class="bench-btn" data-action="toggleRawJson">{ } JSON</button>
-        <button class="bench-btn" onclick="enterAppMode()">⛶ App Fullscreen</button>
+        <button class="bench-btn" data-action="enterAppMode">⛶ App Fullscreen</button>
         <button class="bench-btn" data-action="enterKiosk">⛶ Kiosk 800×480</button>
       </div>
     </aside>

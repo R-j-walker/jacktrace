@@ -5,6 +5,7 @@ live-config-systemd
 systemd-sysv
 dbus
 sudo
+nftables
 ca-certificates
 curl
 locales

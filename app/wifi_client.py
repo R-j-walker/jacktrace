@@ -110,8 +110,8 @@ def validate_ssid(ssid: str) -> str:
         raise ValueError("SSID cannot be empty")
     if any(c in cleaned for c in ("\r", "\n", "\x00")):
         raise ValueError("SSID contains invalid control characters")
-    if len(cleaned) > 64:
-        raise ValueError("SSID is too long (max 64 characters)")
+    if len(cleaned.encode("utf-8")) > 32:
+        raise ValueError("SSID is too long (max 32 UTF-8 bytes)")
     return cleaned
 
 
@@ -559,54 +559,101 @@ class WifiClientManager:
                 _run_nmcli(nm, ["connection", "down", HOTSPOT_PROFILE_NAME], timeout=6.0)
                 _run_nmcli(nm, ["connection", "delete", HOTSPOT_PROFILE_NAME], timeout=6.0)
 
-            matching_prof_name = clean_prof
+            matching_prof_name = ""
+            matching_prof_uuid = ""
+            if clean_prof:
+                if clean_prof.startswith("-") or clean_prof == HOTSPOT_PROFILE_NAME:
+                    return WifiClientState(
+                        available=True,
+                        iface=self.iface,
+                        status="Invalid profile",
+                        error="Requested Wi-Fi profile is not an allowed client profile",
+                    )
+                for p in raw_profs:
+                    if str(p["name"]) == clean_prof and str(p["name"]) != HOTSPOT_PROFILE_NAME:
+                        matching_prof_name = str(p["name"])
+                        matching_prof_uuid = str(p["uuid"])
+                        break
+                if not matching_prof_name:
+                    return WifiClientState(
+                        available=True,
+                        iface=self.iface,
+                        status="Profile not found",
+                        error="Requested profile is not a saved 802-11-wireless client profile",
+                    )
             if not matching_prof_name:
                 for p in raw_profs:
+                    if str(p["name"]) == HOTSPOT_PROFILE_NAME:
+                        continue
                     rc_s, out_s, _ = _run_nmcli(
                         nm, ["-g", "802-11-wireless.ssid", "connection", "show", "uuid", str(p["uuid"])], timeout=4.0
                     )
                     p_ssid = out_s.strip().splitlines()[0].strip() if (rc_s == 0 and out_s.strip()) else str(p["name"])
                     if p_ssid == clean_ssid:
                         matching_prof_name = str(p["name"])
+                        matching_prof_uuid = str(p["uuid"])
                         break
 
             err_out = ""
             ok = False
 
-            if matching_prof_name and not clean_pw:
+            if matching_prof_uuid and not clean_pw:
                 rc_up, _, err_up = _run_nmcli(
-                    nm, ["connection", "up", "id", matching_prof_name, "ifname", self.iface], timeout=22.0
+                    nm, ["connection", "up", "uuid", matching_prof_uuid, "ifname", self.iface], timeout=22.0
                 )
                 ok = rc_up == 0
                 err_out = err_up
             else:
-                cmd = ["device", "wifi", "connect", clean_ssid]
-                if clean_pw:
-                    cmd += ["password", clean_pw]
-                if hidden:
-                    cmd += ["hidden", "yes"]
-                cmd += ["ifname", self.iface]
-                rc_join, _, err_join = _run_nmcli(nm, cmd, timeout=25.0)
-                ok = rc_join == 0
-                err_out = err_join
-
-                if not ok and not hidden:
-                    _run_nmcli(nm, ["device", "wifi", "rescan", "ifname", self.iface], timeout=10.0)
-                    rc_retry, _, err_retry = _run_nmcli(nm, cmd, timeout=25.0)
-                    ok = rc_retry == 0
-                    err_out = err_retry
-
-                if not ok and matching_prof_name and clean_pw:
-                    _run_nmcli(
-                        nm,
-                        ["connection", "modify", "id", matching_prof_name, "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", clean_pw],
-                        timeout=6.0,
+                # Write a 0600 NetworkManager keyfile instead of passing the PSK via nmcli argv
+                import uuid as _uuid_mod
+                conn_uuid = matching_prof_uuid or str(_uuid_mod.uuid4())
+                safe_fname = f"jt-wifi-{conn_uuid}.nmconnection"
+                kf_dir = "/etc/NetworkManager/system-connections"
+                kf_path = os.path.join(kf_dir, safe_fname)
+                if clean_pw and os.path.isdir(kf_dir) and (not hasattr(os, "geteuid") or os.geteuid() == 0):
+                    lines = [
+                        "[connection]",
+                        f"id={clean_ssid}",
+                        f"uuid={conn_uuid}",
+                        "type=wifi",
+                        f"interface-name={self.iface}",
+                        "",
+                        "[wifi]",
+                        "mode=infrastructure",
+                        f"ssid={clean_ssid}",
+                    ]
+                    if hidden:
+                        lines.append("hidden=true")
+                    lines += [
+                        "",
+                        "[wifi-security]",
+                        "key-mgmt=wpa-psk",
+                        f"psk={clean_pw}",
+                        "",
+                        "[ipv4]",
+                        "method=auto",
+                        "",
+                        "[ipv6]",
+                        "method=auto",
+                        "",
+                    ]
+                    fd = os.open(kf_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as kfh:
+                        kfh.write("\n".join(lines))
+                    _run_nmcli(nm, ["connection", "reload"], timeout=6.0)
+                    rc_up, _, err_up = _run_nmcli(
+                        nm, ["connection", "up", "uuid", conn_uuid, "ifname", self.iface], timeout=25.0
                     )
-                    rc_up2, _, err_up2 = _run_nmcli(
-                        nm, ["connection", "up", "id", matching_prof_name, "ifname", self.iface], timeout=22.0
-                    )
-                    ok = rc_up2 == 0
-                    err_out = err_up2
+                    ok = rc_up == 0
+                    err_out = err_up
+                else:
+                    cmd = ["device", "wifi", "connect", "--", clean_ssid] if clean_ssid.startswith("-") else ["device", "wifi", "connect", clean_ssid]
+                    if hidden:
+                        cmd += ["hidden", "yes"]
+                    cmd += ["ifname", self.iface]
+                    rc_join, _, err_join = _run_nmcli(nm, cmd, timeout=25.0)
+                    ok = rc_join == 0
+                    err_out = err_join
 
             fresh = self._query_live_state_sync(rescan=False)
             if ok and fresh.connected:

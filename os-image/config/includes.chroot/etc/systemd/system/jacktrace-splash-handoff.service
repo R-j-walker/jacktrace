@@ -1,11 +1,18 @@
 [Unit]
-Description=JackTrace Seamless Plymouth Splash Handoff
+Description=Hold JackTrace Plymouth Splash Until API Ready
 After=pi-nettester.service plymouth-start.service
 Before=jacktrace-kiosk.service
+Conflicts=plymouth-quit.service
 
 [Service]
 Type=oneshot
+RemainAfterExit=no
+TimeoutStartSec=20
 ExecStart=/usr/local/bin/jacktrace-kiosk-pre
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
 
 [Install]
 WantedBy=graphical.target multi-user.target

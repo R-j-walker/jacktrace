@@ -1,13 +1,14 @@
 import asyncio
 import ipaddress
 import os
+import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
-from ..auth import SESSION_COOKIE_NAME
+from ..auth import PORTAL_COOKIE_NAME, SESSION_COOKIE_NAME, SESSION_TTL_SEC
 from ..blinker import _exec_net_cmd
 from ..deps import get_runtime, get_save_tdr_calibration, get_static_dir
 from ..models import StressTestResult, TdrReportState, TesterSnapshot
@@ -18,11 +19,13 @@ from ..schemas import (
     AuthLoginRequest,
     BlinkRequest,
     ModeRequest,
+    PortalTokenRequest,
     SavePortRequest,
     StressRequest,
     TdrCalibrationRequest,
 )
 from ..sniffer import PassiveL2Sniffer
+from ..system_ctrl import apply_wired_ui_firewall
 from ..tdr import TDR_CABLE_PRESETS
 
 router = APIRouter()
@@ -169,7 +172,14 @@ async def api_mobile_autotest(rt=Depends(get_runtime)):
 
 @router.post("/api/mobile/port/{row_id}/notes")
 async def api_mobile_port_notes(row_id: int, req: AuditPortNotesRequest, rt=Depends(get_runtime)):
-    await asyncio.to_thread(rt.audit_store.update_port_notes, row_id, req.notes)
+    try:
+        updated_ok = await asyncio.to_thread(
+            rt.audit_store.update_port_notes, row_id, req.notes, active_job_only=True
+        )
+    except TypeError:
+        updated_ok = await asyncio.to_thread(rt.audit_store.update_port_notes, row_id, req.notes)
+    if updated_ok is False:
+        raise HTTPException(status_code=404, detail="Port drop not found in active job")
     snap = await rt.collect_snapshot()
     await rt.broadcast(snap)
     return build_mobile_summary(snap)
@@ -177,11 +187,10 @@ async def api_mobile_port_notes(row_id: int, req: AuditPortNotesRequest, rt=Depe
 
 @router.websocket("/ws/mobile")
 async def websocket_mobile_stream(ws: WebSocket, rt=Depends(get_runtime)):
-    tc_pid = rt.active_tailcat_web_pid()
-    web_port = rt.tailcat_mgr.web_port
-    if not rt.auth_mgr.validate_ws_origin(ws) or not rt.auth_mgr.is_portal_ws_authorized(
-        ws, tailcat_pid=tc_pid, web_port=web_port
-    ):
+    if not rt.auth_mgr.validate_ws_origin(ws) or not rt.is_ws_authorized(ws, portal=True):
+        await ws.close(code=1008)
+        return
+    if len(rt.mobile_clients) >= 16:
         await ws.close(code=1008)
         return
     await ws.accept()
@@ -212,8 +221,15 @@ async def api_auth_status(request: Request, rt=Depends(get_runtime)):
         "authenticated": is_auth,
         "is_local": is_local,
         "pin_required": pin_required,
-        "pin": rt.auth_mgr.pin if (is_local or is_auth) else None,
+        "pin": rt.auth_mgr.pin if is_local else None,
     }
+
+
+def _is_https_request(request: Request) -> bool:
+    return (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").strip().lower() == "https"
+    )
 
 
 @router.post("/api/auth/login")
@@ -229,16 +245,38 @@ async def api_auth_login(req: AuthLoginRequest, request: Request, response: Resp
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
+        max_age=SESSION_TTL_SEC,
         httponly=True,
         samesite="strict",
+        secure=_is_https_request(request),
         path="/",
     )
     return {"ok": True, "authenticated": True}
 
 
+@router.post("/api/auth/portal")
+async def api_auth_portal(req: PortalTokenRequest, request: Request, response: Response, rt=Depends(get_runtime)):
+    candidate = (req.token or "").strip()
+    if not candidate or not secrets.compare_digest(candidate, rt.auth_mgr.portal_token):
+        raise HTTPException(status_code=401, detail="Invalid QR portal token")
+    cookie_val = rt.auth_mgr.issue_portal_cookie()
+    response.set_cookie(
+        key=PORTAL_COOKIE_NAME,
+        value=cookie_val,
+        max_age=SESSION_TTL_SEC,
+        httponly=True,
+        samesite="strict",
+        secure=_is_https_request(request),
+        path="/",
+    )
+    return {"ok": True}
+
+
 @router.post("/api/auth/logout")
-async def api_auth_logout(response: Response):
+async def api_auth_logout(request: Request, response: Response, rt=Depends(get_runtime)):
+    rt.auth_mgr.revoke_session_cookie(request.cookies.get(SESSION_COOKIE_NAME))
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(key=PORTAL_COOKIE_NAME, path="/")
     return {"ok": True}
 
 
@@ -412,7 +450,7 @@ async def set_mode(req: ModeRequest, rt=Depends(get_runtime)):
 
     if req.iface and req.iface != rt.iface:
         try:
-            validate_eth_iface(req.iface)
+            validate_eth_iface(req.iface, require_exists=(not req.demo_mode and os.name != "nt"))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         rt.sniffer.stop()
@@ -440,6 +478,7 @@ async def set_mode(req: ModeRequest, rt=Depends(get_runtime)):
 
     if not rt.demo_mode and os.name != "nt":
         rt.sniffer.start()
+        await asyncio.to_thread(apply_wired_ui_firewall, rt.iface, rt.tailcat_mgr.web_port, rt.wired_ui_allowed)
 
     snap = await rt.collect_snapshot(force_l3=True, force_nics=True)
     await rt.broadcast(snap)
@@ -448,21 +487,32 @@ async def set_mode(req: ModeRequest, rt=Depends(get_runtime)):
 
 @router.websocket("/ws")
 async def websocket_stream(ws: WebSocket, rt=Depends(get_runtime)):
-    tc_pid = rt.active_tailcat_web_pid()
-    web_port = rt.tailcat_mgr.web_port
-    if not rt.auth_mgr.validate_ws_origin(ws) or not rt.auth_mgr.is_ws_authorized(
-        ws, tailcat_pid=tc_pid, web_port=web_port
-    ):
+    if not rt.auth_mgr.validate_ws_origin(ws) or not rt.is_ws_authorized(ws):
+        await ws.close(code=1008)
+        return
+    if len(rt.clients) >= 16:
         await ws.close(code=1008)
         return
     await ws.accept()
     rt.clients.add(ws)
     try:
-        await ws.send_text(rt.latest_snapshot.model_dump_json())
+        snap_id = id(rt.latest_snapshot)
+        if getattr(rt, "_cached_snap_json_id", 0) == snap_id and getattr(rt, "_cached_snap_json_str", ""):
+            payload = rt._cached_snap_json_str
+        else:
+            payload = rt.latest_snapshot.model_dump_json()
+            rt._cached_snap_json_id, rt._cached_snap_json_str = snap_id, payload
+        await ws.send_text(payload)
         while True:
             msg = await ws.receive_text()
             if msg == "ping":
-                await ws.send_text(rt.latest_snapshot.model_dump_json())
+                cur_id = id(rt.latest_snapshot)
+                if getattr(rt, "_cached_snap_json_id", 0) == cur_id and getattr(rt, "_cached_snap_json_str", ""):
+                    await ws.send_text(rt._cached_snap_json_str)
+                else:
+                    p = rt.latest_snapshot.model_dump_json()
+                    rt._cached_snap_json_id, rt._cached_snap_json_str = cur_id, p
+                    await ws.send_text(p)
     except WebSocketDisconnect:
         pass
     finally:

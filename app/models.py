@@ -197,6 +197,7 @@ class SystemHealthState(BaseModel):
     reboot_required: bool = False
     overlayfs_active: bool = False
     overlayfs_pending_enable: bool = False
+    wired_ui_allowed: bool = False
     capabilities: PlatformCapabilities = Field(default_factory=PlatformCapabilities)
 
 
@@ -859,7 +860,8 @@ class VlanProbeState(BaseModel):
 class SnmpSwitchState(BaseModel):
     running: bool = False
     version: str = "v2c"  # "v2c" | "v3"
-    community: str = "public"
+    community: str = ""
+    has_community: bool = False
     v3_username: str = ""
     v3_sec_level: str = "authPriv"  # "noAuthNoPriv" | "authNoPriv" | "authPriv"
     v3_auth_proto: str = "SHA"      # "MD5" | "SHA" | "SHA256"

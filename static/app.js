@@ -189,6 +189,7 @@ import {
   startDot1xNow,
   stopDot1xNow,
   toggleOverlayFs,
+  toggleWiredUiAccess,
   setOrientation,
   openSysWifiTab,
   refreshWifiClientNow,
@@ -549,6 +550,12 @@ export function renderSnapshot(s) {
         ? '🛡 RO Root: ON'
         : (roPending ? '🛡 RO Root: REBOOT' : '🛡 RO Root: OFF');
     }
+    const btnWiredUi = document.getElementById('btn-sys-wired-ui');
+    if (btnWiredUi) {
+      const wAllow = Boolean(s.system.wired_ui_allowed);
+      btnWiredUi.classList.toggle('active', wAllow);
+      btnWiredUi.textContent = wAllow ? 'Wired Web UI: ALLOWED' : 'Wired Web UI: BLOCKED';
+    }
     const optsLbl = document.getElementById('sys-opts-label');
     if (optsLbl) {
       if (liveFlipSupported) {
@@ -675,8 +682,8 @@ function closeCmdPaletteBackdrop(ev) {
   if (ev && ev.target === modal) closeCmdPalette();
 }
 
-// Unified action registry used by delegated [data-action] dispatcher (and window fallback)
-const ACTIONS = Object.assign(window, {
+// Unified action registry used by delegated [data-action] dispatcher (isolated null-prototype map)
+const ACTIONS = Object.assign(Object.create(null), {
   nav,
   navBrandHome,
   closeCmdPaletteBackdrop,
@@ -898,6 +905,7 @@ const ACTIONS = Object.assign(window, {
   startDot1xNow,
   stopDot1xNow,
   toggleOverlayFs,
+  toggleWiredUiAccess,
   setOrientation,
   refreshNicsNow,
   selectTestNic,
@@ -982,11 +990,34 @@ document.addEventListener('click', (ev) => {
 });
 
 document.addEventListener('keydown', (ev) => {
+  const kTarget = ev.target && ev.target.closest ? ev.target.closest('[data-keydown-action]') : null;
+  if (kTarget) {
+    const kAct = kTarget.getAttribute('data-keydown-action');
+    const reqKey = kTarget.getAttribute('data-key');
+    if ((!reqKey || ev.key === reqKey) && kAct && typeof ACTIONS[kAct] === 'function') {
+      ACTIONS[kAct](ev);
+    }
+    return;
+  }
   if (ev.key !== 'Enter' && ev.key !== ' ') return;
   const target = ev.target && ev.target.closest ? ev.target.closest('[role="button"][data-action]') : null;
   if (!target) return;
   ev.preventDefault();
   _dispatchDataAction(target, ev);
+});
+
+document.addEventListener('change', (ev) => {
+  const target = ev.target && ev.target.closest ? ev.target.closest('[data-change-action]') : null;
+  if (!target) return;
+  const actName = target.getAttribute('data-change-action');
+  if (actName && typeof ACTIONS[actName] === 'function') ACTIONS[actName](ev);
+});
+
+document.addEventListener('input', (ev) => {
+  const target = ev.target && ev.target.closest ? ev.target.closest('[data-input-action]') : null;
+  if (!target) return;
+  const actName = target.getAttribute('data-input-action');
+  if (actName && typeof ACTIONS[actName] === 'function') ACTIONS[actName](ev);
 });
 
 // Show Phone Companion hint bar automatically on narrow portrait phones (outside kiosk/app mode)

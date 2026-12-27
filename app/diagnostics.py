@@ -158,7 +158,7 @@ def resolve_diag_egress(
     norm_mode = iface_mode if iface_mode in ("auto", "eth", "wifi") else "auto"
     if demo_mode or os.name == "nt":
         eg_if = wifi_iface if norm_mode == "wifi" else eth_iface
-        eg_ip = "192.168.0.110" if norm_mode == "wifi" else "172.24.10.84"
+        eg_ip = "192.0.2.110" if norm_mode == "wifi" else "172.24.10.84"
         return norm_mode, eg_if, eg_ip, False, ""
 
     if norm_mode == "eth":
@@ -346,7 +346,7 @@ def _sync_single_ping(target: str, iface: Optional[str] = None, timeout_s: float
         cmd = ["ping"]
         if iface and iface != "—":
             cmd.extend(["-I", iface])
-        cmd.extend(["-c", "1", "-W", str(max(1, int(round(timeout_s)))), target])
+        cmd.extend(["-c", "1", "-W", str(max(1, int(round(timeout_s)))), "--", target])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s + 1.0, check=False)
         if proc.returncode != 0 and "time" not in proc.stdout.lower():
@@ -364,7 +364,7 @@ def _sync_df_ping(target: str, iface: Optional[str] = None, payload_size: int = 
         cmd = ["ping"]
         if iface and iface != "—":
             cmd.extend(["-I", iface])
-        cmd.extend(["-M", "do", "-c", "1", "-W", "1", "-s", str(payload_size), target])
+        cmd.extend(["-M", "do", "-c", "1", "-W", "1", "-s", str(payload_size), "--", target])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=2.5, check=False)
         return proc.returncode == 0
@@ -656,6 +656,8 @@ class DiagnosticsManager:
         iface_mode: str = "auto",
         wifi_iface: str = "wlan0",
     ) -> TracerouteState:
+        if self.traceroute.running:
+            return self.traceroute
         clean_target = validate_host_target(target)
         norm_mode, eg_if, eg_ip, force_bind, err_msg = await asyncio.to_thread(
             resolve_diag_egress, iface, wifi_iface, iface_mode, clean_target, demo_mode
@@ -863,7 +865,15 @@ class DiagnosticsManager:
                             else:
                                 rtts_by_hop[h.hop] = round(max(0.3, 12.0 + random.uniform(-0.5, 2.0)), 2)
                     else:
-                        targets = [h.ip for h in base_hops if h.ip != "*"]
+                        targets = []
+                        for h in base_hops:
+                            if h.ip == "*":
+                                continue
+                            try:
+                                ipaddress.ip_address(h.ip)
+                                targets.append(h.ip)
+                            except ValueError:
+                                continue
 
                         def _probe_batch() -> Dict[str, Optional[float]]:
                             if not targets:
@@ -1033,7 +1043,7 @@ class DiagnosticsManager:
         norm_mode = iface_mode if iface_mode in ("auto", "eth", "wifi") else "auto"
         if demo_mode or os.name == "nt":
             eg_if = wifi_iface if norm_mode == "wifi" else eth_iface
-            eg_ip = "192.168.0.110" if norm_mode == "wifi" else "172.24.10.84"
+            eg_ip = "192.0.2.110" if norm_mode == "wifi" else "172.24.10.84"
         elif norm_mode == "eth":
             eg_if = eth_iface
             eg_ip = await asyncio.to_thread(get_iface_ipv4, eth_iface)
@@ -1430,6 +1440,8 @@ class DiagnosticsManager:
         streams: int = 4,
         udp_bitrate_mbps: int = 100,
     ) -> IperfState:
+        if self.iperf.client_running:
+            return self.iperf
         clean_target = validate_host_target(target)
         dur = max(2, min(int(duration_sec), 20))
         clean_port = max(1, min(int(port or 5201), 65535))
@@ -1598,8 +1610,16 @@ class DiagnosticsManager:
 
             if enable:
                 try:
+                    server_cmd = ["iperf3", "-s", "-p", str(self.iperf.server_port)]
+                    if bind_ip and bind_ip != "—":
+                        try:
+                            b_ip = ipaddress.ip_address(bind_ip.strip())
+                            if b_ip.version == 4 and not b_ip.is_loopback and not b_ip.is_unspecified:
+                                server_cmd.extend(["-B", str(b_ip)])
+                        except ValueError:
+                            pass
                     proc = subprocess.Popen(
-                        ["iperf3", "-s", "-p", str(self.iperf.server_port)],
+                        server_cmd,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                     )
@@ -1646,6 +1666,8 @@ class DiagnosticsManager:
         iface_mode: str = "auto",
         wifi_iface: str = "wlan0",
     ) -> MtuTestState:
+        if self.mtu.running:
+            return self.mtu
         clean_target = validate_host_target(target)
         norm_mode, eg_if, eg_ip, force_bind, err_msg = await asyncio.to_thread(
             resolve_diag_egress, iface, wifi_iface, iface_mode, clean_target, demo_mode

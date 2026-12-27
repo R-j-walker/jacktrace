@@ -415,7 +415,11 @@ class PassiveL2Sniffer:
         norm_preset = filter_preset if filter_preset in PCAP_FILTER_PRESETS else "all"
         with self._lock:
             self._close_pcap_locked()
-            fh = open(out_path, "wb")
+            if os.name != "nt":
+                fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                fh = os.fdopen(fd, "wb")
+            else:
+                fh = open(out_path, "wb")
             # Standard libpcap global header (magic, v2.4, tz=0, sigfigs=0, snaplen=65535, Ethernet=1)
             fh.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
             fh.flush()
@@ -782,13 +786,13 @@ class PassiveL2Sniffer:
             elif tlv_type == 2 and len(val) >= 2:
                 sub = val[0]
                 if sub in (1, 2, 5, 7):
-                    info["port_id"] = val[1:].decode("utf-8", errors="ignore").strip("\x00 ")
+                    info["port_id"] = val[1:].decode("utf-8", errors="ignore").strip("\x00 ")[:256]
             elif tlv_type == 4:
-                info["port_descr"] = val.decode("utf-8", errors="ignore").strip("\x00 ")
+                info["port_descr"] = val.decode("utf-8", errors="ignore").strip("\x00 ")[:256]
             elif tlv_type == 5:
-                info["switch_name"] = val.decode("utf-8", errors="ignore").strip("\x00 ")
+                info["switch_name"] = val.decode("utf-8", errors="ignore").strip("\x00 ")[:256]
             elif tlv_type == 6:
-                info["raw_descr"] = val.decode("utf-8", errors="ignore").strip("\x00 ")
+                info["raw_descr"] = val.decode("utf-8", errors="ignore").strip("\x00 ")[:256]
             elif tlv_type == 8 and len(val) >= 6 and val[1] == 1:
                 info["mgmt_ip"] = socket.inet_ntoa(val[2:6])
             elif tlv_type == 127 and len(val) >= 6:
@@ -823,17 +827,17 @@ class PassiveL2Sniffer:
             idx += tlv_len
 
             if tlv_type == 0x0001:
-                info["switch_name"] = val.decode("utf-8", errors="ignore").strip("\x00 ")
+                info["switch_name"] = val.decode("utf-8", errors="ignore").strip("\x00 ")[:256]
             elif tlv_type == 0x0002 and len(val) >= 13:
                 addr_len = struct.unpack("!H", val[7:9])[0]
                 if addr_len == 4 and len(val) >= 13:
                     info["mgmt_ip"] = socket.inet_ntoa(val[9:13])
             elif tlv_type == 0x0003:
-                info["port_id"] = val.decode("utf-8", errors="ignore").strip("\x00 ")
+                info["port_id"] = val.decode("utf-8", errors="ignore").strip("\x00 ")[:256]
             elif tlv_type == 0x0005:
-                info["raw_descr"] = val.decode("utf-8", errors="ignore").strip("\x00 ")
+                info["raw_descr"] = val.decode("utf-8", errors="ignore").strip("\x00 ")[:256]
             elif tlv_type == 0x0006:
-                info["model"] = val.decode("utf-8", errors="ignore").strip("\x00 ")
+                info["model"] = val.decode("utf-8", errors="ignore").strip("\x00 ")[:256]
             elif tlv_type == 0x000A and len(val) == 2:
                 pvid = struct.unpack("!H", val)[0]
                 if 1 <= pvid <= 4094:

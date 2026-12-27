@@ -24,7 +24,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 def test_resolve_diag_egress_modes(monkeypatch):
     # Demo mode returns predictable non-binding routes
     mode, iface, ip, bind, err = resolve_diag_egress("eth0", "wlan0", "wifi", "1.1.1.1", demo_mode=True)
-    assert (mode, iface, ip, bind, err) == ("wifi", "wlan0", "192.168.0.110", False, "")
+    assert (mode, iface, ip, bind, err) == ("wifi", "wlan0", "192.0.2.110", False, "")
 
     # Live Linux routing checks (mock os.name == "posix")
     monkeypatch.setattr(diag_mod.os, "name", "posix")
@@ -173,7 +173,7 @@ def test_api_diag_ping_trace_mtu_iface_mode(tmp_path: Path):
         ping = r_ping.json()["diagnostics"]["ping"]
         assert ping["iface_mode"] == "wifi"
         assert ping["egress_iface"] == runtime.wifi_iface
-        assert ping["egress_ip"] == "192.168.0.110"
+        assert ping["egress_ip"] == "192.0.2.110"
         client.post("/api/diag/ping/stop")
 
         r_tr = client.post("/api/diag/traceroute", json={"target": "1.1.1.1", "iface_mode": "wifi"})

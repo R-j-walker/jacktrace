@@ -18,6 +18,12 @@ Environment="XCURSOR_PATH=/usr/share/jacktrace-cursors"
 ExecStart=/usr/bin/env XCURSOR_PATH=/usr/share/jacktrace-cursors XCURSOR_THEME=default XCURSOR_SIZE=24 WLR_NO_HARDWARE_CURSORS=1 /usr/bin/cage -s -- /usr/local/bin/jacktrace-kiosk-launch
 Restart=always
 RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
 
 [Install]
 WantedBy=graphical.target multi-user.target

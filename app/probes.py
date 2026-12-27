@@ -3,6 +3,7 @@ import json
 import os
 import random
 import re
+import secrets
 import socket
 import struct
 import subprocess
@@ -782,7 +783,7 @@ def _ping_single_ms(target_ip: str, iface: str = "") -> Optional[float]:
     cmd = ["ping", "-c", "1", "-W", "1"]
     if iface and os.name != "nt":
         cmd.extend(["-I", iface])
-    cmd.append(target_ip)
+    cmd.extend(["--", target_ip])
     rc, out = _run_cmd(cmd, timeout=2.0)
     if rc != 0:
         return None
@@ -915,7 +916,7 @@ def _resolve_dns_via_iface(
 
     for idx, target_dns in enumerate(candidates):
         per_timeout = timeout if idx == 0 else min(1.0, timeout)
-        txid = random.randint(1, 65534)
+        txid = secrets.randbelow(65534) + 1
         pkt = _build_dns_a_query(hostname, txid)
         t0 = time.perf_counter()
         try:
@@ -926,7 +927,9 @@ def _resolve_dns_via_iface(
                     socket.getaddrinfo(hostname, 80, socket.AF_INET)
                     return round((time.perf_counter() - t0) * 1000.0, 1), None
                 sock.sendto(pkt, (target_dns, 53))
-                resp, _ = sock.recvfrom(1024)
+                resp, peer = sock.recvfrom(1024)
+                if peer and peer[0] != target_dns:
+                    continue
                 ip_ans = _parse_dns_a_response(resp, txid)
                 if ip_ans:
                     return round((time.perf_counter() - t0) * 1000.0, 1), ip_ans
@@ -1133,6 +1136,12 @@ def probe_l3_connectivity(iface: str, carrier_up: bool) -> L3Connectivity:
                 ntp_ok, ntp_rtt_ms, ntp_server = cached_ntp[1]
             else:
                 ntp_ok, ntp_rtt_ms, ntp_server = _probe_ntp_via_iface(iface, dns_srv, timeout=1.2)
+                if len(_NTP_CACHE) >= 64:
+                    stale = [k for k, v in _NTP_CACHE.items() if (now_m - v[0]) >= 30.0]
+                    for k in stale:
+                        _NTP_CACHE.pop(k, None)
+                    while len(_NTP_CACHE) >= 64:
+                        _NTP_CACHE.pop(next(iter(_NTP_CACHE)))
                 _NTP_CACHE[cache_k] = (now_m, (ntp_ok, ntp_rtt_ms, ntp_server))
         else:
             t0 = time.perf_counter()

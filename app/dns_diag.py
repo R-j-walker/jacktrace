@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
-import random
+import secrets
 import socket
 import struct
 import time
@@ -72,7 +72,7 @@ def build_dns_query(qname: str, record_type: str = "A", txid: Optional[int] = No
     """Build a standard recursive RFC 1035 DNS query packet and return `(packet, txid)`."""
     norm_type = normalize_dns_record_type(record_type)
     qtype = DNS_RECORD_TYPES[norm_type]
-    tid = (txid if txid is not None else random.randint(1, 65535)) & 0xFFFF
+    tid = (txid if txid is not None else (secrets.randbelow(65535) + 1)) & 0xFFFF
     header = struct.pack("!HHHHHH", tid, 0x0100, 1, 0, 0, 0)
     qname_buf = bytearray()
     for label in qname.strip(".").split("."):
@@ -227,7 +227,14 @@ def query_dns_resolver(
         sock.settimeout(timeout_s)
         _bind_iface_if_requested(sock, bind_iface)
         sock.sendto(pkt, (resolver_ip, 53))
-        resp_data, _ = sock.recvfrom(4096)
+        resp_data, peer = sock.recvfrom(4096)
+        if peer and peer[0] != resolver_ip:
+            return DnsResolverResult(
+                label=label,
+                resolver_ip=resolver_ip,
+                status="ERROR",
+                error="Unexpected responder IP",
+            )
     except socket.timeout:
         return DnsResolverResult(
             label=label,
@@ -250,23 +257,38 @@ def query_dns_resolver(
         if truncated:
             tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
+                deadline = time.monotonic() + timeout_s
                 tcp_sock.settimeout(timeout_s)
                 _bind_iface_if_requested(tcp_sock, bind_iface)
                 tcp_sock.connect((resolver_ip, 53))
                 tcp_sock.sendall(struct.pack("!H", len(pkt)) + pkt)
-                len_hdr = tcp_sock.recv(2)
+                len_hdr = b""
+                while len(len_hdr) < 2:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        break
+                    tcp_sock.settimeout(max(0.05, rem))
+                    part = tcp_sock.recv(2 - len(len_hdr))
+                    if not part:
+                        break
+                    len_hdr += part
                 if len(len_hdr) == 2:
                     msg_len = struct.unpack("!H", len_hdr)[0]
-                    chunks: List[bytes] = []
-                    got = 0
-                    while got < msg_len:
-                        chunk = tcp_sock.recv(min(4096, msg_len - got))
-                        if not chunk:
-                            break
-                        chunks.append(chunk)
-                        got += len(chunk)
-                    if got >= 12:
-                        rcode, records, min_ttl, _ = parse_dns_response(b"".join(chunks), txid)
+                    if 12 <= msg_len <= 16384:
+                        chunks: List[bytes] = []
+                        got = 0
+                        while got < msg_len:
+                            rem = deadline - time.monotonic()
+                            if rem <= 0:
+                                break
+                            tcp_sock.settimeout(max(0.05, rem))
+                            chunk = tcp_sock.recv(min(4096, msg_len - got))
+                            if not chunk:
+                                break
+                            chunks.append(chunk)
+                            got += len(chunk)
+                        if got == msg_len:
+                            rcode, records, min_ttl, _ = parse_dns_response(b"".join(chunks), txid)
             except OSError:
                 pass
             finally:
@@ -340,6 +362,8 @@ def run_dns_comparison(
         ip_obj = ipaddress.ip_address(clean_custom)
         if ip_obj.version != 4:
             raise ValueError("Custom resolver must be an IPv4 address")
+        if ip_obj.is_loopback or ip_obj.is_multicast or ip_obj.is_unspecified or ip_obj.is_link_local:
+            raise ValueError(f"Custom resolver '{clean_custom}' is not permitted")
 
     if demo_mode:
         res, consistent, summary = _build_demo_dns_results(qname, norm_type, system_dns, clean_custom)

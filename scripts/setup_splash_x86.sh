@@ -44,7 +44,16 @@ if [[ -z "${PROFILE}" ]]; then
   fi
 fi
 
-KIOSK_USER="${SUDO_USER:-$(ls /home 2>/dev/null | head -n 1 || true)}"
+if [[ "${PROFILE}" != "generic" && "${PROFILE}" != "gpd-pocket3" ]]; then
+  echo "ERROR: Invalid --profile '${PROFILE}'; expected 'generic' or 'gpd-pocket3'" >&2
+  exit 1
+fi
+
+if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]] && id -u "${SUDO_USER}" >/dev/null 2>&1; then
+  KIOSK_USER="${SUDO_USER}"
+else
+  KIOSK_USER=""
+fi
 
 echo "==> [1/6] Installing Plymouth boot splash packages..."
 apt-get update -qq
@@ -64,20 +73,21 @@ if [[ ! -f "${SRC_IMG}" ]]; then
 fi
 
 if [[ -x "${APP_DIR}/.venv/bin/python" ]] && "${APP_DIR}/.venv/bin/python" -c "import PIL" 2>/dev/null; then
-  "${APP_DIR}/.venv/bin/python" - <<PY
+  "${APP_DIR}/.venv/bin/python" - "${SRC_IMG}" "${THEME_DIR}/splash.png" "${FIT_RATIO}" <<'PY'
+import sys
 from PIL import Image
-src = Image.open("${SRC_IMG}").convert("RGB")
+src_path, dst_path, fit = sys.argv[1], sys.argv[2], float(sys.argv[3])
+src = Image.open(src_path).convert("RGB")
 w, h = src.size
 corners = [src.getpixel((4, 4)), src.getpixel((w - 5, 4)), src.getpixel((4, h - 5)), src.getpixel((w - 5, h - 5))]
 bg = tuple(round(sum(c[i] for c in corners) / 4) for i in range(3))
 tw, th = 1920, 1200
-fit = float("${FIT_RATIO}")
 canvas = Image.new("RGB", (tw, th), bg)
 scale = min((tw * fit) / w, (th * fit) / h)
 nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
 resized = src.resize((nw, nh), Image.Resampling.LANCZOS)
 canvas.paste(resized, ((tw - nw) // 2, (th - nh) // 2))
-canvas.save("${THEME_DIR}/splash.png", "PNG", optimize=True)
+canvas.save(dst_path, "PNG", optimize=True)
 PY
 elif [[ -f "${SPLASH_PNG}" ]]; then
   cp "${SPLASH_PNG}" "${THEME_DIR}/splash.png"

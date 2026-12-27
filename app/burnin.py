@@ -768,21 +768,26 @@ class BurnInMonitor:
         return self._build_fallback_csv_text(samples, events)
 
     def iter_csv_chunks(self, chunk_size: int = 32768):
-        """Yield UTF-8 CSV bytes in bounded chunks without holding self._lock or reading full files into RAM."""
+        """Yield UTF-8 CSV bytes in bounded chunks without holding locks across yields."""
         with self._lock:
             samples = list(self._samples_ring)
             events = list(self._events_ring)
+        fh = None
         with self._csv_lock:
             if self._csv_path.is_file():
                 try:
-                    with open(self._csv_path, "rb") as fh:
-                        while True:
-                            chunk = fh.read(chunk_size)
-                            if not chunk:
-                                return
-                            yield chunk
+                    fh = open(self._csv_path, "rb")
                 except OSError:
-                    pass
+                    fh = None
+        if fh is not None:
+            try:
+                while True:
+                    chunk = fh.read(chunk_size)
+                    if not chunk:
+                        return
+                    yield chunk
+            finally:
+                fh.close()
         data = self._build_fallback_csv_text(samples, events).encode("utf-8")
         for i in range(0, len(data), chunk_size):
             yield data[i : i + chunk_size]
@@ -818,17 +823,20 @@ class BurnInMonitor:
         return None
 
     def iter_run_csv_chunks(self, run_id: str, chunk_size: int = 32768):
-        """Stream a historical burn-in run CSV by `run_id`, validating path safety."""
+        """Stream a historical burn-in run CSV by `run_id`, validating path safety without holding locks across yields."""
         csv_file = self._resolve_run_csv_path(run_id)
         if csv_file is None:
             raise FileNotFoundError(f"Burn-in CSV not found for run {run_id}")
         with self._csv_lock:
-            with open(csv_file, "rb") as fh:
-                while True:
-                    chunk = fh.read(chunk_size)
-                    if not chunk:
-                        return
-                    yield chunk
+            fh = open(csv_file, "rb")
+        try:
+            while True:
+                chunk = fh.read(chunk_size)
+                if not chunk:
+                    return
+                yield chunk
+        finally:
+            fh.close()
 
     def delete_run(self, run_id: str) -> bool:
         if not _RUN_ID_RE.match(run_id or ""):

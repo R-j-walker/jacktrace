@@ -57,8 +57,8 @@ menuentry "JackTrace OS Live — GPD Pocket 3 + Persistent USB" {
     initrd ${INITRD_REL}
 }
 
-menuentry "JackTrace OS Live — Debug Shell (Verbose Boot)" {
-    linux ${VMLINUZ_REL} boot=live components systemd.unit=multi-user.target
+menuentry "JackTrace OS Live — Debug Shell (Verbose Boot, Unlock jacktrace user)" {
+    linux ${VMLINUZ_REL} boot=live components jacktrace.debug systemd.unit=multi-user.target
     initrd ${INITRD_REL}
 }
 EOF

@@ -45,8 +45,9 @@ def _csv_safe(val: object) -> str:
     s = str(val if val is not None else "")
     if not s or s == "—":
         return s
-    if s[0] in ("=", "+", "-", "@", "\t", "\r"):
-        if s[0] == "-":
+    stripped = s.lstrip()
+    if s[0] in ("=", "+", "-", "@", "\t", "\r", "\n") or (stripped and stripped[0] in ("=", "+", "-", "@")):
+        if s[0] == "-" and s == stripped:
             try:
                 float(s)
                 return s
@@ -643,10 +644,19 @@ class AuditStore:
             conn.commit()
         return clean_pref
 
-    def update_port_notes(self, row_id: int, notes: str) -> None:
+    def update_port_notes(self, row_id: int, notes: str, active_job_only: bool = False) -> bool:
+        clean_notes = (notes or "").strip()[:160]
         with contextlib.closing(self._connect()) as conn, conn:
-            conn.execute("UPDATE wall_ports SET notes=? WHERE id=?", ((notes or "").strip()[:160], row_id))
+            if active_job_only:
+                job_name, _ = self.get_job_meta()
+                cur = conn.execute(
+                    "UPDATE wall_ports SET notes=? WHERE id=? AND job_name=?",
+                    (clean_notes, row_id, job_name),
+                )
+            else:
+                cur = conn.execute("UPDATE wall_ports SET notes=? WHERE id=?", (clean_notes, row_id))
             conn.commit()
+            return cur.rowcount > 0
 
     @staticmethod
     def _parse_job_profile(raw: Optional[str]) -> AutoTestJobProfile:
@@ -859,7 +869,9 @@ class AuditStore:
         notes: str = "",
     ) -> SavedWallPort:
         job_name, prefix, next_num = self.get_job_full_meta()
-        drop_label = (custom_label or "").strip() or f"{prefix}-{next_num:02d}"
+        safe_custom = (custom_label or "").strip()[:48]
+        drop_label = safe_custom or f"{prefix}-{next_num:02d}"
+        notes = (notes or "").strip()[:160]
         saved_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
         spd_summary = (
@@ -927,7 +939,7 @@ class AuditStore:
                     gw_sum,
                     sec_grade,
                     tdr_sum,
-                    notes.strip(),
+                    notes,
                     drift_summary,
                     snap.l3.dns_server if snap.l3.dns_server != "—" else "",
                 ),

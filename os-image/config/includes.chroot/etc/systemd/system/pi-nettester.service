@@ -1,17 +1,26 @@
 [Unit]
-Description=JackTrace Live Field Network Analyzer
-After=network.target lldpd.service NetworkManager.service
-Wants=lldpd.service
+Description=JackTrace Field Network Analyzer
+After=network.target lldpd.service nftables.service
+Wants=lldpd.service nftables.service
 
 [Service]
 Type=simple
 User=root
 WorkingDirectory=/opt/jacktrace
 Environment="NETTESTER_DEMO=0"
+Environment="NETTESTER_HOST=0.0.0.0"
 Environment="NETTESTER_PORT=8080"
-ExecStart=/opt/jacktrace/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080
+ExecStart=/opt/jacktrace/.venv/bin/uvicorn app.main:app --host ${NETTESTER_HOST} --port ${NETTESTER_PORT}
 Restart=always
 RestartSec=2
+PrivateTmp=true
+ProtectHome=read-only
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+LockPersonality=true
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target

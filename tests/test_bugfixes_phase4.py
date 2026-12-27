@@ -211,7 +211,7 @@ def test_snmp_defaults_probes_beyond_16_hosts_and_supports_v1_and_v2c():
     # Ensure PentestReconManager.run_profile passes >16 hosts for snmp_defaults
     captured_hosts = []
 
-    def _fake_probe(h_list):
+    def _fake_probe(h_list, **_kw):
         captured_hosts.extend(h_list)
         return []
 

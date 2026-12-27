@@ -1,13 +1,75 @@
 import ipaddress
 import os
 import re
+import socket
 import subprocess
 import time
+import urllib.parse
 from typing import Callable, Optional, Tuple
 
 from .models import StaticIpState
 
 VALID_WIRED_IFACE_RE = re.compile(r"^(eth|end|enx|enp|eno|ens|ena)[A-Za-z0-9_.-]{0,16}$")
+
+
+def is_blocked_internal_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Block loopback, unspecified, multicast, and link-local/cloud-metadata addresses."""
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return bool(ip_obj.is_loopback or ip_obj.is_unspecified or ip_obj.is_multicast or ip_obj.is_link_local)
+
+
+def validate_non_internal_ip(ip_str: str, label: str = "Target IP") -> str:
+    """Validate an IP literal and block loopback, unspecified, multicast, and link-local addresses."""
+    clean = (ip_str or "").strip()
+    try:
+        ip_obj = ipaddress.ip_address(clean)
+    except ValueError as exc:
+        raise ValueError(f"Invalid {label}: {ip_str!r}") from exc
+    if is_blocked_internal_ip(ip_obj):
+        raise ValueError(f"{label} '{clean}' is not permitted (loopback/link-local/multicast blocked)")
+    return str(ip_obj)
+
+
+def validate_outbound_url(url: str, label: str, resolve_dns: bool = False) -> str:
+    """Validate an http(s) outbound URL, blocking loopback, link-local, metadata, and multicast hosts."""
+    clean = (url or "").strip()
+    if not clean:
+        return ""
+    parsed = urllib.parse.urlparse(clean)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"{label} must start with http:// or https:// and include a host")
+    hostname = (parsed.hostname or "").strip().lower()
+    if not hostname:
+        raise ValueError(f"{label} must include a valid host")
+    if hostname in ("localhost", "ip6-localhost", "ip6-loopback") or hostname.endswith(".localhost"):
+        raise ValueError(f"{label} cannot target localhost")
+    try:
+        ip_obj = ipaddress.ip_address(hostname)
+        if is_blocked_internal_ip(ip_obj):
+            raise ValueError(f"{label} cannot target loopback, link-local, or multicast address '{hostname}'")
+        return clean
+    except ValueError as exc:
+        if "cannot target" in str(exc):
+            raise
+    if resolve_dns:
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise ValueError(f"Could not resolve host '{hostname}': {exc}") from exc
+        for info in infos:
+            addr = info[4][0]
+            try:
+                ip_obj = ipaddress.ip_address(addr)
+                if is_blocked_internal_ip(ip_obj):
+                    raise ValueError(
+                        f"{label} host '{hostname}' resolves to blocked internal address '{addr}'"
+                    )
+            except ValueError as inner_exc:
+                if "resolves to blocked" in str(inner_exc):
+                    raise
+    return clean
 
 
 def validate_wired_iface(iface: str) -> str:

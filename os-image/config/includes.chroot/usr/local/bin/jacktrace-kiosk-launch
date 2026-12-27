@@ -13,8 +13,21 @@ if grep -q "G1621-02" /sys/class/dmi/id/product_name 2>/dev/null; then
   (sleep 2 && wlr-randr --output DSI-1 --transform 270 --scale 1.5 2>/dev/null || true) &
 fi
 
-CHROME_BIN="$(command -v chromium || command -v chromium-browser)"
-rm -rf /tmp/jacktrace-chromium
+CHROME_BIN="$(command -v chromium || command -v chromium-browser || true)"
+if [[ -z "${CHROME_BIN}" ]]; then
+  echo "ERROR: chromium binary not found" >&2
+  exit 1
+fi
+
+PROFILE_BASE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [[ -d "${PROFILE_BASE}" && -w "${PROFILE_BASE}" ]]; then
+  PROFILE_DIR="${PROFILE_BASE}/jacktrace-chromium"
+  rm -rf "${PROFILE_DIR}"
+  mkdir -p -m 0700 "${PROFILE_DIR}"
+else
+  PROFILE_DIR="$(mktemp -d)"
+fi
+
 exec "${CHROME_BIN}" \
   --kiosk \
   --ozone-platform=wayland \
@@ -25,5 +38,5 @@ exec "${CHROME_BIN}" \
   --disable-session-crashed-bubble \
   --no-first-run \
   --check-for-update-interval=31536000 \
-  --user-data-dir=/tmp/jacktrace-chromium \
+  --user-data-dir="${PROFILE_DIR}" \
   "http://127.0.0.1:8080/?mode=app"

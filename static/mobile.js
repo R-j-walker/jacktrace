@@ -1,7 +1,15 @@
 (() => {
   const params = new URLSearchParams(window.location.search);
-  const token = (params.get('token') || '').trim();
-  const tokQ = token ? `?token=${encodeURIComponent(token)}` : '';
+  const initialToken = (params.get('token') || '').trim();
+  let tokQ = initialToken ? `?token=${encodeURIComponent(initialToken)}` : '';
+
+  function wireDownloadLinks() {
+    $('m-dl-pdf').href = `/api/audit/report.pdf${tokQ}`;
+    $('m-dl-csv').href = `/api/audit/report.csv${tokQ}`;
+    $('m-dl-json').href = `/api/audit/report.json${tokQ}`;
+    $('m-dl-pcap').href = `/api/audit/latest.pcap${tokQ}`;
+    $('m-dl-burnin').href = `/api/diag/burnin/export.csv${tokQ}`;
+  }
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '')
@@ -27,12 +35,8 @@
     applyTheme(isLight);
   });
 
-  // Wire download links with QR portal token
-  $('m-dl-pdf').href = `/api/audit/report.pdf${tokQ}`;
-  $('m-dl-csv').href = `/api/audit/report.csv${tokQ}`;
-  $('m-dl-json').href = `/api/audit/report.json${tokQ}`;
-  $('m-dl-pcap').href = `/api/audit/latest.pcap${tokQ}`;
-  $('m-dl-burnin').href = `/api/diag/burnin/export.csv${tokQ}`;
+  // Wire download links (updated to clean cookie-auth URLs after token exchange)
+  wireDownloadLinks();
 
   function chipClass(verdict) {
     const v = String(verdict || '').toUpperCase();
@@ -364,9 +368,31 @@
     } catch (_) {}
   }
 
+  async function exchangePortalToken() {
+    if (!initialToken) return;
+    try {
+      const res = await fetch('/api/auth/portal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: initialToken }),
+      });
+      if (res.ok) {
+        tokQ = '';
+        wireDownloadLinks();
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+      }
+    } catch (_) {
+      // Fallback to ?token= query param if exchange fails
+    }
+  }
+
   $('m-btn-refresh')?.addEventListener('click', refresh);
-  refresh();
-  connectMobileWs();
+  exchangePortalToken().finally(() => {
+    refresh();
+    connectMobileWs();
+  });
   setInterval(() => {
     if (!wsConnected) refresh();
   }, 5000);

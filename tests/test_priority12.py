@@ -116,7 +116,7 @@ def test_priority2_css_tokens_sunlight_and_live_ergonomics():
     assert ".tile-act-pill {" in css
 
     html = (base / "static" / "index.html").read_text(encoding="utf-8")
-    for marker in ('id="pill-theme"', 'id="btn-sys-theme"', 'id="live-fault-banner"', 'quickHomeAction('):
+    for marker in ('id="pill-theme"', 'id="btn-sys-theme"', 'id="live-fault-banner"', 'data-action="quickHomeAction"'):
         assert marker in html
 
     state_js = (base / "static" / "js" / "state.js").read_text(encoding="utf-8")

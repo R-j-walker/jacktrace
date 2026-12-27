@@ -107,13 +107,13 @@ def test_diagnostics_parsers_and_validation():
 
     # Tracepath -n output
     tp_out = """ 1?: [LOCALHOST]                      pmtu 1500
- 1:  192.168.0.254                                         0.510ms
+ 1:  192.0.2.254                                         0.510ms
  2:  no reply
  3:  1.1.1.1                                              10.250ms reached
 """
     hops_tp = parse_traceroute_output(tp_out)
     assert len(hops_tp) == 3
-    assert hops_tp[0].ip == "192.168.0.254" and hops_tp[0].rtt_ms == 0.51
+    assert hops_tp[0].ip == "192.0.2.254" and hops_tp[0].rtt_ms == 0.51
     assert hops_tp[1].loss is True
     assert hops_tp[2].ip == "1.1.1.1" and hops_tp[2].rtt_ms == 10.25
 

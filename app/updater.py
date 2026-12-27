@@ -44,10 +44,13 @@ MANAGED_DIRS = ("app", "static", "branding", "scripts", "systemd")
 MANAGED_FILES = ("requirements.txt", "LICENSE", "pyproject.toml")
 REQUIRED_STAGED_FILES = ("app/main.py", "app/version.py", "static/index.html", "requirements.txt")
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
+MAX_EXTRACT_FILES = 5000
+MAX_EXTRACT_BYTES = 250 * 1024 * 1024
 MAX_NOTES_CHARS = 16000
 SERVICE_NAME = "pi-nettester.service"
 _ENV_CACHE_TTL_SEC = 60.0
 _SHA256_HEX_RE = re.compile(r"\b([0-9a-fA-F]{64})\b")
+_ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.tar\.gz$")
 
 _ENV_CACHE: Dict[Tuple[str, bool, bool], Tuple[float, Tuple[str, bool, str]]] = {}
 
@@ -79,8 +82,46 @@ def _parse_iso_ts(ts: Optional[str]) -> Optional[float]:
         return None
 
 
-def validate_download_url(url: str) -> str:
-    """Enforce HTTPS and strict GitHub host allowlist on release download URLs."""
+def validate_asset_name(name: str) -> str:
+    """Validate release archive filename against traversal and unexpected extensions."""
+    clean = (name or "").strip()
+    if not clean or "/" in clean or "\\" in clean or ".." in clean or not _ASSET_NAME_RE.fullmatch(clean):
+        raise ValueError(f"Unsafe release asset name rejected: {name!r}")
+    return clean
+
+
+def validate_requirements_file(req_path: Path) -> None:
+    """Reject dangerous pip directives (custom indexes, VCS URLs, local paths) in staged requirements."""
+    text = req_path.read_text(encoding="utf-8")
+    blocked_prefixes = (
+        "--index-url",
+        "--extra-index-url",
+        "--find-links",
+        "-f ",
+        "-i ",
+        "-e ",
+        "--editable",
+        "--trusted-host",
+        "-r ",
+        "--requirement",
+        "-c ",
+        "--constraint",
+    )
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        low = line.lower()
+        if any(low.startswith(pref) for pref in blocked_prefixes):
+            raise ValueError(f"Unsafe pip directive in requirements.txt rejected: {line[:80]}")
+        if "://" in low or low.startswith(("git+", "hg+", "svn+", "bzr+", "file:", "/", "./", "../")):
+            raise ValueError(f"Unsafe URL/path dependency in requirements.txt rejected: {line[:80]}")
+        if " @ " in line:
+            raise ValueError(f"Direct URL reference in requirements.txt rejected: {line[:80]}")
+
+
+def validate_download_url(url: str, expected_repo: Optional[str] = None) -> str:
+    """Enforce HTTPS and strict GitHub host (and optional repository path) allowlist."""
     clean = (url or "").strip()
     if not clean:
         raise ValueError("Download URL is empty")
@@ -90,6 +131,13 @@ def validate_download_url(url: str) -> str:
     host = (parsed.hostname or "").lower()
     if host not in ALLOWED_DOWNLOAD_HOSTS:
         raise ValueError(f"Download host '{host}' is not in the GitHub allowlist")
+    if expected_repo:
+        repo_norm = expected_repo.strip("/").lower()
+        path_low = (parsed.path or "").lower()
+        if host == "github.com" and not path_low.startswith(f"/{repo_norm}/"):
+            raise ValueError(f"Download URL path does not match configured repository '{expected_repo}'")
+        if host == "api.github.com" and not path_low.startswith(f"/repos/{repo_norm}/"):
+            raise ValueError(f"API URL path does not match configured repository '{expected_repo}'")
     return clean
 
 
@@ -296,12 +344,15 @@ def verify_file_sha256(file_path: Path, expected_hex: str) -> bool:
 
 
 def safe_extract_tarball(archive_path: Path, dest_dir: Path) -> Path:
-    """Safely extract a .tar.gz archive blocking symlinks, devices, and path traversal."""
+    """Safely extract a .tar.gz archive blocking symlinks, devices, path traversal, and bombs."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_root = dest_dir.resolve()
 
     with tarfile.open(archive_path, mode="r:gz") as tf:
         members = tf.getmembers()
+        if len(members) > MAX_EXTRACT_FILES:
+            raise ValueError(f"Archive contains too many entries ({len(members)} > {MAX_EXTRACT_FILES})")
+        declared_total = 0
         for member in members:
             if member.issym() or member.islnk() or member.isdev() or member.ischr() or member.isblk() or member.isfifo():
                 raise ValueError(f"Unsafe archive entry type rejected: {member.name}")
@@ -314,10 +365,17 @@ def safe_extract_tarball(archive_path: Path, dest_dir: Path) -> Path:
             target = (dest_root / name).resolve()
             if target != dest_root and not str(target).startswith(str(dest_root) + os.sep):
                 raise ValueError(f"Archive entry escapes staging directory: {member.name}")
+            if member.isfile():
+                declared_total += max(0, int(member.size))
+                if declared_total > MAX_EXTRACT_BYTES:
+                    raise ValueError("Archive exceeds maximum uncompressed size limit")
 
+        extracted_total = 0
         for member in members:
-            name = member.name.replace("\\", "/").lstrip("./")
-            if not name:
+            name = member.name.replace("\\", "/")
+            while name.startswith("./"):
+                name = name.removeprefix("./")
+            if not name or name == ".":
                 continue
             target = dest_root / name
             if member.isdir():
@@ -328,7 +386,14 @@ def safe_extract_tarball(archive_path: Path, dest_dir: Path) -> Path:
                 if src is None:
                     continue
                 with src, open(target, "wb") as out:
-                    shutil.copyfileobj(src, out, length=65536)
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        extracted_total += len(chunk)
+                        if extracted_total > MAX_EXTRACT_BYTES:
+                            raise ValueError("Archive exceeds maximum uncompressed size limit")
+                        out.write(chunk)
                 # Preserve safe executable bit only (strip setuid/setgid/sticky)
                 mode = member.mode & 0o755
                 if mode:
@@ -363,31 +428,59 @@ def _atomic_write_json(path: Path, data: dict) -> None:
 
 
 def _copy_managed_tree(src_root: Path, dst_root: Path) -> None:
-    for dname in MANAGED_DIRS:
-        src_d = src_root / dname
-        dst_d = dst_root / dname
-        if not src_d.is_dir():
-            continue
-        if dst_d.exists():
-            shutil.rmtree(dst_d)
-        shutil.copytree(
-            src_d,
-            dst_d,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
-        )
-        if dname == "scripts":
-            for sh_file in dst_d.glob("*.sh"):
+    staged_swaps: List[Tuple[Path, Path, Path]] = []
+    try:
+        for dname in MANAGED_DIRS:
+            src_d = src_root / dname
+            dst_d = dst_root / dname
+            if not src_d.is_dir():
+                continue
+            tmp_new = dst_root / f".jt_new_{dname}"
+            tmp_old = dst_root / f".jt_old_{dname}"
+            for p in (tmp_new, tmp_old):
+                if p.exists():
+                    shutil.rmtree(p)
+            shutil.copytree(
+                src_d,
+                tmp_new,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+            )
+            if dname == "scripts":
+                for sh_file in tmp_new.glob("*.sh"):
+                    try:
+                        os.chmod(sh_file, 0o755)
+                    except OSError:
+                        pass
+            staged_swaps.append((tmp_new, dst_d, tmp_old))
+
+        for tmp_new, dst_d, tmp_old in staged_swaps:
+            if dst_d.exists():
+                os.replace(dst_d, tmp_old)
+            os.replace(tmp_new, dst_d)
+            if tmp_old.exists():
+                shutil.rmtree(tmp_old, ignore_errors=True)
+    except Exception:
+        for tmp_new, dst_d, tmp_old in staged_swaps:
+            if tmp_old.exists() and not dst_d.exists():
+                with_err = False
                 try:
-                    os.chmod(sh_file, 0o755)
+                    os.replace(tmp_old, dst_d)
                 except OSError:
+                    with_err = True
+                if not with_err:
                     pass
+            if tmp_new.exists():
+                shutil.rmtree(tmp_new, ignore_errors=True)
+        raise
 
     for fname in MANAGED_FILES:
         src_f = src_root / fname
         dst_f = dst_root / fname
         if src_f.is_file():
             dst_f.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_f, dst_f)
+            tmp_f = dst_f.parent / f".jt_new_{dst_f.name}"
+            shutil.copy2(src_f, tmp_f)
+            os.replace(tmp_f, dst_f)
 
 
 def _files_sha256_equal(a: Path, b: Path) -> bool:
@@ -470,7 +563,17 @@ class UpdateManager:
             self._etag = str(raw.get("etag") or "").strip()
             self._last_checked_iso = raw.get("last_checked_at") or None
             cached = raw.get("cached_release")
-            self._cached_release = cached if isinstance(cached, dict) else None
+            if isinstance(cached, dict):
+                try:
+                    validate_asset_name(str(cached.get("asset_name") or ""))
+                    validate_download_url(str(cached.get("asset_url") or ""), expected_repo=self.repo)
+                    validate_download_url(str(cached.get("sha256_url") or ""), expected_repo=self.repo)
+                    self._cached_release = cached
+                except ValueError:
+                    logger.warning("Ignoring tampered or invalid cached_release in update_settings.json")
+                    self._cached_release = None
+            else:
+                self._cached_release = None
         except (OSError, ValueError, TypeError):
             logger.debug("Could not load update_settings.json; using defaults")
 
@@ -558,7 +661,7 @@ class UpdateManager:
     def _fetch_releases_sync(self, force: bool = False) -> Tuple[str, str, Optional[List[Dict[str, Any]]], str]:
         """Return (status, new_etag, releases_list_or_none, error_msg) where status in {'200','304','error'}."""
         url = f"https://api.github.com/repos/{self.repo}/releases?per_page=20"
-        validate_download_url(url)
+        validate_download_url(url, expected_repo=self.repo)
         headers = {
             "User-Agent": f"JackTrace-Updater/{self.current_version}",
             "Accept": "application/vnd.github+json",
@@ -634,7 +737,7 @@ class UpdateManager:
         return self.snapshot()
 
     def _download_text_sync(self, url: str) -> str:
-        safe_url = validate_download_url(url)
+        safe_url = validate_download_url(url, expected_repo=self.repo)
         req = urllib.request.Request(
             safe_url,
             headers={"User-Agent": f"JackTrace-Updater/{self.current_version}"},
@@ -651,7 +754,7 @@ class UpdateManager:
         dest_path: Path,
         progress_cb: Optional[Callable[[int], None]] = None,
     ) -> int:
-        safe_url = validate_download_url(url)
+        safe_url = validate_download_url(url, expected_repo=self.repo)
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(
             safe_url,
@@ -746,14 +849,16 @@ class UpdateManager:
         install_mode: str,
     ) -> Tuple[bool, str]:
         target_ver = str(release_info["version"])
-        asset_name = str(release_info["asset_name"])
-        asset_url = str(release_info["asset_url"])
-        sha256_url = str(release_info["sha256_url"])
+        asset_name = validate_asset_name(str(release_info["asset_name"]))
+        asset_url = validate_download_url(str(release_info["asset_url"]), expected_repo=self.repo)
+        sha256_url = validate_download_url(str(release_info["sha256_url"]), expected_repo=self.repo)
 
         if self.staging_dir.exists():
             shutil.rmtree(self.staging_dir)
         self.staging_dir.mkdir(parents=True, exist_ok=True)
-        archive_path = self.staging_dir / asset_name
+        archive_path = (self.staging_dir / asset_name).resolve()
+        if archive_path.parent != self.staging_dir.resolve():
+            raise ValueError("Resolved release archive path escapes staging directory")
         extract_dir = self.staging_dir / "extracted"
 
         try:
@@ -786,6 +891,7 @@ class UpdateManager:
 
             staged_req = staged_root / "requirements.txt"
             live_req = self.app_dir / "requirements.txt"
+            validate_requirements_file(staged_req)
             if not _files_sha256_equal(staged_req, live_req):
                 _, pip_bin = self._find_python_and_pip()
                 if pip_bin:
@@ -850,11 +956,10 @@ class UpdateManager:
         if install_mode == "live_usb" and not allow_ephemeral_live:
             return False, "Confirm ephemeral RAM-only update on Live USB before installing"
 
-        cached = self._cached_release
-        if not cached or not is_newer_version(str(cached.get("version") or ""), self.current_version):
-            return False, "No newer release is currently available"
-
         async with self._op_lock:
+            cached = self._cached_release
+            if not cached or not is_newer_version(str(cached.get("version") or ""), self.current_version):
+                return False, "No newer release is currently available"
             self.busy = True
             self._notify()
             try:

@@ -21,8 +21,30 @@ def _validate_eap_cred(val: str, label: str) -> str:
         raise ValueError(f"{label} is required")
     if len(clean) > 128:
         raise ValueError(f"{label} exceeds 128 characters")
-    if any(ch in clean for ch in ('\r', '\n', '\x00', '"', '\\')):
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch in ('"', '\\') for ch in clean):
         raise ValueError(f"{label} contains unsupported characters")
+    return clean
+
+
+def _validate_ca_cert_path(ca_cert: str) -> str:
+    clean = (ca_cert or "").strip()
+    if not clean:
+        return ""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch in ('"', '\\') for ch in clean):
+        raise ValueError("CA certificate path contains unsupported characters")
+    if ".." in clean.split("/"):
+        raise ValueError("CA certificate path traversal rejected")
+    if not clean.startswith(("/etc/ssl/certs/", "/usr/share/ca-certificates/")):
+        raise ValueError("CA certificate must reside under /etc/ssl/certs/ or /usr/share/ca-certificates/")
+    return clean
+
+
+def _validate_domain_suffix(domain: str) -> str:
+    clean = (domain or "").strip()
+    if not clean:
+        return ""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch in ('"', '\\', ' ') for ch in clean):
+        raise ValueError("RADIUS domain suffix contains unsupported characters")
     return clean
 
 
@@ -97,10 +119,14 @@ class Dot1xTestManager:
         password: str,
         method: str = "PEAP",
         demo_mode: bool = False,
+        ca_cert: str = "",
+        domain_suffix_match: str = "",
     ) -> Dot1xTestState:
         clean_if = validate_wired_iface(iface)
         clean_id = _validate_eap_cred(identity, "802.1X Identity")
         clean_pw = _validate_eap_cred(password, "802.1X Password")
+        clean_ca = _validate_ca_cert_path(ca_cert)
+        clean_domain = _validate_domain_suffix(domain_suffix_match)
         clean_method = "PEAP" if (method or "PEAP").upper() not in ("PEAP", "TTLS") else method.upper()
 
         await self.stop_test()
@@ -154,8 +180,12 @@ class Dot1xTestManager:
             self._on_change()
             return self.snapshot()
 
+        extra_tls = ""
+        if clean_ca:
+            extra_tls += f'  ca_cert="{clean_ca}"\n'
+        if clean_domain:
+            extra_tls += f'  domain_suffix_match="{clean_domain}"\n'
         conf_text = (
-            "ctrl_interface=/run/wpa_supplicant_jacktrace\n"
             "eapol_version=1\n"
             "ap_scan=0\n"
             "network={\n"
@@ -164,12 +194,18 @@ class Dot1xTestManager:
             f'  identity="{clean_id}"\n'
             f'  password="{clean_pw}"\n'
             '  phase2="auth=MSCHAPV2"\n'
+            f"{extra_tls}"
             "}\n"
         )
-        fd, tmp_path = tempfile.mkstemp(prefix="jt_8021x_", suffix=".conf", dir="/tmp")
-        os.close(fd)
+        run_dir = "/run/jacktrace"
+        try:
+            os.makedirs(run_dir, mode=0o700, exist_ok=True)
+            os.chmod(run_dir, 0o700)
+        except OSError:
+            run_dir = tempfile.mkdtemp(prefix="jt_8021x_")
+        fd, tmp_path = tempfile.mkstemp(prefix="jt_8021x_", suffix=".conf", dir=run_dir)
         os.chmod(tmp_path, 0o600)
-        with open(tmp_path, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(conf_text)
         self._tmp_conf = tmp_path
 

@@ -143,7 +143,7 @@ def test_speedtest_iface_selector_and_overlayfs_route(tmp_path: Path):
         spd_wifi = r_wifi.json()["diagnostics"]["speedtest"]
         assert spd_wifi["iface_mode"] == "wifi"
         assert spd_wifi["egress_iface"] == runtime.wifi_iface
-        assert spd_wifi["egress_ip"] == "192.168.0.110"
+        assert spd_wifi["egress_ip"] == "192.0.2.110"
 
         r_eth = client.post("/api/diag/speedtest", json={"iface_mode": "eth"})
         assert r_eth.status_code == 200

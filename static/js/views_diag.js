@@ -361,7 +361,7 @@ export function renderDiagnosticsView(s) {
       const histHtml = S.speedRunHistory.length
         ? S.speedRunHistory.map((r, idx) => `<div class="spd-hist-row ${idx === 0 ? 'latest' : ''}">
             <span class="${String(r.iface).startsWith('wl') ? 'v-cyan' : 'v-amber'}">${esc(r.iface)} (${esc(r.time)})</span>
-            <span>${r.dl}↓ / ${r.ul}↑</span>
+            <span>${esc(r.dl)}↓ / ${esc(r.ul)}↑</span>
             <span class="${['A+', 'A'].includes(r.grade) ? 'v-good' : 'v-warn'}">BB ${esc(r.grade)}</span>
           </div>`).join('')
         : '<div style="font-size:10px;color:#71717a;padding:6px 2px;">Run ETH and Wi-Fi speed tests to compare uplinks side by side.</div>';
@@ -1041,9 +1041,10 @@ export function renderVlanProbePane(s) {
   const obsHtml = observed.map(v =>
     `<span class="target-chip vlan-chip-auto" title="Auto-detected on wire (probed automatically)">● ${v} <span class="vlan-tag-lbl">AUTO</span></span>`
   ).join('');
-  const presetHtml = presets.map(v =>
-    `<span class="target-chip">${v}<span class="target-del" onclick="event.stopPropagation(); removeVlanPreset(${v})" title="Remove">×</span></span>`
-  ).join('');
+  const presetHtml = presets.map(v => {
+    const vid = Number(v);
+    return `<span class="target-chip">${vid}<span class="target-del" data-action="removeVlanPreset" data-arg="${vid}" data-arg-type="num" data-stop="1" title="Remove">×</span></span>`;
+  }).join('');
   const chipEl = document.getElementById('vlan-preset-chips');
   if (chipEl) {
     const chipHtml = (obsHtml || presetHtml)
@@ -1620,7 +1621,7 @@ export function runVlanProbeNow() {
 }
 
 export function editSnmpTarget() {
-  const curIp = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '192.168.0.254');
+  const curIp = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '192.0.2.254');
   openTouchKeyboard({
     title: 'Switch SNMPv2c Target IP',
     initialValue: curIp,
@@ -1719,6 +1720,8 @@ export function querySnmpNow() {
   if (S.snmpV3AuthPass) payload.v3_auth_pass = S.snmpV3AuthPass;
   if (S.snmpV3PrivPass) payload.v3_priv_pass = S.snmpV3PrivPass;
   apiPost('/api/snmp/query', payload);
+  S.snmpV3AuthPass = '';
+  S.snmpV3PrivPass = '';
 }
 
 function _populateHostDetailPane(res, loadingIp = '') {
@@ -2029,9 +2032,9 @@ export function renderWifiView(wf) {
       const assocDot = n.associated ? `<span class="v-good">● </span>` : '';
       const bndShort = n.band === '2.4 GHz' ? '2.4G' : (n.band === '5 GHz' ? '5G' : (n.band === '6 GHz' ? '6G' : n.band));
       const joinBtn = (!n.associated && n.ssid && n.ssid !== '<Hidden>')
-        ? `<button class="mini-btn" style="padding:1px 5px;font-size:9px;margin-left:5px;" onclick="event.stopPropagation(); joinSurveyWifiIdx(${idx})">Join</button>`
+        ? `<button class="mini-btn" style="padding:1px 5px;font-size:9px;margin-left:5px;" data-action="joinSurveyWifiIdx" data-arg="${idx}" data-arg-type="num" data-stop="1">Join</button>`
         : '';
-      return `<tr onclick="walkWifiAp('${esc(n.bssid)}')" title="Tap to track live dBm in Walk Meter">
+      return `<tr data-action="walkWifiAp" data-arg="${esc(n.bssid)}" title="Tap to track live dBm in Walk Meter">
         <td>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
             <span class="wifi-ssid-txt ${n.associated ? 'assoc' : ''}">${assocDot}${esc(n.ssid)}</span>${joinBtn}
@@ -2118,7 +2121,7 @@ export function renderWifiChanCanvas(wf) {
       ? aps.slice(0, 14).map((ap, i) => {
           const sel = S.highlightedWifiBssid && S.highlightedWifiBssid === ap.bssid;
           const col = pal[i % pal.length];
-          return `<div class="wifi-side-item ${sel ? 'selected' : ''}" onclick="toggleHighlightWifiAp('${esc(ap.bssid)}')">
+          return `<div class="wifi-side-item ${sel ? 'selected' : ''}" data-action="toggleHighlightWifiAp" data-arg="${esc(ap.bssid)}">
             <div style="min-width:0;">
               <div style="font-weight:800;font-size:10.5px;color:${col};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ap.ssid)}</div>
               <div class="wifi-sub-txt">Ch ${ap.channel} · ${esc(ap.security)}</div>

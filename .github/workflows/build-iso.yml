@@ -16,15 +16,17 @@ on:
       - "os-v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-iso
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-iso:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Maximize runner disk space for Debian live-build
@@ -33,16 +35,19 @@ jobs:
           df -h
 
       - name: Checkout JackTrace repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Build Debian 13 (Trixie) amd64 Live ISO via Docker
         run: |
-          mkdir -p "${{ github.workspace }}/dist"
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
           docker run --rm --privileged \
             -e SRC_DIR=/src \
-            -e OUT_DIR=/src/dist \
-            -v "${{ github.workspace }}:/src" \
-            debian:trixie \
+            -e OUT_DIR=/out \
+            -v "${GITHUB_WORKSPACE}:/src:ro" \
+            -v "${GITHUB_WORKSPACE}/dist:/out" \
+            debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c \
             bash /src/os-image/build.sh
 
       - name: Verify ISO output & checksum
@@ -50,19 +55,60 @@ jobs:
           ls -lh dist/jacktrace-os-amd64.iso dist/jacktrace-os-amd64.iso.sha256
           cat dist/jacktrace-os-amd64.iso.sha256
 
+      - name: Upload built ISO artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jacktrace-os-iso
+          path: |
+            dist/jacktrace-os-amd64.iso
+            dist/jacktrace-os-amd64.iso.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-iso:
+    needs: build-iso
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download built ISO artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jacktrace-os-iso
+          path: dist
+
       - name: Publish ISO to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          TAG="${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}"
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            TAG="${REF_NAME}"
+          else
+            TAG="${INPUT_TAG}"
+          fi
+
+          if [[ ! "${TAG}" =~ ^os-(latest|v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+            echo "ERROR: Invalid ISO release tag '${TAG}'" >&2
+            exit 1
+          fi
+
           PRERELEASE_FLAG=""
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.prerelease }}" == "true" ]]; then
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INPUT_PRERELEASE}" == "true" ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
           SHA="$(cat dist/jacktrace-os-amd64.iso.sha256)"
           NOTES="Automated JackTrace OS Live ISO (Debian 13 Trixie amd64) built from commit ${GITHUB_SHA}."$'\n\n'"SHA-256:"$'\n'"\`\`\`"$'\n'"${SHA}"$'\n'"\`\`\`"
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
+            if [[ "${TAG}" != "os-latest" ]]; then
+              echo "ERROR: Release '${TAG}' already exists — refusing to overwrite immutable ISO release" >&2
+              exit 1
+            fi
             gh release upload "${TAG}" \
               dist/jacktrace-os-amd64.iso \
               dist/jacktrace-os-amd64.iso.sha256 \

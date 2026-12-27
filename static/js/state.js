@@ -367,9 +367,11 @@ export function hasChanged(key, obj) {
 
 export function setQrSrc(imgEl, uri) {
   if (!imgEl || !uri) return;
-  if (imgEl.dataset.qr !== uri) {
-    imgEl.dataset.qr = uri;
-    imgEl.src = uri;
+  const safeUri = String(uri);
+  if (!safeUri.startsWith('data:image/')) return;
+  if (imgEl.dataset.qr !== safeUri) {
+    imgEl.dataset.qr = safeUri;
+    imgEl.src = safeUri;
   }
 }
 

@@ -221,11 +221,15 @@ def format_timeticks(ticks: Optional[int]) -> str:
 
 
 def _snmp_udp_roundtrip(sock: socket.socket, ip: str, community: str, oids: List[str], pdu_tag: int) -> List[Tuple[str, Any]]:
-    req_id = random.randint(1000, 999999)
+    req_id = secrets.randbelow(998999) + 1000
     pkt = encode_snmp_v2c_request(community, oids, req_id=req_id, pdu_tag=pdu_tag)
     sock.sendto(pkt, (ip, 161))
-    data, _ = sock.recvfrom(4096)
-    _rid, _err_s, _err_i, pairs = decode_snmp_v2c_response(data)
+    data, peer = sock.recvfrom(4096)
+    if peer and peer[0] != ip:
+        raise ValueError("SNMP response from unexpected peer IP")
+    rid, _err_s, _err_i, pairs = decode_snmp_v2c_response(data)
+    if rid != req_id:
+        raise ValueError("SNMP response request-id mismatch")
     return pairs
 
 
@@ -237,7 +241,7 @@ def _snmp_getbulk_roundtrip(
     non_repeaters: int = 0,
     max_repetitions: int = 16,
 ) -> Tuple[int, List[Tuple[str, Any]]]:
-    req_id = random.randint(1000, 999999)
+    req_id = secrets.randbelow(998999) + 1000
     pkt = encode_snmp_v2c_getbulk_request(
         community,
         oids,
@@ -246,8 +250,12 @@ def _snmp_getbulk_roundtrip(
         max_repetitions=max_repetitions,
     )
     sock.sendto(pkt, (ip, 161))
-    data, _ = sock.recvfrom(8192)
-    _rid, err_s, _err_i, pairs = decode_snmp_v2c_response(data)
+    data, peer = sock.recvfrom(8192)
+    if peer and peer[0] != ip:
+        raise ValueError("SNMP response from unexpected peer IP")
+    rid, err_s, _err_i, pairs = decode_snmp_v2c_response(data)
+    if rid != req_id:
+        raise ValueError("SNMP response request-id mismatch")
     return err_s, pairs
 
 
@@ -515,35 +523,64 @@ def encode_snmp_v3_discovery(msg_id: int = 1) -> bytes:
     return pkt
 
 
-def _decode_snmp_v3_envelope(data: bytes) -> Tuple[int, bytes, int, int, bytes, bytes, bytes]:
-    """Decode outer SNMPv3 envelope -> `(flags, engine_id, boots, time_s, auth_params, priv_params, scoped_raw)`."""
-    tag, msg_body, _ = _dec_tlv(data, 0)
+def _dec_tlv_with_val_offset(buf: bytes, offset: int) -> Tuple[int, bytes, int, int]:
+    """Decode DER/BER TLV returning `(tag, value_bytes, value_start_offset, next_offset)`."""
+    if offset + 2 > len(buf):
+        raise ValueError("Truncated BER TLV")
+    tag = buf[offset]
+    l_byte = buf[offset + 1]
+    pos = offset + 2
+    if l_byte < 0x80:
+        length = l_byte
+    else:
+        n_bytes = l_byte & 0x7F
+        if n_bytes == 0 or pos + n_bytes > len(buf):
+            raise ValueError("Invalid BER length")
+        length = int.from_bytes(buf[pos : pos + n_bytes], "big")
+        pos += n_bytes
+    if pos + length > len(buf):
+        raise ValueError("Truncated BER value")
+    return tag, buf[pos : pos + length], pos, pos + length
+
+
+def _decode_snmp_v3_envelope_with_offset(
+    data: bytes,
+) -> Tuple[int, bytes, int, int, bytes, int, bytes, bytes]:
+    """Decode outer SNMPv3 envelope including exact byte offset of `msgAuthenticationParameters`."""
+    tag, msg_body, msg_off, _ = _dec_tlv_with_val_offset(data, 0)
     if tag != 0x30:
         raise ValueError("Expected SNMPv3 outer SEQUENCE")
     pos = 0
-    t_v, v_v, pos = _dec_tlv(msg_body, pos)
+    t_v, v_v, _, pos = _dec_tlv_with_val_offset(msg_body, pos)
     if _dec_ber_value(t_v, v_v) != 3:
         raise ValueError("Expected SNMPv3 version=3")
-    _ht, hdr_body, pos = _dec_tlv(msg_body, pos)
+    _ht, hdr_body, _, pos = _dec_tlv_with_val_offset(msg_body, pos)
     hpos = 0
-    _, _, hpos = _dec_tlv(hdr_body, hpos)  # msgID
-    _, _, hpos = _dec_tlv(hdr_body, hpos)  # msgMaxSize
-    _, v_flags, hpos = _dec_tlv(hdr_body, hpos)
+    _, _, _, hpos = _dec_tlv_with_val_offset(hdr_body, hpos)  # msgID
+    _, _, _, hpos = _dec_tlv_with_val_offset(hdr_body, hpos)  # msgMaxSize
+    _, v_flags, _, hpos = _dec_tlv_with_val_offset(hdr_body, hpos)
     flags = v_flags[0] if v_flags else 0
 
-    _, sec_octets, pos = _dec_tlv(msg_body, pos)
-    _, usm_body, _ = _dec_tlv(sec_octets, 0)
+    _, sec_octets, sec_val_off, pos = _dec_tlv_with_val_offset(msg_body, pos)
+    _, usm_body, usm_val_off, _ = _dec_tlv_with_val_offset(sec_octets, 0)
     upos = 0
-    _, eng_id, upos = _dec_tlv(usm_body, upos)
-    t_b, v_b, upos = _dec_tlv(usm_body, upos)
-    t_t, v_t, upos = _dec_tlv(usm_body, upos)
+    _, eng_id, _, upos = _dec_tlv_with_val_offset(usm_body, upos)
+    t_b, v_b, _, upos = _dec_tlv_with_val_offset(usm_body, upos)
+    t_t, v_t, _, upos = _dec_tlv_with_val_offset(usm_body, upos)
     boots = int(_dec_ber_value(t_b, v_b) or 0)
     eng_time = int(_dec_ber_value(t_t, v_t) or 0)
-    _, _uname, upos = _dec_tlv(usm_body, upos)
-    _, auth_p, upos = _dec_tlv(usm_body, upos)
-    _, priv_p, _ = _dec_tlv(usm_body, upos)
+    _, _uname, _, upos = _dec_tlv_with_val_offset(usm_body, upos)
+    _, auth_p, auth_rel_off, upos = _dec_tlv_with_val_offset(usm_body, upos)
+    _, priv_p, _, _ = _dec_tlv_with_val_offset(usm_body, upos)
 
+    auth_abs_off = msg_off + sec_val_off + usm_val_off + auth_rel_off
     scoped_raw = msg_body[pos:]
+    return flags, eng_id, boots, eng_time, auth_p, auth_abs_off, priv_p, scoped_raw
+
+
+def _decode_snmp_v3_envelope(data: bytes) -> Tuple[int, bytes, int, int, bytes, bytes, bytes]:
+    """Decode outer SNMPv3 envelope -> `(flags, engine_id, boots, time_s, auth_params, priv_params, scoped_raw)`."""
+    flags, eng_id, boots, eng_time, auth_p, _auth_off, priv_p, scoped_raw = _decode_snmp_v3_envelope_with_offset(data)
     return flags, eng_id, boots, eng_time, auth_p, priv_p, scoped_raw
 
 
@@ -633,20 +670,24 @@ def decode_snmp_v3_response(
     priv_pass: str = "",
 ) -> Tuple[int, int, int, List[Tuple[str, Any]], int]:
     """Decode/verify/decrypt SNMPv3 response -> `(req_id, err_status, err_index, pairs, pdu_tag)`."""
-    flags, eng_id, boots, eng_time, auth_p, priv_p, scoped_raw = _decode_snmp_v3_envelope(data)
+    flags, eng_id, boots, eng_time, auth_p, auth_off, priv_p, scoped_raw = _decode_snmp_v3_envelope_with_offset(data)
 
-    if sec_level in ("authNoPriv", "authPriv") and (flags & 0x01):
+    if sec_level in ("authNoPriv", "authPriv"):
+        if (flags & 0x01) == 0:
+            raise ValueError("SNMPv3 response downgraded: authFlag not set")
         hash_fn, mac_len = _auth_proto_spec(auth_proto)
-        if len(auth_p) == mac_len and auth_pass:
-            auth_kul = snmpv3_localize_key(auth_pass, eng_id, auth_proto)
-            idx = data.find(auth_p)
-            if idx >= 0:
-                zeroed = data[:idx] + (b"\x00" * mac_len) + data[idx + mac_len :]
-                exp_mac = hmac.new(auth_kul, zeroed, hash_fn).digest()[:mac_len]
-                if not hmac.compare_digest(auth_p, exp_mac):
-                    raise ValueError("SNMPv3 response HMAC verification failed")
+        if not auth_pass or len(auth_p) != mac_len:
+            raise ValueError("SNMPv3 response missing valid authentication parameters")
+        auth_kul = snmpv3_localize_key(auth_pass, eng_id, auth_proto)
+        zeroed = data[:auth_off] + (b"\x00" * mac_len) + data[auth_off + mac_len :]
+        exp_mac = hmac.new(auth_kul, zeroed, hash_fn).digest()[:mac_len]
+        if not hmac.compare_digest(auth_p, exp_mac):
+            raise ValueError("SNMPv3 response HMAC verification failed")
 
     st_tag, st_val, _ = _dec_tlv(scoped_raw, 0)
+    if sec_level == "authPriv":
+        if (flags & 0x02) == 0 or st_tag != 0x04:
+            raise ValueError("SNMPv3 response downgraded: expected encrypted scopedPDU")
     if (flags & 0x02) or st_tag == 0x04:
         if len(priv_p) != 8 or not priv_pass:
             raise ValueError("Encrypted SNMPv3 response missing salt or priv passphrase")
@@ -805,11 +846,10 @@ class SnmpSwitchManager:
         try:
             self._settings_path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp_path = tempfile.mkstemp(prefix=".snmp_", suffix=".tmp", dir=str(self._settings_path.parent))
-            os.close(fd)
-            with open(tmp_path, "w", encoding="utf-8") as fh:
-                fh.write(json.dumps(payload, indent=2))
             if os.name != "nt":
                 os.chmod(tmp_path, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, indent=2))
             os.replace(tmp_path, self._settings_path)
         except OSError:
             pass
@@ -858,7 +898,8 @@ class SnmpSwitchManager:
         self.state = SnmpSwitchState(
             running=True,
             version=ver,
-            community=comm,
+            community="",
+            has_community=bool(comm),
             v3_username=u3,
             v3_sec_level=sec_lvl,
             v3_auth_proto=a_proto,
@@ -873,7 +914,8 @@ class SnmpSwitchManager:
             return SnmpSwitchState(
                 running=False,
                 version=ver,
-                community=comm,
+                community="",
+                has_community=bool(comm),
                 v3_username=u3,
                 v3_sec_level=sec_lvl,
                 v3_auth_proto=a_proto,
@@ -893,7 +935,7 @@ class SnmpSwitchManager:
                 target_ip=demo_ip,
                 last_run_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
                 sys_name="IDF2-SW03",
-                sys_descr=f"ArubaOS-Switch WC.16.11 ({ver.upper()} {'USM ' + sec_lvl if ver == 'v3' else comm})",
+                sys_descr=f"ArubaOS-Switch WC.16.11 ({ver.upper()} {'USM ' + sec_lvl if ver == 'v3' else 'community auth'})",
                 uptime_str="42d 7h 18m",
                 matched_port=demo_port,
                 matched_if_name=demo_port,
@@ -934,15 +976,17 @@ class SnmpSwitchManager:
                 eng_boots = 0
                 eng_time = 0
                 if ver == "v3":
-                    disc_pkt = encode_snmp_v3_discovery(msg_id=random.randint(1000, 999999))
+                    disc_pkt = encode_snmp_v3_discovery(msg_id=secrets.randbelow(998999) + 1000)
                     sock.sendto(disc_pkt, (clean_ip, 161))
-                    disc_raw, _ = sock.recvfrom(4096)
+                    disc_raw, disc_peer = sock.recvfrom(4096)
+                    if disc_peer and disc_peer[0] != clean_ip:
+                        raise ValueError("SNMPv3 discovery response from unexpected peer IP")
                     eng_id, eng_boots, eng_time = decode_snmp_v3_report(disc_raw)
                     if not eng_id:
                         raise ValueError("Switch did not return SNMPv3 authoritativeEngineID")
 
                 def _roundtrip(oids: List[str], pdu_tag: int, max_rep: int = 16) -> Tuple[int, List[Tuple[str, Any]]]:
-                    req_id = random.randint(1000, 999999)
+                    req_id = secrets.randbelow(998999) + 1000
                     if ver == "v3":
                         pkt = encode_snmp_v3_request(
                             username=u3,
@@ -960,10 +1004,14 @@ class SnmpSwitchManager:
                             max_repetitions=max_rep,
                         )
                         sock.sendto(pkt, (clean_ip, 161))
-                        raw, _ = sock.recvfrom(8192)
-                        _rid, err_s, _ei, pairs, _ptag = decode_snmp_v3_response(
+                        raw, peer = sock.recvfrom(8192)
+                        if peer and peer[0] != clean_ip:
+                            raise ValueError("SNMPv3 response from unexpected peer IP")
+                        rid, err_s, _ei, pairs, _ptag = decode_snmp_v3_response(
                             raw, sec_level=sec_lvl, auth_proto=a_proto, auth_pass=a_pass, priv_proto=p_proto, priv_pass=p_pass
                         )
+                        if rid != req_id:
+                            raise ValueError("SNMPv3 response request-id mismatch")
                         return err_s, pairs
                     if pdu_tag == 0xA5:
                         return _snmp_getbulk_roundtrip(sock, clean_ip, comm, oids, non_repeaters=0, max_repetitions=max_rep)
@@ -1101,7 +1149,7 @@ class SnmpSwitchManager:
                     error="",
                 )
             except socket.timeout:
-                hint = f"USM '{u3}'/{sec_lvl}" if ver == "v3" else f"community '{comm}'"
+                hint = f"USM '{u3}'/{sec_lvl}" if ver == "v3" else "SNMP community"
                 return _base_state(
                     last_run_at=ts,
                     error=f"SNMP{ver} timeout from {clean_ip}:161 (check {hint} / ACL)",

@@ -15,7 +15,9 @@ from .security import probe_dhcp_servers_sync
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_VLAN_SETTINGS_PATH = BASE_DIR / "data" / "vlan_settings.json"
 DEFAULT_PRESET_VLANS = [10, 40, 50, 100, 140, 210]
-_IFACE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_IFACE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,14}$")
+MAX_VLAN_PROBE_CANDIDATES = 32
+MAX_VLAN_PROBE_TOTAL_SEC = 45.0
 
 
 def _resolve_bin(name: str, fallback: str) -> str:
@@ -115,6 +117,7 @@ class VlanTrunkProber:
             if v > 1 and v not in seen:
                 candidates.append((v, "preset"))
                 seen.add(v)
+        candidates = candidates[:MAX_VLAN_PROBE_CANDIDATES]
 
         if not candidates:
             self.state = VlanProbeState(
@@ -202,8 +205,12 @@ class VlanTrunkProber:
 
             entries: List[VlanProbeEntry] = []
             err_msg = ""
+            deadline = time.monotonic() + MAX_VLAN_PROBE_TOTAL_SEC
 
             for vid, src in candidates:
+                if time.monotonic() >= deadline:
+                    err_msg = f"VLAN probe deadline reached ({int(MAX_VLAN_PROBE_TOTAL_SEC)}s cap)"
+                    break
                 subif = f"{iface}.{vid}"
                 # Pre-clean if stale sub-interface existed
                 _run_priv_cmd([ip_bin, "link", "delete", "dev", subif], timeout=2.0)

@@ -19,7 +19,7 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
 from .audit import DATA_DIR, AuditStore, evaluate_baseline_diff  # noqa: E402
-from .auth import LanAuthManager  # noqa: E402
+from .auth import LanAuthManager, MAX_REQUEST_BODY_BYTES, apply_security_headers  # noqa: E402
 from .autotest import evaluate_autotest  # noqa: E402
 from .blinker import PortLedBlinker  # noqa: E402
 from .burnin import BurnInMonitor  # noqa: E402
@@ -66,7 +66,7 @@ from .service_discovery import ServiceDiscoveryManager  # noqa: E402
 from .sniffer import PassiveL2Sniffer  # noqa: E402
 from .snmp_client import SnmpSwitchManager  # noqa: E402
 from .sync_client import SyncManager  # noqa: E402
-from .system_ctrl import read_dsi_flipped, read_system_health  # noqa: E402
+from .system_ctrl import apply_wired_ui_firewall, read_dsi_flipped, read_system_health  # noqa: E402
 from .tailcat_mgr import TailcatManager  # noqa: E402
 from .tdr import load_tdr_calibration, run_hardware_tdr_sync, save_tdr_calibration, synthesize_wiremap_verdict  # noqa: E402
 from .updater import UpdateManager  # noqa: E402
@@ -111,6 +111,11 @@ class TesterRuntime:
         self.dot1x_mgr = Dot1xTestManager(on_change=self.trigger_push)
         self.screen_flipped: bool = read_dsi_flipped() if os.name != "nt" else False
         self._orientation_reboot_required: bool = False
+        self.wired_ui_allowed: bool = os.getenv("NETTESTER_ALLOW_WIRED_UI", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
         self.scan_state: SubnetScanState = SubnetScanState()
         self.dhcp_offers: List[DhcpOfferInfo] = []
         self._dhcp_probing: bool = False
@@ -164,60 +169,32 @@ class TesterRuntime:
         self._cached_snap_json_str: str = ""
 
         self.sniffer = PassiveL2Sniffer(self.iface)
-        self.blinker = PortLedBlinker(
-            iface=self.iface,
-            default_timeout_sec=settings.blink_timeout_sec,
-            on_change=self.trigger_push,
-        )
+        self.blinker = PortLedBlinker(iface=self.iface, default_timeout_sec=settings.blink_timeout_sec, on_change=self.trigger_push)
         audit_init = self.audit_store.build_portal_state(
-            port=settings.port,
-            eth_ip="—",
-            pcap_dict=self.sniffer.pcap_status(),
-            wifi_iface=self.wifi_iface,
-            portal_token=self.auth_mgr.portal_token,
+            port=settings.port, eth_ip="—", pcap_dict=self.sniffer.pcap_status(),
+            wifi_iface=self.wifi_iface, portal_token=self.auth_mgr.portal_token,
         )
         sys_init = read_system_health(
-            self.screen_flipped,
-            self._orientation_reboot_required,
-            wifi_iface=self.wifi_iface,
-            active_iface=self.iface,
-            demo_mode=self.demo_mode,
+            self.screen_flipped, self._orientation_reboot_required,
+            wifi_iface=self.wifi_iface, active_iface=self.iface, demo_mode=self.demo_mode,
         )
+        sys_init.wired_ui_allowed = self.wired_ui_allowed
         if not self.demo_mode and not sys_init.capabilities.supports_tdr:
             self.tdr_state = TdrReportState(
-                running=False,
-                supported=False,
-                method="Software Link/PHY",
-                cable_type=self.tdr_cable_type,
-                nvp_pct=self.tdr_nvp_pct,
-                overall_verdict="NOT_RUN",
+                running=False, supported=False, method="Software Link/PHY",
+                cable_type=self.tdr_cable_type, nvp_pct=self.tdr_nvp_pct, overall_verdict="NOT_RUN",
                 summary=f"Hardware TDR not supported on {self.iface} — use Wiremap & 20-Pkt Stress",
             )
         self.latest_snapshot: TesterSnapshot = build_demo_snapshot(
-            self.demo_scenario,
-            self.blinker.state(),
-            self.stress_state,
-            audit_init,
-            sys_init,
-            None,
-            self.port_session_id,
-            self.autotest_profile,
-            self.autotest_auto_log,
-            self.diag.snapshot(),
-            self.wifi_mgr.snapshot(demo_mode=self.demo_mode),
-            self.vlan_prober.snapshot(),
-            self.snmp_mgr.snapshot(),
-            self.sync_mgr.snapshot(),
-            self.printer_mgr.snapshot(),
-            self._cached_hw_nics,
-            self.wifi_client.snapshot(demo_mode=self.demo_mode),
-            self.static_ip_mgr.snapshot(),
-            self.dot1x_mgr.snapshot(),
+            self.demo_scenario, self.blinker.state(), self.stress_state, audit_init, sys_init, None,
+            self.port_session_id, self.autotest_profile, self.autotest_auto_log, self.diag.snapshot(),
+            self.wifi_mgr.snapshot(demo_mode=self.demo_mode), self.vlan_prober.snapshot(),
+            self.snmp_mgr.snapshot(), self.sync_mgr.snapshot(), self.printer_mgr.snapshot(),
+            self._cached_hw_nics, self.wifi_client.snapshot(demo_mode=self.demo_mode),
+            self.static_ip_mgr.snapshot(), self.dot1x_mgr.snapshot(),
         )
         self.latest_snapshot.pentest = self.build_pentest_state(
-            self.latest_snapshot.link.mac_address,
-            self.latest_snapshot.security.forensics.exposure,
-            self.latest_snapshot.wifi,
+            self.latest_snapshot.link.mac_address, self.latest_snapshot.security.forensics.exposure, self.latest_snapshot.wifi,
         )
         self.latest_snapshot.tailcat = self.tailcat_mgr.snapshot(demo_mode=self.demo_mode)
         self._cached_serial = self.serial_mgr.snapshot(demo_mode=self.demo_mode, refresh_ports=True)
@@ -294,6 +271,13 @@ class TesterRuntime:
         if tc_state.running and tc_state.mode == "web_ui" and proc is not None and proc.returncode is None:
             return proc.pid
         return None
+
+    def is_ws_authorized(self, ws: WebSocket, portal: bool = False) -> bool:
+        tc_pid = self.active_tailcat_web_pid()
+        web_port = self.tailcat_mgr.web_port
+        if portal:
+            return self.auth_mgr.is_portal_ws_authorized(ws, tailcat_pid=tc_pid, web_port=web_port)
+        return self.auth_mgr.is_ws_authorized(ws, tailcat_pid=tc_pid, web_port=web_port)
 
     def reset_phy_error_counters(self) -> None:
         self._phy_err_iface = self.iface
@@ -381,6 +365,7 @@ class TesterRuntime:
             self._get_wifi_client(force=force_wcli),
             self._get_serial_state(force=self.demo_mode),
         )
+        sys_state.wired_ui_allowed = self.wired_ui_allowed
         if (
             not self.demo_mode
             and not sys_state.capabilities.supports_tdr
@@ -906,6 +891,11 @@ async def lifespan(_app: FastAPI):
     runtime.serial_mgr.set_event_loop(runtime._loop)
     if not runtime.demo_mode:
         runtime.sniffer.start()
+        if os.name != "nt":
+            try:
+                apply_wired_ui_firewall(runtime.iface, settings.port, runtime.wired_ui_allowed)
+            except Exception:
+                logger.debug("Wired UI firewall hook skipped on startup")
 
     stop_flag = asyncio.Event()
 
@@ -969,25 +959,32 @@ async def lifespan(_app: FastAPI):
         runtime._loop = None
 
 
+_ENABLE_API_DOCS = os.getenv("NETTESTER_ENABLE_DOCS", "").strip().lower() in ("1", "true", "yes")
 app = FastAPI(
-    title="JackTrace Network Tester",
-    version=APP_VERSION,
-    lifespan=lifespan,
+    title="JackTrace Network Tester", version=APP_VERSION, lifespan=lifespan,
+    docs_url="/docs" if _ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if _ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if _ENABLE_API_DOCS else None,
 )
+
 
 @app.middleware("http")
 async def lan_auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if request.method in ("POST", "PUT", "PATCH") and path.startswith("/api/"):
+        cl_raw = request.headers.get("content-length")
+        if cl_raw and cl_raw.isdigit() and int(cl_raw) > MAX_REQUEST_BODY_BYTES:
+            resp = JSONResponse(status_code=413, content={"detail": "Request body too large"})
+            apply_security_headers(resp, path)
+            return resp
     denied = runtime.auth_mgr.authorize_api_request(
-        request,
-        tailcat_pid=runtime.active_tailcat_web_pid(),
-        web_port=runtime.tailcat_mgr.web_port,
+        request, tailcat_pid=runtime.active_tailcat_web_pid(), web_port=runtime.tailcat_mgr.web_port,
     )
     if denied is not None:
+        apply_security_headers(denied, path)
         return denied
     response = await call_next(request)
-    path = request.url.path
-    if path in ("/", "/mobile") or path.startswith("/static/"):
-        response.headers["Cache-Control"] = "no-cache"
+    apply_security_headers(response, path)
     return response
 
 

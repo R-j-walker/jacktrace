@@ -13,37 +13,47 @@ if ! locale -a 2>/dev/null | grep -qi "en_US.utf8"; then
   locale-gen 2>/dev/null || true
 fi
 
-# Create unprivileged kiosk/console user with passwordless sudo & hardware groups
-if ! id -u jacktrace >/dev/null 2>&1; then
-  useradd -m -s /bin/bash -G sudo,video,render,input,tty,dialout,netdev,bluetooth jacktrace
-  echo "jacktrace:jacktrace" | chpasswd
+# Dedicated locked kiosk user (ZERO sudo privileges, cannot read /opt/jacktrace/data)
+if ! id -u jacktrace-kiosk >/dev/null 2>&1; then
+  useradd -m -s /usr/sbin/nologin -G video,render,input,tty jacktrace-kiosk
+  passwd -l jacktrace-kiosk
 fi
-echo 'jacktrace ALL=(ALL:ALL) NOPASSWD: ALL' >/etc/sudoers.d/jacktrace
-chmod 0440 /etc/sudoers.d/jacktrace
 
-# Build Python virtualenv for JackTrace
+# Optional local troubleshooting user — LOCKED by default.
+# Unlocked at boot ONLY when kernel parameter `jacktrace.debug` is passed (GRUB Debug entry).
+if ! id -u jacktrace >/dev/null 2>&1; then
+  useradd -m -s /usr/sbin/nologin -G sudo,video,render,input,tty,dialout,netdev,bluetooth jacktrace
+  echo "jacktrace:jacktrace" | chpasswd
+  passwd -l jacktrace
+fi
+rm -f /etc/sudoers.d/jacktrace
+
+# Build Python virtualenv for JackTrace (without floating pip self-upgrade)
 python3 -m venv /opt/jacktrace/.venv
-/opt/jacktrace/.venv/bin/pip install --no-cache-dir --upgrade pip -q
 /opt/jacktrace/.venv/bin/pip install --no-cache-dir -r /opt/jacktrace/requirements.txt -q
 
 mkdir -p /opt/jacktrace/data
-chown -R root:jacktrace /opt/jacktrace/data
-chmod 0775 /opt/jacktrace/data
+chown -R root:root /opt/jacktrace/data
+chmod 0700 /opt/jacktrace/data
 
-# Optional tailcat binary (amd64)
+# Pinned tailcat v0.8.0 binary (amd64) with strict SHA-256 verification
+TAILCAT_VERSION="0.8.0"
+TAILCAT_SHA256="46a243659c28249f42702ecad4af136a388d5c8f7a77a7eaaa77f98495d5ba61"
 if ! command -v tailcat >/dev/null 2>&1; then
-  TC_URL="$(curl -fsSL --max-time 10 https://api.github.com/repos/tailscale/tailcat/releases/latest 2>/dev/null \
-    | grep -Eo 'https://[^"]+linux[_-]amd64[^"]*\.tar\.gz' | head -n1 || true)"
-  if [[ -n "${TC_URL}" ]]; then
-    TMP_TC="$(mktemp -d)"
-    if curl -fsSL --max-time 25 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz" && tar -xzf "${TMP_TC}/tailcat.tgz" -C "${TMP_TC}"; then
+  TC_URL="https://github.com/tailscale/tailcat/releases/download/v${TAILCAT_VERSION}/tailcat_${TAILCAT_VERSION}_linux_amd64.tar.gz"
+  TMP_TC="$(mktemp -d)"
+  if curl -fsSL --max-time 30 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz"; then
+    if echo "${TAILCAT_SHA256}  ${TMP_TC}/tailcat.tgz" | sha256sum -c -; then
+      tar --no-same-owner --no-same-permissions -xzf "${TMP_TC}/tailcat.tgz" -C "${TMP_TC}"
       TC_BIN="$(find "${TMP_TC}" -type f -name tailcat | head -n1 || true)"
       if [[ -n "${TC_BIN}" ]]; then
         install -m 0755 "${TC_BIN}" /usr/local/bin/tailcat
       fi
+    else
+      echo "ERROR: tailcat SHA-256 mismatch — skipping install" >&2
     fi
-    rm -rf "${TMP_TC}"
   fi
+  rm -rf "${TMP_TC}"
 fi
 
 # Install 1920x1200 Matte Graphite + Safety Amber Plymouth boot splash
@@ -51,9 +61,11 @@ THEME_DIR="/usr/share/plymouth/themes/jacktrace-x86"
 mkdir -p "${THEME_DIR}"
 SPLASH_PNG="/opt/jacktrace/branding/logos/splash_800x480.png"
 if [[ -f "${SPLASH_PNG}" ]]; then
-  python3 - <<PY
+  python3 - "${SPLASH_PNG}" "${THEME_DIR}/splash.png" <<'PY'
+import sys
 from PIL import Image
-src = Image.open("${SPLASH_PNG}").convert("RGB")
+src_path, dst_path = sys.argv[1], sys.argv[2]
+src = Image.open(src_path).convert("RGB")
 w, h = src.size
 corners = [src.getpixel((4, 4)), src.getpixel((w - 5, 4)), src.getpixel((4, h - 5)), src.getpixel((w - 5, h - 5))]
 bg = tuple(round(sum(c[i] for c in corners) / 4) for i in range(3))
@@ -63,7 +75,7 @@ scale = min(tw / w, th / h)
 nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
 resized = src.resize((nw, nh), Image.Resampling.LANCZOS)
 canvas.paste(resized, ((tw - nw) // 2, (th - nh) // 2))
-canvas.save("${THEME_DIR}/splash.png", "PNG", optimize=True)
+canvas.save(dst_path, "PNG", optimize=True)
 PY
 fi
 
@@ -100,9 +112,10 @@ if command -v plymouth-set-default-theme >/dev/null 2>&1; then
   plymouth-set-default-theme -R jacktrace-x86 || true
 fi
 
-# Enable JackTrace & networking services, disable boot-blocking wait-online
-systemctl enable NetworkManager.service lldpd.service seatd.service \
-  pi-nettester.service jacktrace-splash-handoff.service jacktrace-kiosk.service || true
+# Enable JackTrace, firewall, debug-unlock (gated by kernel cmdline), & networking services
+systemctl enable NetworkManager.service lldpd.service seatd.service nftables.service \
+  pi-nettester.service jacktrace-splash-handoff.service jacktrace-kiosk.service \
+  jacktrace-debug-unlock.service || true
 systemctl disable NetworkManager-wait-online.service systemd-networkd-wait-online.service 2>/dev/null || true
 
 # Clean caches to keep SquashFS lean

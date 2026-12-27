@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import stat
 import threading
 import time
 from typing import Callable, List, Optional, Set
@@ -25,6 +26,10 @@ def validate_serial_port(port: str) -> str:
     clean = (port or "").strip()
     if not clean or not _VALID_PORT_RE.match(clean):
         raise ValueError(f"Unsupported serial device path: '{clean}'")
+    if clean.startswith("/dev/serial/by-id/"):
+        base = clean.rsplit("/", 1)[-1]
+        if base in (".", "..") or ".." in base:
+            raise ValueError(f"Unsupported serial device path: '{clean}'")
     return clean
 
 
@@ -173,6 +178,14 @@ class SerialConsoleManager:
         if serial is None:
             raise RuntimeError("pyserial is not installed in .venv")
 
+        if os.name != "nt":
+            try:
+                real_port = os.path.realpath(clean_port)
+                if not real_port.startswith("/dev/tty") or not stat.S_ISCHR(os.stat(real_port).st_mode):
+                    raise ValueError(f"Serial path does not resolve to a character tty device: '{clean_port}'")
+            except OSError as exc:
+                raise RuntimeError(f"Cannot inspect serial device {clean_port}: {exc}") from exc
+
         try:
             ser = serial.Serial(
                 port=clean_port,
@@ -246,6 +259,7 @@ class SerialConsoleManager:
             was_conn = self._connected
             self._connected = False
             self._demo_session = False
+            self._buffer = ""
             self._status = "Disconnected"
 
         if thread and thread.is_alive() and thread is not threading.current_thread():
@@ -323,30 +337,36 @@ class SerialConsoleManager:
     def send(self, data: str, append_cr: bool = False) -> None:
         if not self._connected:
             raise RuntimeError("Serial port is not connected")
-        payload = (data or "") + ("\r" if append_cr else "")
+        payload = ((data or "")[:4096]) + ("\r" if append_cr else "")
         if not payload:
             return
         raw = payload.encode("utf-8", errors="replace")
         with self._lock:
             self._bytes_tx += len(raw)
-        if self._demo_session:
+            demo_sess = self._demo_session
+            ser = self._ser
+            if not demo_sess:
+                if ser is None:
+                    raise RuntimeError("Serial port closed")
+                ser.write(raw)
+                ser.flush()
+        if demo_sess:
             self._handle_demo_input(payload)
-            return
-        ser = self._ser
-        if ser is None:
-            raise RuntimeError("Serial port closed")
-        ser.write(raw)
-        ser.flush()
 
     def send_break(self) -> None:
         if not self._connected:
             raise RuntimeError("Serial port is not connected")
-        if self._demo_session:
+        with self._lock:
+            if self._demo_session:
+                demo_sess = True
+                ser = None
+            else:
+                demo_sess = False
+                ser = self._ser
+                if ser is not None:
+                    ser.send_break(duration=0.25)
+        if demo_sess:
             self._append_rx("\r\n[BREAK 250ms sent]\r\nSW-CORE-FL2> ")
-            return
-        ser = self._ser
-        if ser is not None:
-            ser.send_break(duration=0.25)
 
     def clear_buffer(self) -> None:
         with self._lock:

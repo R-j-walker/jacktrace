@@ -340,7 +340,8 @@ def parse_ssdp_response(raw_text: str, sender_ip: str = "") -> Optional[Discover
     if loc:
         try:
             parsed = urllib.parse.urlparse(loc)
-            if parsed.hostname:
+            # Only adopt hostname from LOCATION when sender_ip is absent; otherwise keep sender_ip authoritative
+            if not sender_ip and parsed.hostname:
                 ip = parsed.hostname
                 host = parsed.hostname
             if parsed.port:
@@ -534,10 +535,19 @@ def browse_mdns_sync(
                 parsed = parse_mdns_packet(data)
                 if not parsed["is_response"]:
                     continue
-                ptrs.extend(parsed["ptrs"])
-                srvs.update(parsed["srvs"])
-                txts.update(parsed["txts"])
+                if len(srvs) < 256:
+                    ptrs.extend(parsed["ptrs"][: max(0, 256 - len(ptrs))])
+                    for sk, sv in parsed["srvs"].items():
+                        if len(srvs) >= 256:
+                            break
+                        srvs[sk] = sv
+                    for tk, tv in parsed["txts"].items():
+                        if len(txts) >= 256:
+                            break
+                        txts[tk] = tv
                 for h_low, a_ip in parsed["addrs"].items():
+                    if len(addrs) >= 512 and h_low not in addrs:
+                        break
                     # Never let a remote responder overwrite with loopback 127.x
                     if _is_valid_lan_ipv4(a_ip) or not _is_valid_lan_ipv4(sender_ip):
                         addrs[h_low] = a_ip
@@ -561,8 +571,8 @@ def browse_mdns_sync(
         if service_types and len(service_types) <= 3:
             for st in service_types:
                 st_clean = (st or "").strip().rstrip(".").removesuffix(".local")
-                if st_clean and not st_clean.startswith("_services."):
-                    avahi_cmds.append(["avahi-browse", "-r", "-p", "-t", st_clean])
+                if st_clean and not st_clean.startswith(("_services.", "-")):
+                    avahi_cmds.append(["avahi-browse", "-r", "-p", "-t", "--", st_clean])
         if not avahi_cmds:
             avahi_cmds.append(["avahi-browse", "-a", "-r", "-p", "-t"])
         for cmd in avahi_cmds:
@@ -579,7 +589,7 @@ def browse_mdns_sync(
             except (subprocess.TimeoutExpired, OSError):
                 pass
 
-    return results
+    return results[:256]
 
 
 def _unescape_avahi_field(text: str) -> str:
@@ -683,7 +693,10 @@ def browse_ssdp_sync(timeout_sec: float = 1.8, bind_ip: str = "") -> List[Discov
             svc = parse_ssdp_response(data.decode("utf-8", errors="replace"), sender_ip=sender_ip)
             if svc is not None:
                 key = (svc.ip, svc.name.lower())
-                if key not in seen or svc.category != "other":
+                if key in seen:
+                    if svc.category != "other":
+                        seen[key] = svc
+                elif len(seen) < 256:
                     seen[key] = svc
     finally:
         try:
@@ -759,7 +772,7 @@ class IperfMdnsAdvertiser:
             if os.name != "nt" and shutil.which("avahi-publish-service"):
                 try:
                     self._avahi_proc = subprocess.Popen(
-                        ["avahi-publish-service", svc_name, "_iperf3._tcp", str(port), *txt],
+                        ["avahi-publish-service", "--", svc_name, "_iperf3._tcp", str(port), *txt],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                     )
@@ -952,6 +965,10 @@ class IperfMdnsAdvertiser:
                                         if idx_q < len(qu_flags) and qu_flags[idx_q]:
                                             qu_wanted = True
                                 if matched:
+                                    now_r = time.monotonic()
+                                    if (now_r - getattr(self, "_last_reply_ts", 0.0)) < 0.1:
+                                        continue
+                                    self._last_reply_ts = now_r
                                     # RFC 6762 §5.4 / §6.7: unicast reply to ephemeral querier or QU=1
                                     if addr[1] != MDNS_PORT or qu_wanted:
                                         try:
