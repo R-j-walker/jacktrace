@@ -157,6 +157,7 @@ jobs:
       - name: Create GitHub Release (refuse overwriting existing immutable tag)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.release.outputs.tag }}
           IS_PRE: ${{ needs.release.outputs.prerelease }}
           CUSTOM_NOTES: ${{ inputs.release_notes }}
@@ -258,6 +259,7 @@ jobs:
       - name: Attach Live ISO to versioned release (and update os-latest for stable)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.release.outputs.tag }}
           IS_PRE: ${{ needs.release.outputs.prerelease }}
         run: |
