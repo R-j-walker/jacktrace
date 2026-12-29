@@ -2,14 +2,32 @@ import os
 import re
 from typing import Optional, Tuple, Union
 
-APP_VERSION = "2.1.5"
+APP_VERSION = "2.1.6"
 DEFAULT_GITHUB_REPO = "R-j-walker/jacktrace"
+
+# Trusted Ed25519 public keys for offline OTA release signature verification.
+# Format: "ed25519:<base64-encoded-32-byte-raw-public-key>"
+# Keep old + new keys in this tuple during a key-rotation release.
+OTA_TRUSTED_PUBLIC_KEYS: Tuple[str, ...] = (
+    "ed25519:Kaom61zYjuxpVhMzA5ViJnGiGNSRmyEu+tcvomQXyec=",
+)
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}$")
 _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
+_OTA_PUBKEY_RE = re.compile(r"^ed25519:[A-Za-z0-9+/=]{43,44}$")
 
 PreReleasePart = Union[Tuple[int, int], Tuple[int, str]]
 SemverTuple = Tuple[int, int, int, int, Tuple[PreReleasePart, ...]]
+
+
+def get_ota_public_keys() -> Tuple[str, ...]:
+    """Return trusted Ed25519 public keys for OTA verification, honoring NETTESTER_OTA_PUBKEYS."""
+    override = (os.getenv("NETTESTER_OTA_PUBKEYS") or "").strip()
+    if override:
+        keys = tuple(k.strip() for k in override.split(",") if _OTA_PUBKEY_RE.fullmatch(k.strip()))
+        if keys:
+            return keys
+    return OTA_TRUSTED_PUBLIC_KEYS
 
 
 def get_github_repo() -> str:

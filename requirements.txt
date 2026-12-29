@@ -7,3 +7,4 @@ fpdf2>=2.8.2,<3.0
 pillow>=11.1.0,<14.0
 segno>=1.6.1,<2.0
 pyserial>=3.5,<4.0
+cryptography>=44.0.0,<48.0

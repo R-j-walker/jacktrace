@@ -180,10 +180,14 @@ jobs:
           fi
 
           gh release create "${TAG}" "${ARCHIVE}" "${CHECKSUM}" \
+            --draft \
             --target "${GITHUB_SHA}" \
             --title "JackTrace ${TAG}" \
             --generate-notes \
             ${PRE_FLAG}
+
+          echo "Created DRAFT release ${TAG}. Sign and publish offline with:"
+          echo "  python scripts/sign_release.py sign ${TAG} --bw-item jacktrace-ota-signing-key"
 
           if [[ -n "${CUSTOM_NOTES}" ]]; then
             AUTO_NOTES="$(gh release view "${TAG}" --json body -q .body || true)"

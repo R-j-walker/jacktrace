@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -23,6 +24,7 @@ from .models import UpdateState
 from .version import (
     APP_VERSION,
     get_github_repo,
+    get_ota_public_keys,
     is_newer_version,
     is_prerelease_version,
     normalize_version,
@@ -47,6 +49,8 @@ MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 MAX_EXTRACT_FILES = 5000
 MAX_EXTRACT_BYTES = 250 * 1024 * 1024
 MAX_NOTES_CHARS = 16000
+OTA_SIG_FORMAT = "jacktrace-ota-v1"
+MAX_SIG_BYTES = 4096
 SERVICE_NAME = "pi-nettester.service"
 _ENV_CACHE_TTL_SEC = 60.0
 _SHA256_HEX_RE = re.compile(r"\b([0-9a-fA-F]{64})\b")
@@ -228,8 +232,12 @@ def select_best_release(
     releases: List[Dict[str, Any]],
     current_version: str,
     include_prereleases: bool = False,
+    require_signature: Optional[bool] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Select the highest SemVer GitHub release containing both .tar.gz and .sha256 assets."""
+    """Select the highest SemVer GitHub release containing .tar.gz, .sha256 (and .sig when required)."""
+    if require_signature is None:
+        require_signature = bool(get_ota_public_keys())
+
     best_tuple = None
     best_info: Optional[Dict[str, Any]] = None
 
@@ -253,6 +261,7 @@ def select_best_release(
 
         tar_candidates = []
         sha_map: Dict[str, Dict[str, Any]] = {}
+        sig_map: Dict[str, Dict[str, Any]] = {}
         for asset in assets:
             if not isinstance(asset, dict):
                 continue
@@ -263,11 +272,14 @@ def select_best_release(
             lower = name.lower()
             if lower.endswith(".tar.gz.sha256"):
                 sha_map[lower[: -len(".sha256")]] = asset
+            elif lower.endswith(".tar.gz.sig"):
+                sig_map[lower[: -len(".sig")]] = asset
             elif lower.endswith(".tar.gz"):
                 tar_candidates.append(asset)
 
         chosen_tar = None
         chosen_sha = None
+        chosen_sig = None
         # Prefer jacktrace-v*.tar.gz first
         tar_candidates.sort(
             key=lambda a: (0 if str(a.get("name") or "").lower().startswith("jacktrace-") else 1, str(a.get("name") or ""))
@@ -275,8 +287,11 @@ def select_best_release(
         for tar_asset in tar_candidates:
             tname = str(tar_asset.get("name") or "").lower()
             if tname in sha_map:
+                if require_signature and tname not in sig_map:
+                    continue
                 chosen_tar = tar_asset
                 chosen_sha = sha_map[tname]
+                chosen_sig = sig_map.get(tname)
                 break
 
         if chosen_tar is None or chosen_sha is None:
@@ -299,6 +314,7 @@ def select_best_release(
                 "asset_url": str(chosen_tar.get("browser_download_url") or "").strip(),
                 "asset_size_bytes": int(chosen_tar.get("size") or 0),
                 "sha256_url": str(chosen_sha.get("browser_download_url") or "").strip(),
+                "sig_url": str(chosen_sig.get("browser_download_url") or "").strip() if chosen_sig else "",
             }
 
     return best_info
@@ -341,6 +357,96 @@ def verify_file_sha256(file_path: Path, expected_hex: str) -> bool:
         return False
     actual = compute_file_sha256(file_path)
     return hmac.compare_digest(actual, clean_exp)
+
+
+def build_ota_sign_payload(asset_name: str, file_sha256: str) -> bytes:
+    """Build the domain-separated message signed by the offline Ed25519 release key."""
+    return f"{OTA_SIG_FORMAT}\n{asset_name.strip()}\n{file_sha256.strip().lower()}\n".encode("utf-8")
+
+
+def parse_ed25519_public_key(key_str: str) -> Tuple[str, bytes]:
+    """Parse 'ed25519:<base64>' into (key_id_16hex, raw_32_byte_public_key)."""
+    clean = (key_str or "").strip()
+    if not clean.startswith("ed25519:"):
+        raise ValueError(f"Unsupported OTA public key format: {clean[:24]!r}")
+    b64_part = clean[len("ed25519:") :].strip()
+    try:
+        raw = base64.b64decode(b64_part, validate=True)
+    except Exception as exc:
+        raise ValueError("Invalid base64 in OTA public key") from exc
+    if len(raw) != 32:
+        raise ValueError(f"Ed25519 public key must be 32 bytes (got {len(raw)})")
+    key_id = hashlib.sha256(raw).hexdigest()[:16]
+    return key_id, raw
+
+
+def verify_release_signature(
+    sig_text: str,
+    asset_name: str,
+    file_sha256: str,
+    trusted_public_keys: Tuple[str, ...],
+) -> str:
+    """Verify a detached .sig JSON document against trusted Ed25519 public keys.
+
+    Returns the verified key_id on success; raises ValueError on any mismatch or failure.
+    """
+    if not trusted_public_keys:
+        raise ValueError("No trusted OTA public keys configured")
+    if not sig_text or len(sig_text.encode("utf-8", errors="replace")) > MAX_SIG_BYTES:
+        raise ValueError("Release signature file is empty or exceeds size limit")
+
+    try:
+        doc = json.loads(sig_text)
+    except ValueError as exc:
+        raise ValueError("Release signature file is not valid JSON") from exc
+    if not isinstance(doc, dict):
+        raise ValueError("Release signature document must be a JSON object")
+
+    if doc.get("format") != OTA_SIG_FORMAT:
+        raise ValueError(f"Unsupported release signature format: {doc.get('format')!r}")
+    if doc.get("alg") != "ed25519":
+        raise ValueError(f"Unsupported release signature algorithm: {doc.get('alg')!r}")
+
+    sig_asset = str(doc.get("asset") or "").strip()
+    if sig_asset != asset_name.strip():
+        raise ValueError(f"Signature asset mismatch (signed {sig_asset!r}, expected {asset_name!r})")
+
+    sig_sha = str(doc.get("sha256") or "").strip().lower()
+    actual_sha = (file_sha256 or "").strip().lower()
+    if len(sig_sha) != 64 or not hmac.compare_digest(sig_sha, actual_sha):
+        raise ValueError("Signature SHA-256 does not match downloaded archive")
+
+    sig_b64 = str(doc.get("signature") or "").strip()
+    try:
+        sig_bytes = base64.b64decode(sig_b64, validate=True)
+    except Exception as exc:
+        raise ValueError("Invalid base64 in release signature") from exc
+    if len(sig_bytes) != 64:
+        raise ValueError(f"Ed25519 signature must be 64 bytes (got {len(sig_bytes)})")
+
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as exc:
+        raise ValueError("cryptography package is required for OTA signature verification") from exc
+
+    payload = build_ota_sign_payload(sig_asset, actual_sha)
+    declared_key_id = str(doc.get("key_id") or "").strip().lower()
+
+    parsed_keys: List[Tuple[str, bytes]] = [parse_ed25519_public_key(k) for k in trusted_public_keys]
+    # Try matching key_id first, then any remaining trusted key
+    ordered = [kp for kp in parsed_keys if declared_key_id and kp[0] == declared_key_id] + [
+        kp for kp in parsed_keys if not declared_key_id or kp[0] != declared_key_id
+    ]
+    for kid, raw_pub in ordered:
+        try:
+            pub = Ed25519PublicKey.from_public_bytes(raw_pub)
+            pub.verify(sig_bytes, payload)
+            return kid
+        except InvalidSignature:
+            continue
+
+    raise ValueError("Release signature verification failed — untrusted or tampered archive")
 
 
 def safe_extract_tarball(archive_path: Path, dest_dir: Path) -> Path:
@@ -500,6 +606,7 @@ class UpdateManager:
         current_version: str = APP_VERSION,
         repo: Optional[str] = None,
         restart_hook: Optional[Callable[[str], None]] = None,
+        trusted_public_keys: Optional[Tuple[str, ...]] = None,
     ) -> None:
         self.app_dir = Path(app_dir)
         self.data_dir = Path(data_dir)
@@ -510,6 +617,7 @@ class UpdateManager:
         self.current_version = normalize_version(current_version)
         self.repo = repo or get_github_repo()
         self._restart_hook = restart_hook
+        self._trusted_public_keys_override = trusted_public_keys
         self._op_lock = asyncio.Lock()
 
         self.auto_check: bool = True
@@ -531,6 +639,11 @@ class UpdateManager:
                 self.status_detail = f"Update v{self._cached_release['version']} available"
             else:
                 self.status_detail = f"Up to date (v{self.current_version})"
+
+    def _get_trusted_public_keys(self) -> Tuple[str, ...]:
+        if self._trusted_public_keys_override is not None:
+            return self._trusted_public_keys_override
+        return get_ota_public_keys()
 
     @property
     def is_busy(self) -> bool:
@@ -568,6 +681,8 @@ class UpdateManager:
                     validate_asset_name(str(cached.get("asset_name") or ""))
                     validate_download_url(str(cached.get("asset_url") or ""), expected_repo=self.repo)
                     validate_download_url(str(cached.get("sha256_url") or ""), expected_repo=self.repo)
+                    if cached.get("sig_url"):
+                        validate_download_url(str(cached.get("sig_url") or ""), expected_repo=self.repo)
                     self._cached_release = cached
                 except ValueError:
                     logger.warning("Ignoring tampered or invalid cached_release in update_settings.json")
@@ -720,6 +835,7 @@ class UpdateManager:
                         releases,
                         current_version=self.current_version,
                         include_prereleases=self.include_prereleases,
+                        require_signature=bool(self._get_trusted_public_keys()),
                     )
                     self._cached_release = best
                     self._save_settings()
@@ -877,8 +993,25 @@ class UpdateManager:
             self._download_file_sync(asset_url, archive_path, progress_cb=_on_pct)
 
             self._set_progress("verifying", 50, "Verifying SHA-256 checksum...")
-            if not verify_file_sha256(archive_path, expected_hex):
+            actual_hex = compute_file_sha256(archive_path)
+            if len(expected_hex) != 64 or not hmac.compare_digest(actual_hex, expected_hex.lower()):
                 raise ValueError("SHA-256 checksum mismatch — download may be corrupted or tampered")
+
+            trusted_keys = self._get_trusted_public_keys()
+            if trusted_keys:
+                sig_url = str(release_info.get("sig_url") or "").strip()
+                if not sig_url:
+                    raise ValueError("Release is missing required cryptographic signature (.sig) asset")
+                validate_download_url(sig_url, expected_repo=self.repo)
+                self._set_progress("verifying", 55, "Verifying cryptographic release signature...")
+                sig_text = self._download_text_sync(sig_url)
+                verified_kid = verify_release_signature(
+                    sig_text,
+                    asset_name=asset_name,
+                    file_sha256=actual_hex,
+                    trusted_public_keys=trusted_keys,
+                )
+                logger.info("Verified OTA Ed25519 signature for %s (key_id=%s)", asset_name, verified_kid)
 
             self._set_progress("extracting", 60, "Extracting and validating release files...")
             staged_root = safe_extract_tarball(archive_path, extract_dir)

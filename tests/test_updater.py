@@ -147,12 +147,12 @@ def test_select_best_release_filters_correctly():
         },
     ]
 
-    stable_pick = select_best_release(releases, current_version="2.1.0", include_prereleases=False)
+    stable_pick = select_best_release(releases, current_version="2.1.0", include_prereleases=False, require_signature=False)
     assert stable_pick is not None
     assert stable_pick["version"] == "2.2.0"
     assert stable_pick["is_prerelease"] is False
 
-    pre_pick = select_best_release(releases, current_version="2.1.0", include_prereleases=True)
+    pre_pick = select_best_release(releases, current_version="2.1.0", include_prereleases=True, require_signature=False)
     assert pre_pick is not None
     assert pre_pick["version"] == "2.3.0-rc.1"
     assert pre_pick["is_prerelease"] is True
@@ -232,7 +232,7 @@ def test_safe_extract_tarball_rejects_traversal_and_symlinks(tmp_path: Path):
 def test_update_manager_check_etag_and_offline(tmp_path: Path):
     app_dir = tmp_path / "repo"
     _make_fake_app(app_dir, version="2.1.0")
-    mgr = UpdateManager(app_dir=app_dir, data_dir=app_dir / "data", current_version="2.1.0")
+    mgr = UpdateManager(app_dir=app_dir, data_dir=app_dir / "data", current_version="2.1.0", trusted_public_keys=())
 
     releases_payload = [
         {
@@ -300,6 +300,7 @@ def test_install_update_success_and_manual_rollback(tmp_path: Path):
         data_dir=app_dir / "data",
         current_version="2.1.0",
         restart_hook=lambda mode: restarted.append(mode),
+        trusted_public_keys=(),
     )
     mgr._cached_release = {
         "tag_name": "v2.2.0",
@@ -370,6 +371,7 @@ def test_install_update_auto_rolls_back_on_smoke_test_failure(tmp_path: Path):
         data_dir=app_dir / "data",
         current_version="2.1.0",
         restart_hook=lambda mode: restarted.append(mode),
+        trusted_public_keys=(),
     )
     mgr._cached_release = {
         "tag_name": "v2.2.0",
@@ -409,7 +411,7 @@ def test_install_update_rejects_bad_checksum(tmp_path: Path):
             "requirements.txt": "fastapi>=0.110.0\n",
         },
     )
-    mgr = UpdateManager(app_dir=app_dir, data_dir=app_dir / "data", current_version="2.1.0")
+    mgr = UpdateManager(app_dir=app_dir, data_dir=app_dir / "data", current_version="2.1.0", trusted_public_keys=())
     mgr._cached_release = {
         "tag_name": "v2.2.0",
         "version": "2.2.0",
@@ -495,3 +497,162 @@ def test_update_api_endpoints_and_guards(tmp_path: Path, monkeypatch):
     # LAN auth check still enforces PIN for remote clients
     r_unauth = client.get("/api/update/status", headers={"X-Forwarded-For": "203.0.113.10"})
     assert r_unauth.status_code == 401
+
+
+# ==================== OFFLINE ED25519 OTA SIGNATURE VERIFICATION ====================
+
+def test_ed25519_signature_roundtrip_rotation_and_tamper_rejection(tmp_path: Path):
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from app.updater import parse_ed25519_public_key, verify_release_signature
+    from app.version import get_ota_public_keys
+    from scripts.sign_release import create_signature_document
+
+    # Embedded production public key(s) in app/version.py must be non-empty and valid Ed25519
+    prod_keys = get_ota_public_keys()
+    assert len(prod_keys) >= 1
+    for pk in prod_keys:
+        kid_prod, raw_prod = parse_ed25519_public_key(pk)
+        assert len(kid_prod) == 16 and len(raw_prod) == 32
+
+    priv1 = Ed25519PrivateKey.generate()
+    priv2 = Ed25519PrivateKey.generate()
+    priv_untrusted = Ed25519PrivateKey.generate()
+
+    def _pub_str(p: Ed25519PrivateKey) -> str:
+        raw = p.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        return "ed25519:" + base64.b64encode(raw).decode("ascii")
+
+    pub1 = _pub_str(priv1)
+    pub2 = _pub_str(priv2)
+    kid1, _ = parse_ed25519_public_key(pub1)
+    kid2, _ = parse_ed25519_public_key(pub2)
+
+    asset_name = "jacktrace-v2.2.0.tar.gz"
+    digest = hashlib.sha256(b"release-archive-bytes").hexdigest()
+
+    sig1 = create_signature_document(priv1, asset_name, digest)
+    assert verify_release_signature(sig1, asset_name, digest, (pub1,)) == kid1
+
+    # Key rotation: second key verifies when both keys are trusted
+    sig2 = create_signature_document(priv2, asset_name, digest)
+    assert verify_release_signature(sig2, asset_name, digest, (pub1, pub2)) == kid2
+
+    # Untrusted signer rejected
+    sig_bad = create_signature_document(priv_untrusted, asset_name, digest)
+    with pytest.raises(ValueError, match="verification failed"):
+        verify_release_signature(sig_bad, asset_name, digest, (pub1, pub2))
+
+    # Renamed asset rejected (filename binding)
+    with pytest.raises(ValueError, match="asset mismatch"):
+        verify_release_signature(sig1, "jacktrace-v2.3.0.tar.gz", digest, (pub1,))
+
+    # Tampered archive digest rejected
+    with pytest.raises(ValueError, match="SHA-256"):
+        verify_release_signature(sig1, asset_name, "0" * 64, (pub1,))
+
+    # select_best_release skips unsigned releases when require_signature=True
+    releases = [
+        {
+            "tag_name": "v2.3.0",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {"name": "jacktrace-v2.3.0.tar.gz", "browser_download_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.3.0/jacktrace-v2.3.0.tar.gz", "size": 100},
+                {"name": "jacktrace-v2.3.0.tar.gz.sha256", "browser_download_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.3.0/jacktrace-v2.3.0.tar.gz.sha256", "size": 64},
+            ],
+        },
+        {
+            "tag_name": "v2.2.0",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {"name": "jacktrace-v2.2.0.tar.gz", "browser_download_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.2.0.tar.gz", "size": 100},
+                {"name": "jacktrace-v2.2.0.tar.gz.sha256", "browser_download_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.2.0.tar.gz.sha256", "size": 64},
+                {"name": "jacktrace-v2.2.0.tar.gz.sig", "browser_download_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.2.0.tar.gz.sig", "size": 250},
+            ],
+        },
+    ]
+    picked = select_best_release(releases, current_version="2.1.5", require_signature=True)
+    assert picked is not None
+    assert picked["version"] == "2.2.0"
+    assert picked["sig_url"].endswith(".tar.gz.sig")
+
+
+def test_install_update_enforces_ed25519_signature(tmp_path: Path):
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from scripts.sign_release import create_signature_document
+
+    priv = Ed25519PrivateKey.generate()
+    pub_str = "ed25519:" + base64.b64encode(
+        priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    ).decode("ascii")
+
+    app_dir = tmp_path / "repo"
+    _make_fake_app(app_dir, version="2.1.5")
+    tar_path = tmp_path / "jacktrace-v2.2.0.tar.gz"
+    digest = _build_release_tarball(
+        tar_path,
+        "jacktrace-v2.2.0",
+        {
+            "app/__init__.py": "",
+            "app/version.py": 'APP_VERSION = "2.2.0"\n',
+            "app/main.py": "MARKER = 'v_signed'\n",
+            "static/index.html": "<html>2.2.0</html>\n",
+            "requirements.txt": "fastapi>=0.110.0\n",
+        },
+    )
+    sig_text = create_signature_document(priv, "jacktrace-v2.2.0.tar.gz", digest)
+
+    mgr = UpdateManager(
+        app_dir=app_dir,
+        data_dir=app_dir / "data",
+        current_version="2.1.5",
+        restart_hook=lambda _mode: None,
+        trusted_public_keys=(pub_str,),
+    )
+    base_rel = {
+        "tag_name": "v2.2.0",
+        "version": "2.2.0",
+        "asset_name": "jacktrace-v2.2.0.tar.gz",
+        "asset_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.2.0.tar.gz",
+        "asset_size_bytes": tar_path.stat().st_size,
+        "sha256_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.2.0.tar.gz.sha256",
+        "sig_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.2.0.tar.gz.sig",
+    }
+
+    # Missing sig_url fails closed
+    mgr._cached_release = {**base_rel, "sig_url": ""}
+    with (
+        patch("app.updater.detect_install_environment", return_value=("systemd", True, "")),
+        patch.object(mgr, "_download_text_sync", return_value=f"{digest}  jacktrace-v2.2.0.tar.gz\n"),
+        patch.object(mgr, "_download_file_sync", side_effect=lambda _u, d, progress_cb=None: d.write_bytes(tar_path.read_bytes())),
+    ):
+        ok_missing, msg_missing = asyncio.run(mgr.install_update())
+    assert ok_missing is False
+    assert "signature" in msg_missing.lower()
+    assert "v_old" in (app_dir / "app" / "main.py").read_text(encoding="utf-8")
+
+    # Valid signature succeeds
+    mgr._cached_release = dict(base_rel)
+
+    def _dl_text(url: str) -> str:
+        if url.endswith(".sig"):
+            return sig_text
+        return f"{digest}  jacktrace-v2.2.0.tar.gz\n"
+
+    with (
+        patch("app.updater.detect_install_environment", return_value=("systemd", True, "")),
+        patch.object(mgr, "_download_text_sync", side_effect=_dl_text),
+        patch.object(mgr, "_download_file_sync", side_effect=lambda _u, d, progress_cb=None: d.write_bytes(tar_path.read_bytes())),
+        patch.object(mgr, "_run_smoke_test", return_value=(True, "2.2.0")),
+    ):
+        ok_valid, msg_valid = asyncio.run(mgr.install_update())
+    assert ok_valid is True
+    assert "2.2.0" in msg_valid
+    assert "v_signed" in (app_dir / "app" / "main.py").read_text(encoding="utf-8")
