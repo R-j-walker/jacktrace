@@ -2,7 +2,7 @@ import os
 import re
 from typing import Optional, Tuple, Union
 
-APP_VERSION = "2.1.7"
+APP_VERSION = "2.2.0"
 DEFAULT_GITHUB_REPO = "R-j-walker/jacktrace"
 
 # Trusted Ed25519 public keys for offline OTA release signature verification.
