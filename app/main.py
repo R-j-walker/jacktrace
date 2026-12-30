@@ -19,7 +19,7 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
 from .audit import DATA_DIR, AuditStore, evaluate_baseline_diff  # noqa: E402
-from .auth import LanAuthManager, MAX_REQUEST_BODY_BYTES, apply_security_headers  # noqa: E402
+from .auth import LanAuthManager, apply_security_headers, enforce_request_body_limit  # noqa: E402
 from .autotest import evaluate_autotest  # noqa: E402
 from .blinker import PortLedBlinker  # noqa: E402
 from .burnin import BurnInMonitor  # noqa: E402
@@ -971,12 +971,10 @@ app = FastAPI(
 @app.middleware("http")
 async def lan_auth_middleware(request: Request, call_next):
     path = request.url.path
-    if request.method in ("POST", "PUT", "PATCH") and path.startswith("/api/"):
-        cl_raw = request.headers.get("content-length")
-        if cl_raw and cl_raw.isdigit() and int(cl_raw) > MAX_REQUEST_BODY_BYTES:
-            resp = JSONResponse(status_code=413, content={"detail": "Request body too large"})
-            apply_security_headers(resp, path)
-            return resp
+    too_large = await enforce_request_body_limit(request)
+    if too_large is not None:
+        apply_security_headers(too_large, path)
+        return too_large
     denied = runtime.auth_mgr.authorize_api_request(
         request, tailcat_pid=runtime.active_tailcat_web_pid(), web_port=runtime.tailcat_mgr.web_port,
     )

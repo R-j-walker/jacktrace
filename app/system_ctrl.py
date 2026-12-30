@@ -489,9 +489,10 @@ def trigger_power_action(action: str) -> bool:
 
 
 def apply_wired_ui_firewall(iface: str, port: int, allow: bool) -> Tuple[bool, str]:
-    """Manage nftables table `inet jacktrace_fw` to block/allow Web UI access on the wired test NIC."""
+    """Manage nftables table `inet jacktrace_fw` to block/allow Web UI access on wired test NICs."""
+    raw_if = (iface or "").strip()
     try:
-        clean_if = validate_eth_iface(iface)
+        clean_if = "br0" if raw_if == "br0" else validate_eth_iface(raw_if)
     except ValueError as exc:
         return False, str(exc)
     port_i = int(port)
@@ -516,12 +517,16 @@ def apply_wired_ui_firewall(iface: str, port: int, allow: bool) -> Tuple[bool, s
                 return True, f"Wired Web UI allowed on {clean_if}:{port_i}"
             return False, (proc.stderr or "Failed to update nftables").strip()[:160]
 
+        if_patterns = ['"eth*"', '"en*"', '"usb*"', '"br0"']
+        if not clean_if.startswith(("eth", "en", "usb")) and clean_if != "br0":
+            if_patterns.append(f'"{clean_if}"')
+        if_set = "{ " + ", ".join(if_patterns) + " }"
         ruleset = (
             "add table inet jacktrace_fw\n"
             "flush table inet jacktrace_fw\n"
             "add chain inet jacktrace_fw input { type filter hook input priority -10; policy accept; }\n"
-            f'add rule inet jacktrace_fw input iifname "{clean_if}" ct state established,related accept\n'
-            f'add rule inet jacktrace_fw input iifname "{clean_if}" tcp dport {port_i} drop\n'
+            f"add rule inet jacktrace_fw input iifname {if_set} ct state established,related accept\n"
+            f"add rule inet jacktrace_fw input iifname {if_set} tcp dport {port_i} drop\n"
         )
         proc = subprocess.run(
             prefix + ["nft", "-f", "-"],
@@ -532,13 +537,13 @@ def apply_wired_ui_firewall(iface: str, port: int, allow: bool) -> Tuple[bool, s
             check=False,
         )
         if proc.returncode == 0:
-            return True, f"Wired Web UI blocked on {clean_if}:{port_i}"
+            return True, f"Wired Web UI blocked on wired interfaces (incl. {clean_if}:{port_i})"
         return False, (proc.stderr or "Failed to apply nftables rule").strip()[:160]
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)[:160]
 
 
-_SECRET_KEY_TOKENS = ("token", "password", "secret", "pin", "community", "passphrase")
+_SECRET_KEY_TOKENS = ("token", "password", "secret", "pin", "community", "passphrase", "pass", "psk")
 _QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:token|pin|api_key|secret)=)[^&\s\"']+")
 _TAILCAT_ADDR_RE = re.compile(r"\btc[A-Za-z0-9_-]{16,}\b")
 

@@ -1,8 +1,11 @@
 import asyncio
 import contextlib
+import http.client
 import json
 import os
+import socket
 import sqlite3
+import ssl
 import tempfile
 import urllib.error
 import urllib.parse
@@ -13,7 +16,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .audit import DATA_DIR, DEFAULT_DB_PATH
 from .models import SavedWallPort, SyncQueueEntry, SyncState
-from .net_config import validate_outbound_url
+from .net_config import resolve_and_validate_host_ips, validate_outbound_url
 
 DEFAULT_SYNC_SETTINGS_PATH = DATA_DIR / "sync_settings.json"
 MAX_SYNC_ATTEMPTS = 5
@@ -23,6 +26,53 @@ MAX_SYNC_RESPONSE_BYTES = 1024 * 1024
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def _make_pinned_http_connection(pinned_ip: str):
+    class _PinnedHTTPConnection(http.client.HTTPConnection):
+        def connect(self) -> None:
+            self.sock = socket.create_connection((pinned_ip, self.port), self.timeout, self.source_address)
+            if self._tunnel_host:
+                self._tunnel()
+
+    return _PinnedHTTPConnection
+
+
+def _make_pinned_https_connection(pinned_ip: str, ssl_ctx: ssl.SSLContext):
+    class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            raw = socket.create_connection((pinned_ip, self.port), self.timeout, self.source_address)
+            if self._tunnel_host:
+                self.sock = raw
+                self._tunnel()
+                server_hostname = self._tunnel_host
+            else:
+                server_hostname = self.host
+            self.sock = ssl_ctx.wrap_socket(raw, server_hostname=server_hostname)
+
+    return _PinnedHTTPSConnection
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, pinned_ip: str) -> None:
+        super().__init__()
+        self._pinned_ip = pinned_ip
+
+    def http_open(self, req):
+        return self.do_open(_make_pinned_http_connection(self._pinned_ip), req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, pinned_ip: str) -> None:
+        ctx = ssl.create_default_context()
+        if hasattr(ssl, "TLSVersion"):
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        super().__init__(context=ctx)
+        self._pinned_ip = pinned_ip
+        self._ssl_ctx = ctx
+
+    def https_open(self, req):
+        return self.do_open(_make_pinned_https_connection(self._pinned_ip, self._ssl_ctx), req)
 
 
 def _parse_positive_int_id(raw_id: object, label: str) -> int:
@@ -60,14 +110,21 @@ def _json_http_request(
         req_headers.setdefault("Content-Type", "application/json")
 
     req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
-    # Use urllib.request.urlopen only if monkeypatched in tests; otherwise block redirects safely.
-    opener = urllib.request.build_opener(_NoRedirectHandler())
+    # Use urllib.request.urlopen only if monkeypatched in tests; otherwise pin validated IP & block redirects.
     try:
         urlopen_fn = urllib.request.urlopen
         if getattr(urlopen_fn, "__module__", "") != "urllib.request":
             cm = urlopen_fn(req, timeout=timeout)
         else:
-            _validate_http_url(url, "Sync URL", resolve_dns=True)
+            parsed = urllib.parse.urlparse(url)
+            port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+            valid_ips = resolve_and_validate_host_ips((parsed.hostname or "").strip().lower(), port, "Sync URL")
+            pinned_ip = valid_ips[0]
+            opener = urllib.request.build_opener(
+                _NoRedirectHandler(),
+                _PinnedHTTPHandler(pinned_ip),
+                _PinnedHTTPSHandler(pinned_ip),
+            )
             cm = opener.open(req, timeout=timeout)
         with cm as resp:
             try:

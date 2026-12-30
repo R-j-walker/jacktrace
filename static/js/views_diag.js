@@ -7,6 +7,7 @@ import {
   hasChanged,
   sizeCanvasForDpr,
   setVerdictClass,
+  apiFetch,
   apiPost,
   recordSpeedRunHistory,
   getScanPageSize,
@@ -1086,7 +1087,7 @@ export function renderSnmpPane(s) {
   const autoIp = (s.switch && s.switch.mgmt_ip && s.switch.mgmt_ip !== '—') ? s.switch.mgmt_ip : '—';
   const tgtIp = S.customSnmpTarget || autoIp;
   document.getElementById('snmp-target-lbl').textContent = tgtIp;
-  document.getElementById('btn-snmp-comm').textContent = `${sn.community || 'public'} ⌨`;
+  document.getElementById('btn-snmp-comm').textContent = sn.has_community ? '•••••• ⌨' : 'public ⌨';
 
   const ver = S.snmpVersion || sn.version || 'v2c';
   const bV2 = document.getElementById('btn-snmp-v2c');
@@ -1179,8 +1180,8 @@ export function toggleBurnInHistory() {
 
 export function deleteBurnInRun(runId) {
   if (!runId) return;
-  fetch(`/api/diag/burnin/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' })
-    .then(r => r.ok ? r.json() : null)
+  apiFetch(`/api/diag/burnin/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' })
+    .then(r => (r && r.ok) ? r.json() : null)
     .then(d => { if (d) H.renderSnapshot(d); })
     .catch(() => {});
 }
@@ -1691,26 +1692,26 @@ export function editSnmpV3PrivPass() {
 }
 
 export function editSnmpCommunity() {
-  const curComm = (S.latestSnap && S.latestSnap.snmp && S.latestSnap.snmp.community) || 'public';
   openTouchKeyboard({
     title: 'SNMPv2c Read Community String',
-    initialValue: curComm,
+    initialValue: '',
+    secret: true,
     mode: 'text',
     onDone: (val) => {
-      const cleaned = val.trim() || 'public';
+      const cleaned = val.trim();
       const tgt = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '');
-      apiPost('/api/snmp/query', { target_ip: tgt || null, community: cleaned, version: 'v2c' });
+      const payload = { target_ip: tgt || null, version: 'v2c' };
+      if (cleaned) payload.community = cleaned;
+      apiPost('/api/snmp/query', payload);
     }
   });
 }
 
 export function querySnmpNow() {
   const sn = (S.latestSnap && S.latestSnap.snmp) || {};
-  const comm = sn.community || 'public';
   const tgt = S.customSnmpTarget || (S.latestSnap && S.latestSnap.switch && S.latestSnap.switch.mgmt_ip !== '—' ? S.latestSnap.switch.mgmt_ip : '');
   const payload = {
     target_ip: tgt || null,
-    community: comm,
     version: S.snmpVersion || sn.version || 'v2c',
     v3_username: S.snmpV3Username || sn.v3_username || '',
     v3_sec_level: S.snmpV3SecLevel || sn.v3_sec_level || 'authPriv',

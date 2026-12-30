@@ -12,15 +12,24 @@ StandardInput=tty-fail
 Environment="XDG_SESSION_TYPE=wayland"
 Environment="WLR_LIBINPUT_NO_DEVICES=1"
 Environment="WLR_NO_HARDWARE_CURSORS=1"
-ExecStart=/usr/bin/env WLR_NO_HARDWARE_CURSORS=1 /usr/bin/cage -s -- /usr/local/bin/jacktrace-kiosk-launch
+ExecStart=/usr/bin/env WLR_NO_HARDWARE_CURSORS=1 /usr/bin/cage -- /usr/local/bin/jacktrace-kiosk-launch
 Restart=always
 RestartSec=2
 NoNewPrivileges=true
+CapabilityBoundingSet=
 PrivateTmp=true
 ProtectSystem=full
 ProtectKernelTunables=true
 ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+LockPersonality=true
+InaccessiblePaths=/opt/jacktrace/data -/home/jacktrace
 
 [Install]
 WantedBy=graphical.target multi-user.target

@@ -47,14 +47,14 @@ apt-get install -y \
 echo "==> [2/5] Preparing clean live-build workspace in ${WORK_DIR}..."
 mkdir -p "${WORK_DIR}" "${OUT_DIR}"
 rm -rf "${WORK_DIR}/config"
-cp -a "${SRC_DIR}/os-image/config" "${WORK_DIR}/config"
+cp -r --no-preserve=ownership "${SRC_DIR}/os-image/config" "${WORK_DIR}/config"
 
 # Guard against CRLF line endings when building locally from a Windows mount
 find "${WORK_DIR}/config/hooks" "${WORK_DIR}/config/includes.chroot/etc" "${WORK_DIR}/config/includes.chroot/usr/local/bin" \
   -type f -exec sed -i 's/\r$//' {} +
 
 mkdir -p "${WORK_DIR}/config/includes.chroot/opt/jacktrace"
-rsync -a \
+rsync -a --no-owner --no-group \
   --exclude='.git' \
   --exclude='.github' \
   --exclude='.venv' \
@@ -76,6 +76,7 @@ rsync -a \
 chmod +x \
   "${WORK_DIR}/config/hooks/live/"*.hook.* \
   "${WORK_DIR}/config/includes.chroot/usr/local/bin/"*
+chown -R root:root "${WORK_DIR}/config/includes.chroot"
 
 echo "==> [3/5] Configuring live-build for Debian 13 (Trixie) amd64..."
 cd "${WORK_DIR}"

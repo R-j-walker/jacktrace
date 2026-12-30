@@ -1,6 +1,6 @@
 // JackTrace ES Module Entrypoint & Global Coordinator
 
-import { S, H, applyThemeMode, toggleThemeMode, acceptConfirmModal, closeConfirmModal } from './js/state.js?v=6.6';
+import { S, H, applyThemeMode, toggleThemeMode, acceptConfirmModal, closeConfirmModal, formatRedactedJson } from './js/state.js?v=6.6';
 import {
   toggleKbVirtualKeys,
   closeTouchKeyboard,
@@ -327,6 +327,10 @@ document.addEventListener('click', (ev) => {
 });
 
 export function nav(viewId) {
+  if (S.currentView === 'sw' && viewId !== 'sw') {
+    S.snmpV3AuthPass = '';
+    S.snmpV3PrivPass = '';
+  }
   S.currentView = viewId;
   closeToolsDrawer();
   const allViews = [
@@ -585,7 +589,7 @@ export function renderSnapshot(s) {
 
   const drawer = document.getElementById('json-drawer');
   if (!drawer.classList.contains('hidden')) {
-    drawer.textContent = JSON.stringify(s, null, 2);
+    drawer.textContent = formatRedactedJson(s);
   }
 }
 
@@ -616,15 +620,21 @@ export function connectWs(immediate = false) {
   };
   S.ws.onmessage = (ev) => {
     try {
-      renderSnapshot(JSON.parse(ev.data));
+      const data = JSON.parse(ev.data);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+      renderSnapshot(data);
     } catch (_) {}
   };
   S.ws.onerror = () => {
     try { S.ws.close(); } catch (_) {}
   };
-  S.ws.onclose = () => {
+  S.ws.onclose = (ev) => {
     S.ws = null;
     _setWsOfflineBanner(true);
+    if (ev && ev.code === 1008) {
+      openAuthPinModal('Session expired — enter PIN');
+      return;
+    }
     const delay = S.wsRetryDelayMs;
     S.wsRetryDelayMs = Math.min(10000, S.wsRetryDelayMs * 2);
     S.wsReconnectTimer = setTimeout(() => connectWs(false), delay);
@@ -1030,9 +1040,13 @@ function updateMobileCompanionHint() {
     || q.get('view') === 'desktop';
   const isPhonePortrait = !blocked && window.innerWidth <= 640 && window.innerHeight > window.innerWidth;
   bar.classList.toggle('hidden', !isPhonePortrait);
-  const tok = (q.get('token') || '').trim();
+  if (q.has('token') && window.history && window.history.replaceState) {
+    q.delete('token');
+    const rest = q.toString();
+    window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : ''));
+  }
   const link = bar.querySelector('a');
-  if (link) link.href = tok ? `/mobile?token=${encodeURIComponent(tok)}` : '/mobile';
+  if (link) link.href = '/mobile';
 }
 window.addEventListener('resize', updateMobileCompanionHint);
 updateMobileCompanionHint();

@@ -349,3 +349,283 @@ def test_wired_ui_toggle_and_frontend_csp_hygiene():
     app_js = (BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")
     assert "Object.assign(Object.create(null)" in app_js
     assert "Object.assign(window" not in app_js
+
+
+def test_ota_tag_replay_requirements_allowlist_and_sha_strict(tmp_path: Path):
+    import hashlib
+    import json
+    from unittest.mock import patch
+
+    # Real requirements.txt must pass strict PEP 508 allowlist
+    upd_mod.validate_requirements_file(BASE_DIR / "requirements.txt")
+
+    # Space-less pip flags, --pre, --config-settings, and line continuations rejected
+    bad_req = tmp_path / "requirements.txt"
+    for bad_line in (
+        "-rfoo.txt",
+        "-fhttps://evil.example/wheels",
+        "-ihttps://evil.example/simple",
+        "-e../evil",
+        "--pre",
+        "--config-settings=foo=bar",
+        "fastapi>=0.115.0 \\",
+    ):
+        bad_req.write_text(bad_line + "\n", encoding="utf-8")
+        with pytest.raises(ValueError):
+            upd_mod.validate_requirements_file(bad_req)
+
+    # parse_sha256_text rejects missing expected_filename in named checksum file
+    digest = "a" * 64
+    with pytest.raises(ValueError, match="not found"):
+        upd_mod.parse_sha256_text(f"{digest}  jacktrace-v2.0.0.tar.gz\n", "jacktrace-v9.9.9.tar.gz")
+    # Single bare digest still works
+    assert upd_mod.parse_sha256_text(f"{digest}\n", "jacktrace-v2.2.0.tar.gz") == digest
+
+    # select_best_release rejects tag/asset filename mismatch (downgrade/replay attack)
+    replay_releases = [
+        {
+            "tag_name": "v9.9.9",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {
+                    "name": "jacktrace-v2.0.0.tar.gz",
+                    "browser_download_url": "https://github.com/R-j-walker/jacktrace/releases/download/v9.9.9/jacktrace-v2.0.0.tar.gz",
+                    "size": 100,
+                },
+                {
+                    "name": "jacktrace-v2.0.0.tar.gz.sha256",
+                    "browser_download_url": "https://github.com/R-j-walker/jacktrace/releases/download/v9.9.9/jacktrace-v2.0.0.tar.gz.sha256",
+                    "size": 64,
+                },
+            ],
+        }
+    ]
+    assert upd_mod.select_best_release(replay_releases, "2.1.6", require_signature=False) is None
+
+    # _install_sync rejects mismatched asset_name and auto-rolls back on smoke-test version mismatch
+    app_dir = tmp_path / "repo"
+    (app_dir / "app").mkdir(parents=True)
+    (app_dir / "static").mkdir(parents=True)
+    (app_dir / "app" / "main.py").write_text("V = 'old'\n", encoding="utf-8")
+    (app_dir / "app" / "version.py").write_text('APP_VERSION = "2.1.6"\n', encoding="utf-8")
+    (app_dir / "static" / "index.html").write_text("<html/>\n", encoding="utf-8")
+    (app_dir / "requirements.txt").write_text("fastapi>=0.115.12,<1.0\n", encoding="utf-8")
+
+    mgr = upd_mod.UpdateManager(app_dir=app_dir, data_dir=tmp_path / "data", current_version="2.1.6", trusted_public_keys=())
+    mgr._cached_release = {
+        "tag_name": "v2.2.0",
+        "version": "2.2.0",
+        "asset_name": "jacktrace-v2.0.0.tar.gz",
+        "asset_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.0.0.tar.gz",
+        "sha256_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.0.0.tar.gz.sha256",
+    }
+    with patch.object(upd_mod, "detect_install_environment", return_value=("systemd", True, "")):
+        ok, msg = asyncio.run(mgr.install_update())
+    assert ok is False and "match target version tag" in msg.lower()
+
+    # Build valid tarball for v2.2.0 but make smoke test report downgrade v2.0.0
+    tar_path = tmp_path / "jacktrace-v2.2.0.tar.gz"
+    with tarfile.open(tar_path, "w:gz") as tf:
+        for rel, content in {
+            "app/main.py": "V = 'new'\n",
+            "app/version.py": 'APP_VERSION = "2.2.0"\n',
+            "static/index.html": "<html/>\n",
+            "requirements.txt": "fastapi>=0.115.12,<1.0\n",
+        }.items():
+            raw = content.encode("utf-8")
+            ti = tarfile.TarInfo(f"jacktrace-v2.2.0/{rel}")
+            ti.size = len(raw)
+            tf.addfile(ti, io.BytesIO(raw))
+    tar_sha = hashlib.sha256(tar_path.read_bytes()).hexdigest()
+    mgr._cached_release = {
+        "tag_name": "v2.2.0",
+        "version": "2.2.0",
+        "asset_name": "jacktrace-v2.2.0.tar.gz",
+        "asset_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.2.0.tar.gz",
+        "sha256_url": "https://github.com/R-j-walker/jacktrace/releases/download/v2.2.0/jacktrace-v2.2.0.tar.gz.sha256",
+    }
+    with (
+        patch.object(upd_mod, "detect_install_environment", return_value=("systemd", True, "")),
+        patch.object(mgr, "_download_text_sync", return_value=f"{tar_sha}  jacktrace-v2.2.0.tar.gz\n"),
+        patch.object(mgr, "_download_file_sync", side_effect=lambda _u, d, progress_cb=None: d.write_bytes(tar_path.read_bytes())),
+        patch.object(mgr, "_run_smoke_test", return_value=(True, "2.0.0")),
+    ):
+        ok_dg, msg_dg = asyncio.run(mgr.install_update())
+    assert ok_dg is False
+    assert "mismatch/downgrade" in msg_dg.lower()
+    assert "old" in (app_dir / "app" / "main.py").read_text(encoding="utf-8")
+
+
+def test_snmp_init_masks_community_and_preserves_saved(tmp_path: Path):
+    import json
+
+    cfg = tmp_path / "snmp.json"
+    cfg.write_text(json.dumps({"version": "v2c", "community": "ProdSecretRO"}), encoding="utf-8")
+    mgr = SnmpSwitchManager(settings_path=cfg)
+    assert mgr.state.community == ""
+    assert mgr.state.has_community is True
+
+    # Query without passing community preserves ProdSecretRO instead of overwriting with "public"
+    asyncio.run(mgr.query("192.0.2.2", None, "Gi1/0/1", 1, demo_mode=True))
+    assert mgr._community == "ProdSecretRO"
+    assert mgr.state.community == ""
+    assert mgr.state.has_community is True
+
+
+def test_chunked_body_limit_and_malformed_content_length():
+    with TestClient(app) as client:
+        # Malformed Content-Length rejected
+        r_bad_cl = client.post("/api/auth/logout", content=b"{}", headers={"Content-Length": "abc"})
+        assert r_bad_cl.status_code == 400
+
+        # Chunked / missing Content-Length oversized body rejected with 413
+        def _big_chunks():
+            for _ in range(10):
+                yield b"A" * 8192
+
+        r_big = client.post(
+            "/api/auth/login",
+            content=_big_chunks(),
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_big.status_code == 413
+
+
+def test_portal_cookie_revocation_rate_limit_and_csp():
+    with TestClient(app, client=("192.0.2.88", 54321)) as remote:
+        r_ok = remote.post("/api/auth/portal", json={"token": runtime.auth_mgr.portal_token})
+        assert r_ok.status_code == 200
+        portal_cookie = r_ok.cookies.get(auth_mod.PORTAL_COOKIE_NAME)
+        assert portal_cookie and runtime.auth_mgr.verify_portal_cookie(portal_cookie) is True
+
+        # CSP includes base-uri 'none' and form-action 'self'
+        csp = r_ok.headers.get("Content-Security-Policy", "")
+        assert "base-uri 'none'" in csp
+        assert "form-action 'self'" in csp
+
+        # Logout revokes portal cookie server-side
+        remote.post("/api/auth/logout")
+        assert runtime.auth_mgr.verify_portal_cookie(portal_cookie) is False
+
+    # Repeated bad portal token guesses trigger 429
+    mgr = LanAuthManager()
+    for _ in range(10):
+        assert mgr.verify_portal_token("wrong", "198.51.100.7") is False
+    with pytest.raises(PermissionError):
+        mgr.verify_portal_token(mgr.portal_token, "198.51.100.7")
+
+
+def test_ssrf_blocks_ipv4_this_network_and_redacts_pass_psk():
+    for bad_url in ("http://0.0.0.1:8080/", "http://0.255.255.254/"):
+        with pytest.raises(ValueError):
+            validate_outbound_url(bad_url, "Test URL")
+    red = _redact_secrets({"v3_auth_pass": "secret1", "wifi_psk": "secret2"})
+    assert red["v3_auth_pass"] == "***REDACTED***"
+    assert red["wifi_psk"] == "***REDACTED***"
+
+
+def test_tap_disable_firewall_uses_rt_iface_and_wildcard_rules(monkeypatch):
+    from app import system_ctrl as sys_ctrl_mod
+    from app.routers import system as sys_router_mod
+
+    fw_calls = []
+    monkeypatch.setattr(sys_router_mod, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(sys_router_mod, "apply_wired_ui_firewall", lambda iface, port, allow: (fw_calls.append((iface, port, allow)) or (True, "ok")))
+
+    async def _noop_disable(demo_mode=False):
+        runtime.nic_tap.tap.active = False
+        return True, "ok"
+
+    async def _fake_snapshot(*_args, **_kwargs):
+        return runtime.latest_snapshot
+
+    monkeypatch.setattr(runtime.nic_tap, "disable_tap", _noop_disable)
+    monkeypatch.setattr(runtime, "collect_snapshot", _fake_snapshot)
+    orig_demo = runtime.demo_mode
+    runtime.demo_mode = False
+    try:
+        with TestClient(app) as client:
+            r = client.post("/api/tap/toggle", json={"enable": False, "nic_a": "eth0", "nic_b": "eth1"})
+            assert r.status_code == 200
+            assert fw_calls and fw_calls[-1][0] == runtime.iface
+    finally:
+        runtime.demo_mode = orig_demo
+        runtime.sniffer.stop()
+
+    # Check apply_wired_ui_firewall emits wildcard set rules
+    captured_inputs = []
+
+    def _fake_run(cmd, input=None, **_kw):
+        captured_inputs.append(input or "")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(sys_ctrl_mod, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(sys_ctrl_mod.shutil, "which", lambda _n: "/usr/sbin/nft")
+    monkeypatch.setattr(sys_ctrl_mod.subprocess, "run", _fake_run)
+    ok, _msg = sys_ctrl_mod.apply_wired_ui_firewall("eth0", 8080, allow=False)
+    assert ok is True
+    assert '"eth*", "en*", "usb*", "br0"' in captured_inputs[0]
+
+
+def test_tailcat_refuses_root_ssh_without_opt_in(monkeypatch):
+    from app import tailcat_mgr as tc_mod
+
+    monkeypatch.setattr(tc_mod.os, "name", "posix")
+    monkeypatch.setattr(tc_mod.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(tc_mod, "find_tailcat_binary", lambda: "/usr/local/bin/tailcat")
+    monkeypatch.setattr(tc_mod, "find_ssh_authorized_keys_with_owner", lambda: ("/root/.ssh/authorized_keys", 0, 0))
+    monkeypatch.delenv("NETTESTER_ALLOW_ROOT_SSH", raising=False)
+
+    mgr = tc_mod.TailcatManager(web_port=8080)
+    with pytest.raises(RuntimeError, match="root-owned authorized_keys"):
+        asyncio.run(mgr.start("ssh", iface="eth0", demo_mode=False))
+
+
+def test_infra_frontend_and_ci_security_invariants():
+    # ISO build UID leak fix + fatal tailcat hash mismatch
+    build_sh = (BASE_DIR / "os-image" / "build.sh").read_text(encoding="utf-8")
+    assert "--no-preserve=ownership" in build_sh
+    assert "--no-owner --no-group" in build_sh
+    assert 'chown -R root:root "${WORK_DIR}/config/includes.chroot"' in build_sh
+
+    hook = (BASE_DIR / "os-image" / "config" / "hooks" / "live" / "01-jacktrace-setup.hook.chroot").read_text(encoding="utf-8")
+    assert "chown -R root:root /opt/jacktrace\n" in hook
+    assert "--proto '=https' --tlsv1.2" in hook
+    assert "exit 1" in hook
+
+    # Chromium policy lockdown
+    pol_txt = (BASE_DIR / "os-image" / "config" / "includes.chroot" / "etc" / "chromium" / "policies" / "managed" / "jacktrace.json").read_text(encoding="utf-8")
+    assert '"URLBlocklist": ["*"]' in pol_txt
+    assert '"AllowFileSelectionDialogs": false' in pol_txt
+
+    # No cage -s VT switching in kiosk units
+    for svc in (
+        BASE_DIR / "systemd" / "jacktrace-kiosk.service",
+        BASE_DIR / "os-image" / "config" / "includes.chroot" / "etc" / "systemd" / "system" / "jacktrace-kiosk.service",
+        BASE_DIR / "scripts" / "setup_x86.sh",
+    ):
+        txt = svc.read_text(encoding="utf-8")
+        assert "cage -s" not in txt, f"Found cage -s in {svc.name}"
+
+    # Bare-metal scripts install to /opt/jacktrace and deploy nftables.conf
+    for sc in (BASE_DIR / "scripts" / "setup_pi.sh", BASE_DIR / "scripts" / "setup_x86.sh"):
+        txt = sc.read_text(encoding="utf-8")
+        assert 'INSTALL_DIR="/opt/jacktrace"' in txt
+        assert "cat >/etc/nftables.conf" in txt
+        assert "--proto '=https' --tlsv1.2" in txt
+
+    # Frontend keyboard scrub & mobile.js no ?token= fallback
+    kb_js = (BASE_DIR / "static" / "js" / "keyboard.js").read_text(encoding="utf-8")
+    assert "S.kbValue = '';" in kb_js
+    assert "inp.type = 'password';" in kb_js
+
+    mob_js = (BASE_DIR / "static" / "mobile.js").read_text(encoding="utf-8")
+    assert "/ws/mobile${tokQ}" not in mob_js
+    assert "history.replaceState" in mob_js
+
+    # release.yml does not overwrite os-latest before review/signing
+    rel_yml = (BASE_DIR / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "timeout-minutes:" in rel_yml
+    assert "sha256sum -c" in rel_yml
+    assert "gh release upload \"os-latest\"" not in rel_yml

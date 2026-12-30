@@ -191,6 +191,7 @@ async def api_tap_toggle(req: TapToggleRequest, rt=Depends(get_runtime)):
             if not rt.demo_mode and os.name != "nt":
                 rt.sniffer = PassiveL2Sniffer("br0")
                 rt.sniffer.start()
+                await asyncio.to_thread(apply_wired_ui_firewall, "br0", settings.port, rt.wired_ui_allowed)
         elif not rt.demo_mode and os.name != "nt":
             rt.sniffer = PassiveL2Sniffer(rt.iface)
             rt.sniffer.start()
@@ -200,7 +201,7 @@ async def api_tap_toggle(req: TapToggleRequest, rt=Depends(get_runtime)):
         rt.sniffer = PassiveL2Sniffer(rt.iface)
         if not rt.demo_mode and os.name != "nt":
             rt.sniffer.start()
-            await asyncio.to_thread(apply_wired_ui_firewall, clean_if, settings.port, rt.wired_ui_allowed)
+            await asyncio.to_thread(apply_wired_ui_firewall, rt.iface, settings.port, rt.wired_ui_allowed)
 
     snap = await rt.collect_snapshot(force_nics=True)
     await rt.broadcast(snap)

@@ -531,7 +531,7 @@ class BluetoothPrinterManager:
         self._save_settings()
 
         if not demo_mode and os.name != "nt":
-            known_macs = {d.mac.upper() for d in getattr(self.state, "discovered", [])}
+            known_macs = {d.mac.upper() for d in getattr(self.state, "devices", [])}
 
             def _pair_sync() -> str:
                 ok, err = self._ensure_bt_powered_sync()

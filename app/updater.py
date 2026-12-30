@@ -94,34 +94,35 @@ def validate_asset_name(name: str) -> str:
     return clean
 
 
+_PEP508_REQ_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]*"
+    r"(?:\[[A-Za-z0-9,._\s-]+\])?"
+    r"(?:\s*(?:===|==|~=|!=|<=|>=|<|>)\s*[A-Za-z0-9.*+_!-]+"
+    r"(?:\s*,\s*(?:===|==|~=|!=|<=|>=|<|>)\s*[A-Za-z0-9.*+_!-]+)*)?"
+    r"(?:\s*;[A-Za-z0-9._\s\"'=<>!()andor-]+)?$"
+)
+
+
 def validate_requirements_file(req_path: Path) -> None:
-    """Reject dangerous pip directives (custom indexes, VCS URLs, local paths) in staged requirements."""
+    """Enforce a strict PEP 508 allowlist in staged requirements.txt (no flags, URLs, or paths)."""
     text = req_path.read_text(encoding="utf-8")
-    blocked_prefixes = (
-        "--index-url",
-        "--extra-index-url",
-        "--find-links",
-        "-f ",
-        "-i ",
-        "-e ",
-        "--editable",
-        "--trusted-host",
-        "-r ",
-        "--requirement",
-        "-c ",
-        "--constraint",
-    )
     for raw_line in text.splitlines():
+        if raw_line.rstrip().endswith("\\"):
+            raise ValueError(f"Line continuation in requirements.txt rejected: {raw_line.strip()[:80]}")
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
+        if " #" in line:
+            line = line.split(" #", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("-"):
+            raise ValueError(f"Unsafe pip flag in requirements.txt rejected: {line[:80]}")
         low = line.lower()
-        if any(low.startswith(pref) for pref in blocked_prefixes):
-            raise ValueError(f"Unsafe pip directive in requirements.txt rejected: {line[:80]}")
-        if "://" in low or low.startswith(("git+", "hg+", "svn+", "bzr+", "file:", "/", "./", "../")):
+        if "://" in low or " @ " in line or low.startswith(("git+", "hg+", "svn+", "bzr+", "file:", "/", "./", "../")):
             raise ValueError(f"Unsafe URL/path dependency in requirements.txt rejected: {line[:80]}")
-        if " @ " in line:
-            raise ValueError(f"Direct URL reference in requirements.txt rejected: {line[:80]}")
+        if not _PEP508_REQ_RE.fullmatch(line):
+            raise ValueError(f"Disallowed requirement entry in requirements.txt rejected: {line[:80]}")
 
 
 def validate_download_url(url: str, expected_repo: Optional[str] = None) -> str:
@@ -277,15 +278,17 @@ def select_best_release(
             elif lower.endswith(".tar.gz"):
                 tar_candidates.append(asset)
 
+        expected_tar_names = {
+            f"jacktrace-{tag}.tar.gz".lower(),
+            f"jacktrace-v{normalize_version(tag)}.tar.gz".lower(),
+        }
         chosen_tar = None
         chosen_sha = None
         chosen_sig = None
-        # Prefer jacktrace-v*.tar.gz first
-        tar_candidates.sort(
-            key=lambda a: (0 if str(a.get("name") or "").lower().startswith("jacktrace-") else 1, str(a.get("name") or ""))
-        )
         for tar_asset in tar_candidates:
             tname = str(tar_asset.get("name") or "").lower()
+            if tname not in expected_tar_names:
+                continue
             if tname in sha_map:
                 if require_signature and tname not in sig_map:
                     continue
@@ -325,14 +328,23 @@ def parse_sha256_text(text: str, expected_filename: str = "") -> str:
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     if expected_filename:
         target_name = os.path.basename(expected_filename).lower()
+        saw_named_entry = False
         for ln in lines:
             parts = ln.split()
             if len(parts) >= 2:
+                saw_named_entry = True
                 fname = os.path.basename(parts[-1].lstrip("*")).lower()
                 if fname == target_name:
                     m = _SHA256_HEX_RE.search(parts[0])
                     if m:
                         return m.group(1).lower()
+        if saw_named_entry:
+            raise ValueError(f"Checksum for {expected_filename!r} not found in .sha256 asset")
+        if len(lines) == 1 and len(lines[0].split()) == 1:
+            m = _SHA256_HEX_RE.fullmatch(lines[0])
+            if m:
+                return m.group(1).lower()
+        raise ValueError(f"Checksum for {expected_filename!r} not found in .sha256 asset")
     for ln in lines:
         m = _SHA256_HEX_RE.search(ln)
         if m:
@@ -964,20 +976,27 @@ class UpdateManager:
         release_info: Dict[str, Any],
         install_mode: str,
     ) -> Tuple[bool, str]:
-        target_ver = str(release_info["version"])
-        asset_name = validate_asset_name(str(release_info["asset_name"]))
-        asset_url = validate_download_url(str(release_info["asset_url"]), expected_repo=self.repo)
-        sha256_url = validate_download_url(str(release_info["sha256_url"]), expected_repo=self.repo)
-
-        if self.staging_dir.exists():
-            shutil.rmtree(self.staging_dir)
-        self.staging_dir.mkdir(parents=True, exist_ok=True)
-        archive_path = (self.staging_dir / asset_name).resolve()
-        if archive_path.parent != self.staging_dir.resolve():
-            raise ValueError("Resolved release archive path escapes staging directory")
-        extract_dir = self.staging_dir / "extracted"
-
         try:
+            target_ver = normalize_version(str(release_info["version"]))
+            tag_name = str(release_info.get("tag_name") or "").strip()
+            asset_name = validate_asset_name(str(release_info["asset_name"]))
+            expected_asset = f"jacktrace-{tag_name}.tar.gz" if tag_name else f"jacktrace-v{target_ver}.tar.gz"
+            expected_alts = {expected_asset.lower(), f"jacktrace-v{target_ver}.tar.gz".lower()}
+            if asset_name.lower() not in expected_alts:
+                raise ValueError("Release archive filename does not match target version tag")
+            if not is_newer_version(target_ver, self.current_version):
+                raise ValueError(f"Release version {target_ver} is not newer than installed {self.current_version}")
+            asset_url = validate_download_url(str(release_info["asset_url"]), expected_repo=self.repo)
+            sha256_url = validate_download_url(str(release_info["sha256_url"]), expected_repo=self.repo)
+
+            if self.staging_dir.exists():
+                shutil.rmtree(self.staging_dir)
+            self.staging_dir.mkdir(parents=True, exist_ok=True)
+            archive_path = (self.staging_dir / asset_name).resolve()
+            if archive_path.parent != self.staging_dir.resolve():
+                raise ValueError("Resolved release archive path escapes staging directory")
+            extract_dir = self.staging_dir / "extracted"
+
             self._set_progress("downloading", 10, f"Downloading checksum for v{target_ver}...")
             sha_text = self._download_text_sync(sha256_url)
             expected_hex = parse_sha256_text(sha_text, expected_filename=asset_name)
@@ -1047,6 +1066,11 @@ class UpdateManager:
                 ok_smoke, smoke_out = self._run_smoke_test()
                 if not ok_smoke:
                     raise RuntimeError(f"Smoke test failed: {smoke_out}")
+                installed_ver = normalize_version(smoke_out)
+                if installed_ver != target_ver or not is_newer_version(installed_ver, self.current_version):
+                    raise RuntimeError(
+                        f"Installed version mismatch/downgrade rejected (got {installed_ver!r}, expected {target_ver!r})"
+                    )
             except Exception as swap_exc:
                 logger.error("Update install failed after swap; rolling back automatically: %s", swap_exc)
                 try:

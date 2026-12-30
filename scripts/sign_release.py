@@ -43,13 +43,17 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.updater import (
+    ALLOWED_DOWNLOAD_HOSTS,
     OTA_SIG_FORMAT,
     build_ota_sign_payload,
     compute_file_sha256,
     parse_sha256_text,
+    validate_asset_name,
     verify_release_signature,
 )
-from app.version import get_github_repo, get_ota_public_keys
+from app.version import _REPO_RE, get_github_repo, get_ota_public_keys, parse_semver
+
+_GH_ALLOWED_HOSTS = ALLOWED_DOWNLOAD_HOSTS | {"uploads.github.com"}
 
 BW_PRIV_FIELD = "OTA_SIGNING_PRIVATE_KEY"
 BW_PUB_FIELD = "OTA_SIGNING_PUBLIC_KEY"
@@ -140,10 +144,12 @@ def _bw_lock(bw: str) -> None:
 def _bw_load_private_key(item_name: str) -> Ed25519PrivateKey:
     bw = _find_bw()
     session, should_lock = _bw_unlock_session(bw)
+    bw_env = {**os.environ, "BW_SESSION": session}
     try:
-        subprocess.run([bw, "sync", "--session", session], capture_output=True, check=False)
+        subprocess.run([bw, "sync"], env=bw_env, capture_output=True, check=False)
         proc = subprocess.run(
-            [bw, "get", "item", item_name, "--session", session],
+            [bw, "get", "item", item_name],
+            env=bw_env,
             capture_output=True,
             text=True,
             check=False,
@@ -173,12 +179,14 @@ def _bw_save_keypair(
 ) -> None:
     bw = _find_bw()
     session, should_lock = _bw_unlock_session(bw)
+    bw_env = {**os.environ, "BW_SESSION": session}
     try:
-        subprocess.run([bw, "sync", "--session", session], capture_output=True, check=False)
+        subprocess.run([bw, "sync"], env=bw_env, capture_output=True, check=False)
 
         # Check if item already exists
         chk = subprocess.run(
-            [bw, "get", "item", item_name, "--session", session],
+            [bw, "get", "item", item_name],
+            env=bw_env,
             capture_output=True,
             text=True,
             check=False,
@@ -194,7 +202,8 @@ def _bw_save_keypair(
         folder_id = None
         if folder_name:
             flist = subprocess.run(
-                [bw, "list", "folders", "--session", session],
+                [bw, "list", "folders"],
+                env=bw_env,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -219,7 +228,8 @@ def _bw_save_keypair(
                 existing_item["folderId"] = folder_id
             payload_b64 = base64.b64encode(json.dumps(existing_item).encode("utf-8")).decode("ascii")
             res = subprocess.run(
-                [bw, "edit", "item", existing_item["id"], "--session", session],
+                [bw, "edit", "item", existing_item["id"]],
+                env=bw_env,
                 input=payload_b64,
                 capture_output=True,
                 text=True,
@@ -227,7 +237,8 @@ def _bw_save_keypair(
             )
         else:
             tmpl_proc = subprocess.run(
-                [bw, "get", "template", "item", "--session", session],
+                [bw, "get", "template", "item"],
+                env=bw_env,
                 capture_output=True,
                 text=True,
                 check=True,
@@ -241,7 +252,8 @@ def _bw_save_keypair(
             item["fields"] = fields
             payload_b64 = base64.b64encode(json.dumps(item).encode("utf-8")).decode("ascii")
             res = subprocess.run(
-                [bw, "create", "item", "--session", session],
+                [bw, "create", "item"],
+                env=bw_env,
                 input=payload_b64,
                 capture_output=True,
                 text=True,
@@ -278,20 +290,38 @@ def _get_github_token() -> str:
     )
 
 
-class _StripAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Strip Authorization header when GitHub redirects asset downloads to S3/Azure."""
+def _validate_gh_url(url: str) -> str:
+    clean = (url or "").strip()
+    parsed = urllib.parse.urlparse(clean)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"GitHub URL must use https:// (got '{parsed.scheme}')")
+    host = (parsed.hostname or "").lower()
+    if host not in _GH_ALLOWED_HOSTS:
+        raise ValueError(f"GitHub URL host '{host}' is not allowlisted")
+    return clean
+
+
+class _SafeGitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Enforce HTTPS + GitHub host allowlist and strip Authorization on cross-host redirects."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        abs_url = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_gh_url(abs_url)
+        new_req = super().redirect_request(req, fp, code, msg, headers, abs_url)
         if new_req is not None:
-            orig_host = urllib.parse.urlparse(req.full_url).hostname
-            next_host = urllib.parse.urlparse(new_req.full_url).hostname
+            orig_host = (urllib.parse.urlparse(req.full_url).hostname or "").lower()
+            next_host = (urllib.parse.urlparse(new_req.full_url).hostname or "").lower()
             if orig_host != next_host:
                 new_req.remove_header("Authorization")
         return new_req
 
 
+def _build_gh_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_SafeGitHubRedirectHandler())
+
+
 def _gh_api_json(method: str, url: str, token: str, body: Optional[Dict[str, Any]] = None) -> Any:
+    _validate_gh_url(url)
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
@@ -303,12 +333,13 @@ def _gh_api_json(method: str, url: str, token: str, body: Optional[Dict[str, Any
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=30.0) as resp:
+    with _build_gh_opener().open(req, timeout=30.0) as resp:
         raw = resp.read().decode("utf-8")
         return json.loads(raw) if raw else {}
 
 
 def _gh_download_asset(asset_api_url: str, token: str, dest: Path) -> None:
+    _validate_gh_url(asset_api_url)
     req = urllib.request.Request(
         asset_api_url,
         headers={
@@ -318,8 +349,7 @@ def _gh_download_asset(asset_api_url: str, token: str, dest: Path) -> None:
         },
         method="GET",
     )
-    opener = urllib.request.build_opener(_StripAuthRedirectHandler())
-    with opener.open(req, timeout=120.0) as resp, open(dest, "wb") as out:
+    with _build_gh_opener().open(req, timeout=120.0) as resp, open(dest, "wb") as out:
         while True:
             chunk = resp.read(65536)
             if not chunk:
@@ -330,6 +360,7 @@ def _gh_download_asset(asset_api_url: str, token: str, dest: Path) -> None:
 def _gh_upload_asset(upload_url_template: str, asset_name: str, content: bytes, token: str) -> Dict[str, Any]:
     base_upload = upload_url_template.split("{", 1)[0]
     url = f"{base_upload}?name={urllib.parse.quote(asset_name)}"
+    _validate_gh_url(url)
     req = urllib.request.Request(
         url,
         data=content,
@@ -341,7 +372,7 @@ def _gh_upload_asset(upload_url_template: str, asset_name: str, content: bytes, 
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=60.0) as resp:
+    with _build_gh_opener().open(req, timeout=60.0) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -384,21 +415,22 @@ def _cmd_keygen(args: argparse.Namespace) -> int:
         out_path = Path(args.out_key)
         if out_path.exists() and not args.force:
             raise RuntimeError(f"Key file already exists: {out_path} (use --force to overwrite)")
-        pw1 = getpass.getpass("Enter passphrase to encrypt private key PEM: ")
+        pw1 = getpass.getpass("Enter passphrase to encrypt private key PEM (min 12 chars): ")
         pw2 = getpass.getpass("Confirm passphrase: ")
-        if not pw1 or pw1 != pw2:
-            raise RuntimeError("Passphrases empty or did not match")
+        if len(pw1) < 12:
+            raise RuntimeError("Passphrase must be at least 12 characters")
+        if pw1 != pw2:
+            raise RuntimeError("Passphrases did not match")
         pem = priv.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.BestAvailableEncryption(pw1.encode("utf-8")),
         )
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_bytes(pem)
-        try:
-            os.chmod(out_path, 0o600)
-        except OSError:
-            pass
+        flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if args.force else os.O_EXCL)
+        fd = os.open(str(out_path), flags, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(pem)
         print(f"Saved passphrase-encrypted private key to {out_path}")
 
     print("\nPublic key (safe to commit into app/version.py -> OTA_TRUSTED_PUBLIC_KEYS):")
@@ -427,21 +459,37 @@ def _cmd_sign(args: argparse.Namespace) -> int:
     tag = args.tag.strip()
     if not tag.startswith("v"):
         tag = "v" + tag
-    repo = args.repo or get_github_repo()
+    if parse_semver(tag) is None:
+        raise ValueError(f"Invalid SemVer release tag: {tag!r}")
+    expected_tar = validate_asset_name(f"jacktrace-{tag}.tar.gz")
+
+    repo = (args.repo or get_github_repo()).strip()
+    if not _REPO_RE.match(repo):
+        raise ValueError(f"Invalid GitHub repository slug: {repo!r}")
+    _, repo_name = repo.split("/", 1)
+    if ".." in repo_name or repo_name.startswith(".") or repo_name.endswith("."):
+        raise ValueError(f"Invalid GitHub repository slug: {repo!r}")
+
     token = _get_github_token()
 
-    # List releases (includes drafts when authenticated with contents:write)
-    releases = _gh_api_json("GET", f"https://api.github.com/repos/{repo}/releases?per_page=30", token)
+    # Paginate releases (includes drafts when authenticated with contents:write)
     target_rel = None
-    for rel in releases:
-        if str(rel.get("tag_name") or "") == tag:
-            target_rel = rel
+    for page in range(1, 11):
+        releases = _gh_api_json(
+            "GET", f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}", token
+        )
+        if not isinstance(releases, list) or not releases:
+            break
+        for rel in releases:
+            if str(rel.get("tag_name") or "") == tag:
+                target_rel = rel
+                break
+        if target_rel is not None or len(releases) < 100:
             break
     if target_rel is None:
         raise RuntimeError(f"No GitHub release (draft or published) found for tag '{tag}' in {repo}")
 
     assets = target_rel.get("assets") or []
-    expected_tar = f"jacktrace-{tag}.tar.gz"
     expected_sha = f"{expected_tar}.sha256"
     expected_sig = f"{expected_tar}.sig"
 

@@ -110,7 +110,7 @@ class VlanPresetsRequest(BaseModel):
 
 class SnmpQueryRequest(BaseModel):
     target_ip: Optional[str] = Field(default=None, max_length=64)
-    community: str = Field(default="public", max_length=128)
+    community: Optional[str] = Field(default=None, max_length=128)
     version: str = Field(default="v2c", max_length=8)
     v3_username: str = Field(default="", max_length=64)
     v3_sec_level: str = Field(default="authPriv", max_length=24)

@@ -25,6 +25,7 @@ concurrency:
 jobs:
   build-iso:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
 
@@ -68,6 +69,7 @@ jobs:
   publish-iso:
     needs: build-iso
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
 
@@ -77,6 +79,10 @@ jobs:
         with:
           name: jacktrace-os-iso
           path: dist
+
+      - name: Verify ISO SHA-256 checksum
+        run: |
+          (cd dist && sha256sum -c jacktrace-os-amd64.iso.sha256)
 
       - name: Publish ISO to GitHub Release
         env:
@@ -99,7 +105,10 @@ jobs:
           fi
 
           PRERELEASE_FLAG=""
-          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INPUT_PRERELEASE}" == "true" ]]; then
+          DRAFT_FLAG=""
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            DRAFT_FLAG="--draft"
+          elif [[ "${INPUT_PRERELEASE}" == "true" ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
           SHA="$(cat dist/jacktrace-os-amd64.iso.sha256)"
@@ -122,5 +131,6 @@ jobs:
               --target "${GITHUB_SHA}" \
               --title "JackTrace OS Live ISO (${TAG})" \
               --notes "${NOTES}" \
+              ${DRAFT_FLAG} \
               ${PRERELEASE_FLAG}
           fi

@@ -36,6 +36,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -144,6 +145,7 @@ jobs:
   publish-release:
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
 
@@ -153,6 +155,12 @@ jobs:
         with:
           name: jacktrace-release-pkg
           path: dist
+
+      - name: Verify release tarball SHA-256 checksum
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          (cd dist && sha256sum -c "jacktrace-${TAG}.tar.gz.sha256")
 
       - name: Create GitHub Release (refuse overwriting existing immutable tag)
         env:
@@ -204,6 +212,7 @@ jobs:
     needs: publish-release
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_iso) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
     concurrency:
@@ -250,6 +259,7 @@ jobs:
   publish-iso:
     needs: [release, build-iso]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
 
@@ -260,12 +270,15 @@ jobs:
           name: jacktrace-release-iso
           path: dist
 
-      - name: Attach Live ISO to versioned release (and update os-latest for stable)
+      - name: Verify ISO SHA-256 checksum
+        run: |
+          (cd dist && sha256sum -c jacktrace-os-amd64.iso.sha256)
+
+      - name: Attach Live ISO to draft versioned release (do not overwrite os-latest before review/signing)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.release.outputs.tag }}
-          IS_PRE: ${{ needs.release.outputs.prerelease }}
         run: |
           if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "ERROR: Invalid release tag '${TAG}'" >&2
@@ -274,23 +287,4 @@ jobs:
           gh release upload "${TAG}" \
             dist/jacktrace-os-amd64.iso \
             dist/jacktrace-os-amd64.iso.sha256
-
-          if [[ "${IS_PRE}" != "true" ]]; then
-            SHA="$(cat dist/jacktrace-os-amd64.iso.sha256)"
-            NOTES="JackTrace OS Live ISO (Debian 13 Trixie amd64) built from release ${TAG} (commit ${GITHUB_SHA})."$'\n\n'"SHA-256:"$'\n'"\`\`\`"$'\n'"${SHA}"$'\n'"\`\`\`"
-            if gh release view "os-latest" >/dev/null 2>&1; then
-              gh release upload "os-latest" \
-                dist/jacktrace-os-amd64.iso \
-                dist/jacktrace-os-amd64.iso.sha256 \
-                --clobber
-              gh release edit "os-latest" --notes "${NOTES}"
-            else
-              gh release create "os-latest" \
-                dist/jacktrace-os-amd64.iso \
-                dist/jacktrace-os-amd64.iso.sha256 \
-                --target "${GITHUB_SHA}" \
-                --title "JackTrace OS Live ISO (os-latest)" \
-                --notes "${NOTES}" \
-                --prerelease
-            fi
-          fi
+          echo "Attached unsigned ISO to draft release ${TAG}. Promote os-latest manually after review/signing."

@@ -10,13 +10,49 @@ from typing import Callable, Optional, Tuple
 from .models import StaticIpState
 
 VALID_WIRED_IFACE_RE = re.compile(r"^(eth|end|enx|enp|eno|ens|ena)[A-Za-z0-9_.-]{0,16}$")
+_IPV4_THIS_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
 
 
 def is_blocked_internal_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Block loopback, unspecified, multicast, and link-local/cloud-metadata addresses."""
+    """Block loopback, unspecified/0.0.0.0/8, multicast, and link-local/cloud-metadata addresses."""
     if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
         ip_obj = ip_obj.ipv4_mapped
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _IPV4_THIS_NETWORK:
+        return True
     return bool(ip_obj.is_loopback or ip_obj.is_unspecified or ip_obj.is_multicast or ip_obj.is_link_local)
+
+
+def resolve_and_validate_host_ips(hostname: str, port: int, label: str = "Sync URL") -> list[str]:
+    """Resolve hostname and return validated non-internal IP strings, rejecting any blocked address."""
+    try:
+        ip_obj = ipaddress.ip_address(hostname)
+        if is_blocked_internal_ip(ip_obj):
+            raise ValueError(f"{label} cannot target loopback, link-local, or multicast address '{hostname}'")
+        return [str(ip_obj)]
+    except ValueError as exc:
+        if "cannot target" in str(exc):
+            raise
+
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Could not resolve host '{hostname}': {exc}") from exc
+    valid_ips: list[str] = []
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip_obj = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if is_blocked_internal_ip(ip_obj):
+            raise ValueError(
+                f"{label} host '{hostname}' resolves to blocked internal address '{addr}'"
+            )
+        if addr not in valid_ips:
+            valid_ips.append(addr)
+    if not valid_ips:
+        raise ValueError(f"Could not resolve usable address for host '{hostname}'")
+    return valid_ips
 
 
 def validate_non_internal_ip(ip_str: str, label: str = "Target IP") -> str:

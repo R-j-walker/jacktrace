@@ -59,9 +59,15 @@ export function isTouchKeyboardOpen() {
 
 export function closeTouchKeyboard() {
   document.getElementById('kb-modal').classList.add('hidden');
+  S.kbValue = '';
   S.kbSecret = false;
   S.kbReveal = false;
   S.kbCallback = null;
+  const inp = document.getElementById('kb-display');
+  if (inp) {
+    inp.value = '';
+    inp.type = 'password';
+  }
 }
 
 export function toggleKbLayoutMode() {

@@ -1,6 +1,7 @@
 [Unit]
 Description=Unlock local JackTrace troubleshooting user when jacktrace.debug boot flag is set
 After=local-fs.target
+Before=getty.target systemd-user-sessions.service
 ConditionKernelCommandLine=jacktrace.debug
 
 [Service]
@@ -10,7 +11,15 @@ ExecStart=/usr/bin/passwd -u jacktrace
 RemainAfterExit=yes
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateNetwork=true
 ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target

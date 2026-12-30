@@ -762,7 +762,8 @@ class SnmpSwitchManager:
         self._v3_priv_pass = cfg["v3_priv_pass"]
         self.state = SnmpSwitchState(
             version=self._version,
-            community=self._community,
+            community="",
+            has_community=bool(self._community),
             v3_username=self._v3_username,
             v3_sec_level=self._v3_sec_level,
             v3_auth_proto=self._v3_auth_proto,
@@ -809,7 +810,7 @@ class SnmpSwitchManager:
 
     def _save_settings(
         self,
-        comm: str,
+        comm: Optional[str],
         version: str = "v2c",
         v3_username: Optional[str] = None,
         v3_sec_level: Optional[str] = None,
@@ -818,7 +819,10 @@ class SnmpSwitchManager:
         v3_priv_proto: Optional[str] = None,
         v3_priv_pass: Optional[str] = None,
     ) -> None:
-        self._community = (comm or "public").strip()[:32] or "public"
+        if comm is not None and comm.strip() != "":
+            self._community = comm.strip()[:32]
+        elif not self._community:
+            self._community = "public"
         self._version = version if version in ("v2c", "v3") else "v2c"
         if v3_username is not None:
             self._v3_username = v3_username.strip()[:64]
@@ -860,7 +864,7 @@ class SnmpSwitchManager:
     async def query(
         self,
         target_ip: str,
-        community: str,
+        community: Optional[str],
         port_id: str,
         port_number: Optional[int],
         demo_mode: bool,

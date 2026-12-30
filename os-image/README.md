@@ -32,8 +32,10 @@ By default, the Live USB runs completely in RAM so every reboot starts fresh. If
 
 ## 3. Local Shell Access & Security Defaults
 
-- **Local console (`Ctrl+Alt+F2`):** Username `jacktrace`, password `jacktrace` (passwordless `sudo` enabled for field troubleshooting).
+- **Local console locked by default:** The `jacktrace` troubleshooting user is locked (`passwd -l`, `/usr/sbin/nologin`) during normal boots. It is unlocked only if you explicitly select the **Debug** GRUB entry (kernel parameter `jacktrace.debug`), which activates `jacktrace-debug-unlock.service`.
+- **Physical access caveat:** Anyone with physical access to the tester can reboot into the GRUB Debug entry and inspect unencrypted USB `persistence` partitions (`/opt/jacktrace/data`, saved Wi-Fi profiles, tokens, and `.pcap` captures). Use LUKS encryption if storing sensitive credentials on persistent media.
 - **No SSH listener by default:** `openssh-server` is intentionally omitted from the live image so plugging into untrusted wall jacks never exposes an unintended SSH port.
+- **Default wired firewall:** Inbound TCP `8080` is blocked on wired, USB, and bridge interfaces (`eth*`, `en*`, `usb*`, `br0`) via `nftables` unless explicitly enabled in **System → Remote UI**.
 - **Automatic interface detection:** JackTrace automatically picks up the host's wired (`enp*`, `eno*`, `eth*`) and wireless (`wlo*`, `wlp*`, `wlan*`) adapters on whichever machine boots the USB stick.
 
 ---

@@ -10,9 +10,21 @@ RemainAfterExit=no
 TimeoutStartSec=20
 ExecStart=/usr/local/bin/jacktrace-kiosk-pre
 NoNewPrivileges=true
+CapabilityBoundingSet=
 PrivateTmp=true
+PrivateDevices=true
 ProtectHome=true
 ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+LockPersonality=true
 
 [Install]
 WantedBy=graphical.target multi-user.target

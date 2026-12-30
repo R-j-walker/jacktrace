@@ -7,7 +7,11 @@ set -euo pipefail
 #   sudo bash scripts/setup_kiosk.sh --flip    # Flip display + touch 180 degrees
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KIOSK_USER="${SUDO_USER:-}"
+INSTALL_DIR="/opt/jacktrace"
+if [[ ! -d "${INSTALL_DIR}/systemd" ]]; then
+  INSTALL_DIR="${APP_DIR}"
+fi
+KIOSK_USER="jacktrace-kiosk"
 FLIP_180=0
 
 if [[ "${1:-}" == "--flip" ]]; then
@@ -19,9 +23,11 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
-if [[ -z "${KIOSK_USER}" || "${KIOSK_USER}" == "root" ]] || ! id -u "${KIOSK_USER}" >/dev/null 2>&1; then
-  echo "ERROR: Run via sudo from a non-root user account (invalid KIOSK_USER='${KIOSK_USER}')" >&2
-  exit 1
+if ! id -u "${KIOSK_USER}" >/dev/null 2>&1; then
+  useradd -m -s /usr/sbin/nologin -G video,render,input,tty "${KIOSK_USER}"
+  passwd -l "${KIOSK_USER}"
+else
+  usermod -aG video,render,input,tty "${KIOSK_USER}" || true
 fi
 
 # 1. Configure /boot/firmware/config.txt (or /boot/config.txt) for Waveshare 4.3"/5" DSI
@@ -52,9 +58,24 @@ if [[ -z "${CHROME_BIN}" ]]; then
   echo "ERROR: chromium binary not found after install" >&2
   exit 1
 fi
-usermod -aG video,render,input,tty "${KIOSK_USER}" || true
 systemctl enable seatd || true
 systemctl start seatd || true
+
+mkdir -p /etc/chromium/policies/managed
+cat >/etc/chromium/policies/managed/jacktrace.json <<'EOF'
+{
+  "DeveloperToolsAvailability": 2,
+  "DownloadRestrictions": 3,
+  "URLBlocklist": ["*"],
+  "URLAllowlist": ["http://127.0.0.1:8080", "http://localhost:8080", "about:blank"],
+  "AllowFileSelectionDialogs": false,
+  "PrintingEnabled": false,
+  "ExtensionInstallBlocklist": ["*"],
+  "IncognitoModeAvailability": 1
+}
+EOF
+chmod 0644 /etc/chromium/policies/managed/jacktrace.json
+chown root:root /etc/chromium/policies/managed/jacktrace.json
 
 # 3. Create kiosk launcher helper scripts
 echo "==> [3/4] Writing /usr/local/bin/jacktrace-kiosk-pre & jacktrace-kiosk-launch..."
@@ -166,22 +187,24 @@ done
 
 KIOSK_HOME="$(getent passwd "${KIOSK_USER}" | cut -d: -f6)"
 if [[ -n "${KIOSK_HOME}" && -d "${KIOSK_HOME}" ]]; then
-  rm -rf "${KIOSK_HOME}/.icons/default" "${KIOSK_HOME}/.local/share/icons/default"
-  mkdir -p "${KIOSK_HOME}/.icons" "${KIOSK_HOME}/.local/share/icons" "${KIOSK_HOME}/.config/gtk-3.0"
-  ln -sfn /usr/share/jacktrace-cursors/default "${KIOSK_HOME}/.icons/default"
-  ln -sfn /usr/share/jacktrace-cursors/default "${KIOSK_HOME}/.local/share/icons/default"
-  cat >"${KIOSK_HOME}/.config/gtk-3.0/settings.ini" <<'EOF'
+  sudo -u "${KIOSK_USER}" bash -c '
+    set -euo pipefail
+    rm -rf "$HOME/.icons/default" "$HOME/.local/share/icons/default"
+    mkdir -p "$HOME/.icons" "$HOME/.local/share/icons" "$HOME/.config/gtk-3.0"
+    ln -sfn /usr/share/jacktrace-cursors/default "$HOME/.icons/default"
+    ln -sfn /usr/share/jacktrace-cursors/default "$HOME/.local/share/icons/default"
+    cat >"$HOME/.config/gtk-3.0/settings.ini" <<'\''GTK'\''
 [Settings]
 gtk-cursor-theme-name=default
 gtk-cursor-theme-size=24
-EOF
-  chown -Rh "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.icons" "${KIOSK_HOME}/.local" "${KIOSK_HOME}/.config"
+GTK
+  '
 fi
 
 # 4. Install systemd service on tty1
 echo "==> [4/4] Installing jacktrace-splash-handoff.service & jacktrace-kiosk.service for user '${KIOSK_USER}'..."
-cp "${APP_DIR}/systemd/jacktrace-splash-handoff.service" /etc/systemd/system/jacktrace-splash-handoff.service
-python3 - "${APP_DIR}/systemd/jacktrace-kiosk.service" "/etc/systemd/system/jacktrace-kiosk.service" "${KIOSK_USER}" <<'PY'
+cp "${INSTALL_DIR}/systemd/jacktrace-splash-handoff.service" /etc/systemd/system/jacktrace-splash-handoff.service
+python3 - "${INSTALL_DIR}/systemd/jacktrace-kiosk.service" "/etc/systemd/system/jacktrace-kiosk.service" "${KIOSK_USER}" <<'PY'
 import pathlib, sys
 src, dst, user = sys.argv[1:4]
 txt = pathlib.Path(src).read_text(encoding="utf-8").replace("__KIOSK_USER__", user)

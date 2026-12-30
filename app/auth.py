@@ -27,6 +27,8 @@ CSP_HEADER = (
     "connect-src 'self' ws: wss:; "
     "frame-src 'self'; "
     "object-src 'none'; "
+    "base-uri 'none'; "
+    "form-action 'self'; "
     "frame-ancestors 'self'"
 )
 
@@ -40,6 +42,27 @@ def apply_security_headers(response, path: str) -> None:
         response.headers["Cache-Control"] = "no-store"
     elif path in ("/", "/mobile") or path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
+
+
+async def enforce_request_body_limit(request: Request) -> Optional[JSONResponse]:
+    """Reject malformed or oversized request bodies for mutating API calls."""
+    if request.method not in ("POST", "PUT", "PATCH") or not request.url.path.startswith("/api/"):
+        return None
+    cl_raw = request.headers.get("content-length")
+    if cl_raw is not None:
+        cl_clean = cl_raw.strip()
+        if not cl_clean.isdigit():
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header"})
+        if int(cl_clean) > MAX_REQUEST_BODY_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large"})
+        return None
+    body_buf = bytearray()
+    async for chunk in request.stream():
+        body_buf.extend(chunk)
+        if len(body_buf) > MAX_REQUEST_BODY_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    request._body = bytes(body_buf)
+    return None
 _MAX_FAILS_PER_MIN = 10
 _MAX_GLOBAL_FAILS_PER_MIN = 30
 _FAIL_WINDOW_SEC = 60.0
@@ -331,6 +354,22 @@ class LanAuthManager:
         sig = hmac.new(self._session_secret, payload.encode("ascii"), hashlib.sha256).hexdigest()
         return f"{payload}.{sig}"
 
+    def verify_portal_token(self, token: str, client_ip: str = "") -> bool:
+        ip_key = (client_ip or "unknown").strip()
+        now_m = time.monotonic()
+        dq = self._prune_failures(ip_key, now_m)
+        if len(dq) >= _MAX_FAILS_PER_MIN or len(self._global_fail_timestamps) >= _MAX_GLOBAL_FAILS_PER_MIN:
+            raise PermissionError("Too many authentication attempts — wait 60 seconds and retry")
+
+        candidate = (token or "").strip()
+        if candidate and secrets.compare_digest(candidate, self.portal_token):
+            dq.clear()
+            return True
+
+        dq.append(now_m)
+        self._global_fail_timestamps.append(now_m)
+        return False
+
     def verify_portal_cookie(self, val: Optional[str]) -> bool:
         if not val:
             return False
@@ -344,7 +383,31 @@ class LanAuthManager:
         expected = hmac.new(self._session_secret, payload.encode("ascii"), hashlib.sha256).hexdigest()
         if not secrets.compare_digest(sig, expected):
             return False
-        return int(exp_str) >= time.time()
+        now_ts = time.time()
+        if int(exp_str) < now_ts:
+            return False
+        self._prune_revoked(now_ts)
+        if f"portal:{nonce}" in self._revoked_nonces:
+            return False
+        return True
+
+    def revoke_portal_cookie(self, val: Optional[str]) -> None:
+        if not val:
+            return
+        parts = val.split(".")
+        if len(parts) != 4 or parts[0] != "portal":
+            return
+        _, nonce, exp_str, sig = parts
+        if not nonce or not exp_str.isdigit() or not sig:
+            return
+        payload = f"portal.{nonce}.{exp_str}"
+        expected = hmac.new(self._session_secret, payload.encode("ascii"), hashlib.sha256).hexdigest()
+        if not secrets.compare_digest(sig, expected):
+            return
+        key = f"portal:{nonce}"
+        self._revoked_nonces[key] = float(int(exp_str))
+        self._revoked_nonces.move_to_end(key)
+        self._prune_revoked()
 
     def _has_valid_pin_header(self, request: Request) -> bool:
         client_ip = request.client.host if request.client else "unknown"

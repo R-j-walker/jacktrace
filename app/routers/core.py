@@ -256,8 +256,12 @@ async def api_auth_login(req: AuthLoginRequest, request: Request, response: Resp
 
 @router.post("/api/auth/portal")
 async def api_auth_portal(req: PortalTokenRequest, request: Request, response: Response, rt=Depends(get_runtime)):
-    candidate = (req.token or "").strip()
-    if not candidate or not secrets.compare_digest(candidate, rt.auth_mgr.portal_token):
+    client_host = request.client.host if request.client else "unknown"
+    try:
+        ok = rt.auth_mgr.verify_portal_token(req.token, client_host)
+    except PermissionError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    if not ok:
         raise HTTPException(status_code=401, detail="Invalid QR portal token")
     cookie_val = rt.auth_mgr.issue_portal_cookie()
     response.set_cookie(
@@ -275,6 +279,7 @@ async def api_auth_portal(req: PortalTokenRequest, request: Request, response: R
 @router.post("/api/auth/logout")
 async def api_auth_logout(request: Request, response: Response, rt=Depends(get_runtime)):
     rt.auth_mgr.revoke_session_cookie(request.cookies.get(SESSION_COOKIE_NAME))
+    rt.auth_mgr.revoke_portal_cookie(request.cookies.get(PORTAL_COOKIE_NAME))
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
     response.delete_cookie(key=PORTAL_COOKIE_NAME, path="/")
     return {"ok": True}

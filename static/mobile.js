@@ -1,14 +1,17 @@
 (() => {
   const params = new URLSearchParams(window.location.search);
   const initialToken = (params.get('token') || '').trim();
-  let tokQ = initialToken ? `?token=${encodeURIComponent(initialToken)}` : '';
+  if (params.has('token') && window.history && window.history.replaceState) {
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+  let portalAuthFailed = false;
 
   function wireDownloadLinks() {
-    $('m-dl-pdf').href = `/api/audit/report.pdf${tokQ}`;
-    $('m-dl-csv').href = `/api/audit/report.csv${tokQ}`;
-    $('m-dl-json').href = `/api/audit/report.json${tokQ}`;
-    $('m-dl-pcap').href = `/api/audit/latest.pcap${tokQ}`;
-    $('m-dl-burnin').href = `/api/diag/burnin/export.csv${tokQ}`;
+    $('m-dl-pdf').href = '/api/audit/report.pdf';
+    $('m-dl-csv').href = '/api/audit/report.csv';
+    $('m-dl-json').href = '/api/audit/report.json';
+    $('m-dl-pcap').href = '/api/audit/latest.pcap';
+    $('m-dl-burnin').href = '/api/diag/burnin/export.csv';
   }
 
   const $ = (id) => document.getElementById(id);
@@ -34,9 +37,6 @@
     isLight = !isLight;
     applyTheme(isLight);
   });
-
-  // Wire download links (updated to clean cookie-auth URLs after token exchange)
-  wireDownloadLinks();
 
   function chipClass(verdict) {
     const v = String(verdict || '').toUpperCase();
@@ -81,7 +81,7 @@
 
   async function postMobile(path, body = {}) {
     try {
-      const res = await fetch(`${path}${tokQ}`, {
+      const res = await fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -364,11 +364,12 @@
     const saveBtn = ev.target && ev.target.closest ? ev.target.closest('[data-save-note]') : null;
     if (saveBtn) {
       const id = Number(saveBtn.getAttribute('data-save-note'));
+      if (!Number.isInteger(id) || id <= 0) return;
       const box = saveBtn.closest('.m-note-editor');
       const val = box ? (box.querySelector('input')?.value || '').trim() : '';
       activeEditDropId = null;
       window.__lastDropsHtml = '';
-      postMobile(`/api/mobile/port/${id}/notes`, { notes: val }).then(res => {
+      postMobile(`/api/mobile/port/${encodeURIComponent(String(id))}/notes`, { notes: val }).then(res => {
         if (res) showRemoteFeedback('Drop note updated');
       });
       return;
@@ -383,8 +384,9 @@
   });
 
   function connectMobileWs() {
+    if (portalAuthFailed) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws/mobile${tokQ}`;
+    const wsUrl = `${proto}//${window.location.host}/ws/mobile`;
     try {
       ws = new WebSocket(wsUrl);
     } catch (_) {
@@ -398,20 +400,28 @@
     ws.onmessage = (ev) => {
       try {
         const data = JSON.parse(ev.data);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return;
         renderSummary(data);
       } catch (_) {}
     };
     ws.onerror = () => {};
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       setWsBadge(false, 'POLLING');
+      if (ev && ev.code === 1008) {
+        portalAuthFailed = true;
+        $('m-auth-alert').classList.remove('hidden');
+        $('m-body').classList.add('hidden');
+        return;
+      }
       setTimeout(connectMobileWs, wsRetryMs);
       wsRetryMs = Math.min(8000, wsRetryMs * 2);
     };
   }
 
   async function refresh() {
+    if (portalAuthFailed) return;
     try {
-      const res = await fetch(`/api/mobile/summary${tokQ}`, { cache: 'no-store' });
+      const res = await fetch('/api/mobile/summary', { cache: 'no-store' });
       if (res.status === 401) {
         $('m-auth-alert').classList.remove('hidden');
         $('m-body').classList.add('hidden');
@@ -419,12 +429,13 @@
       }
       if (!res.ok) return;
       const data = await res.json();
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return;
       renderSummary(data);
     } catch (_) {}
   }
 
   async function exchangePortalToken() {
-    if (!initialToken) return;
+    if (!initialToken) return true;
     try {
       const res = await fetch('/api/auth/portal', {
         method: 'POST',
@@ -432,23 +443,23 @@
         body: JSON.stringify({ token: initialToken }),
       });
       if (res.ok) {
-        tokQ = '';
-        wireDownloadLinks();
-        if (window.history && window.history.replaceState) {
-          window.history.replaceState({}, '', window.location.pathname);
-        }
+        return true;
       }
-    } catch (_) {
-      // Fallback to ?token= query param if exchange fails
-    }
+    } catch (_) {}
+    portalAuthFailed = true;
+    $('m-auth-alert').classList.remove('hidden');
+    $('m-body').classList.add('hidden');
+    return false;
   }
 
   $('m-btn-refresh')?.addEventListener('click', refresh);
-  exchangePortalToken().finally(() => {
+  exchangePortalToken().then((ok) => {
+    if (!ok) return;
+    wireDownloadLinks();
     refresh();
     connectMobileWs();
   });
   setInterval(() => {
-    if (!wsConnected) refresh();
+    if (!wsConnected && !portalAuthFailed) refresh();
   }, 5000);
 })();

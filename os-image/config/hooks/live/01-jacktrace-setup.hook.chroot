@@ -33,7 +33,7 @@ python3 -m venv /opt/jacktrace/.venv
 /opt/jacktrace/.venv/bin/pip install --no-cache-dir -r /opt/jacktrace/requirements.txt -q
 
 mkdir -p /opt/jacktrace/data
-chown -R root:root /opt/jacktrace/data
+chown -R root:root /opt/jacktrace
 chmod 0700 /opt/jacktrace/data
 
 # Pinned tailcat v0.8.0 binary (amd64) with strict SHA-256 verification
@@ -42,7 +42,7 @@ TAILCAT_SHA256="46a243659c28249f42702ecad4af136a388d5c8f7a77a7eaaa77f98495d5ba61
 if ! command -v tailcat >/dev/null 2>&1; then
   TC_URL="https://github.com/tailscale/tailcat/releases/download/v${TAILCAT_VERSION}/tailcat_${TAILCAT_VERSION}_linux_amd64.tar.gz"
   TMP_TC="$(mktemp -d)"
-  if curl -fsSL --max-time 30 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz"; then
+  if curl -fsSL --proto '=https' --tlsv1.2 --max-time 30 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz"; then
     if echo "${TAILCAT_SHA256}  ${TMP_TC}/tailcat.tgz" | sha256sum -c -; then
       tar --no-same-owner --no-same-permissions -xzf "${TMP_TC}/tailcat.tgz" -C "${TMP_TC}"
       TC_BIN="$(find "${TMP_TC}" -type f -name tailcat | head -n1 || true)"
@@ -50,7 +50,9 @@ if ! command -v tailcat >/dev/null 2>&1; then
         install -m 0755 "${TC_BIN}" /usr/local/bin/tailcat
       fi
     else
-      echo "ERROR: tailcat SHA-256 mismatch — skipping install" >&2
+      echo "ERROR: tailcat SHA-256 mismatch — aborting ISO build" >&2
+      rm -rf "${TMP_TC}"
+      exit 1
     fi
   fi
   rm -rf "${TMP_TC}"

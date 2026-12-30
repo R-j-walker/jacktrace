@@ -4,12 +4,14 @@ import {
   S,
   H,
   esc,
+  formatRedactedJson,
   hasChanged,
   setQrSrc,
   setVerdictClass,
   isWideAppMode,
   showToast,
   openConfirmModal,
+  apiFetch,
   apiPost,
 } from './state.js?v=6.6';
 import { openTouchKeyboard } from './keyboard.js?v=6.6';
@@ -31,6 +33,7 @@ export async function submitAuthPin() {
   const inp = document.getElementById('auth-pin-input');
   const err = document.getElementById('auth-pin-err');
   const pin = (inp ? inp.value : '').trim();
+  if (inp) inp.value = '';
   if (!pin) {
     if (err) err.textContent = 'Enter the 6-digit PIN';
     return;
@@ -46,7 +49,7 @@ export async function submitAuthPin() {
       if (m) m.classList.add('hidden');
       if (err) err.textContent = '';
       await checkAuthStatus();
-      fetch('/api/snapshot').then(r => r.ok ? r.json() : null).then(d => { if (d) H.renderSnapshot(d); }).catch(() => {});
+      apiFetch('/api/snapshot').then(r => (r && r.ok) ? r.json() : null).then(d => { if (d) H.renderSnapshot(d); }).catch(() => {});
       H.connectWs();
       return;
     }
@@ -405,21 +408,23 @@ export function renderAuditView(audit) {
 
   if (audit.qr_svg_data_uri) setQrSrc(document.getElementById('audit-qr'), audit.qr_svg_data_uri);
 
-  let relMobile = '/mobile';
+  let cleanDisplayUrl = `${audit.portal_url || window.location.origin}/mobile`;
   if (audit.companion_url) {
     try {
       const u = new URL(audit.companion_url);
-      const candidate = u.pathname + u.search;
-      relMobile = (candidate.startsWith('/') && !candidate.startsWith('//')) ? candidate : '/mobile';
-    } catch (_) {
-      relMobile = '/mobile';
-    }
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        const candidate = u.pathname;
+        if (candidate.startsWith('/') && !candidate.startsWith('//') && !candidate.startsWith('/\\')) {
+          cleanDisplayUrl = `${u.origin}${candidate}`;
+        }
+      }
+    } catch (_) {}
   }
   const pdfLink = document.getElementById('audit-pdf-link');
-  pdfLink.href = relMobile;
-  pdfLink.textContent = audit.companion_url || audit.pdf_url;
+  pdfLink.href = '/mobile';
+  pdfLink.textContent = cleanDisplayUrl;
   const mobBtn = document.getElementById('btn-open-mobile');
-  if (mobBtn) mobBtn.href = relMobile;
+  if (mobBtn) mobBtn.href = '/mobile';
 
   const wifiMode = audit.wifi_ap_active ? `AP: ${audit.wifi_ssid}` : `${audit.wifi_ssid} (${audit.wifi_ip})`;
   document.getElementById('audit-wifi-lbl').textContent = wifiMode;
@@ -525,31 +530,35 @@ export async function quickSavePort() {
       }, 1800);
     }
   }
-  const snapRes = await fetch('/api/snapshot');
-  if (snapRes.ok) H.renderSnapshot(await snapRes.json());
+  const snapRes = await apiFetch('/api/snapshot');
+  if (snapRes && snapRes.ok) H.renderSnapshot(await snapRes.json());
 }
 
 export function deleteSavedPort(rowId, dropLabel = '') {
   const lbl = dropLabel ? ` "${dropLabel}"` : '';
+  const safeId = Number(rowId);
+  if (!Number.isInteger(safeId) || safeId <= 0) return;
   openConfirmModal({
     title: 'DELETE SAVED DROP',
     message: `Delete logged wall drop${lbl} from the active audit job?`,
     confirmText: 'Delete Drop',
     danger: true,
     onConfirm: async () => {
-      const res = await fetch(`/api/audit/port/${rowId}`, { method: 'DELETE' });
-      if (res.ok) H.renderSnapshot(await res.json());
+      const res = await apiFetch(`/api/audit/port/${encodeURIComponent(String(safeId))}`, { method: 'DELETE' });
+      if (res && res.ok) H.renderSnapshot(await res.json());
     }
   });
 }
 
 export function editPortNotes(rowId, dropLbl, existingNotes) {
+  const safeId = Number(rowId);
+  if (!Number.isInteger(safeId) || safeId <= 0) return;
   openTouchKeyboard({
     title: `Notes for ${dropLbl}`,
     initialValue: existingNotes || '',
     mode: 'text',
     onDone: (val) => {
-      apiPost(`/api/audit/port/${rowId}/notes`, { notes: val.trim() });
+      apiPost(`/api/audit/port/${encodeURIComponent(String(safeId))}/notes`, { notes: val.trim() });
     }
   });
 }
@@ -607,8 +616,8 @@ export function deleteActiveAuditJob() {
     confirmText: 'Delete Job',
     danger: true,
     onConfirm: async () => {
-      const res = await fetch(`/api/audit/job/${encodeURIComponent(cur)}`, { method: 'DELETE' });
-      if (res.ok) H.renderSnapshot(await res.json());
+      const res = await apiFetch(`/api/audit/job/${encodeURIComponent(cur)}`, { method: 'DELETE' });
+      if (res && res.ok) H.renderSnapshot(await res.json());
     }
   });
 }
@@ -837,7 +846,8 @@ export function openAuditPortalLink() {
   }
   const el = document.getElementById('audit-pdf-link');
   const href = el ? el.getAttribute('href') : '/mobile';
-  window.open(href || '/mobile', '_blank', 'noopener');
+  const safeHref = (href && href.startsWith('/') && !href.startsWith('//') && !href.startsWith('/\\')) ? href : '/mobile';
+  window.open(safeHref, '_blank', 'noopener,noreferrer');
 }
 
 export function closePdfReport() {
@@ -866,12 +876,15 @@ export function toggleHotspot() {
 export function closeSysModal() {
   const m = document.getElementById('sys-modal');
   if (m) m.classList.add('hidden');
+  S.dot1xDraft.password = '';
 }
 
 export function toggleSysModal() {
   const m = document.getElementById('sys-modal');
   m.classList.toggle('hidden');
-  if (!m.classList.contains('hidden')) {
+  if (m.classList.contains('hidden')) {
+    S.dot1xDraft.password = '';
+  } else {
     if (S.sysTab === 'nics') refreshNicsNow();
     else if (S.sysTab === 'wifi') refreshWifiClientNow();
     if (S.latestSnap) H.renderActiveView(S.latestSnap);
@@ -973,7 +986,7 @@ export function editStaticDns() {
 }
 
 export async function applyStaticIpNow() {
-  const res = await fetch('/api/net/ipv4/static', {
+  const res = await apiFetch('/api/net/ipv4/static', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -982,6 +995,7 @@ export async function applyStaticIpNow() {
       dns: S.staticIpDraft.dns
     })
   });
+  if (!res) return;
   if (res.ok) {
     S.staticIpDraft._edited = false;
     H.renderSnapshot(await res.json());
@@ -1188,8 +1202,8 @@ export function renderWifiClientPane(wc) {
 
 export async function refreshWifiClientNow() {
   try {
-    const res = await fetch('/api/wifi/client/status');
-    if (res.ok) {
+    const res = await apiFetch('/api/wifi/client/status');
+    if (res && res.ok) {
       const wc = await res.json();
       if (S.latestSnap) S.latestSnap.wifi_client = wc;
       renderWifiClientPane(wc);
@@ -1612,8 +1626,8 @@ export function renderNicsPane(hw, link) {
 
 export async function refreshNicsNow() {
   try {
-    const res = await fetch('/api/nics/list');
-    if (res.ok) {
+    const res = await apiFetch('/api/nics/list');
+    if (res && res.ok) {
       const hw = await res.json();
       if (S.latestSnap) {
         S.latestSnap.hw_nics = hw;
@@ -1973,7 +1987,7 @@ export function toggleRawJson() {
   const d = document.getElementById('json-drawer');
   d.classList.toggle('hidden');
   if (!d.classList.contains('hidden') && S.latestSnap) {
-    d.textContent = JSON.stringify(S.latestSnap, null, 2);
+    d.textContent = formatRedactedJson(S.latestSnap);
   }
 }
 
@@ -1999,11 +2013,8 @@ export async function captureGoldenFromPort(rowId) {
 
 export async function clearGoldenBaselineNow() {
   try {
-    const res = await fetch('/api/audit/baseline', { method: 'DELETE' });
-    if (res.status === 401) {
-      H.openAuthPinModal('Session locked — enter PIN to continue');
-      return;
-    }
+    const res = await apiFetch('/api/audit/baseline', { method: 'DELETE' });
+    if (!res) return;
     if (res.ok) {
       const data = await res.json();
       if (data && data.link) H.renderSnapshot(data);

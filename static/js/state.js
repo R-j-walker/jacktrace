@@ -368,7 +368,7 @@ export function hasChanged(key, obj) {
 export function setQrSrc(imgEl, uri) {
   if (!imgEl || !uri) return;
   const safeUri = String(uri);
-  if (!safeUri.startsWith('data:image/')) return;
+  if (!/^data:image\/(svg\+xml|png);base64,[A-Za-z0-9+/=]+$/.test(safeUri)) return;
   if (imgEl.dataset.qr !== safeUri) {
     imgEl.dataset.qr = safeUri;
     imgEl.src = safeUri;
@@ -455,17 +455,38 @@ export function recordSpeedRunHistory(spd) {
   }
 }
 
+export function formatRedactedJson(obj) {
+  try {
+    const raw = JSON.stringify(obj, (k, v) => {
+      if (k === 'qr_svg_data_uri' && v) return '[omitted]';
+      if (typeof v === 'string' && v.includes('token=')) {
+        return v.replace(/([?&]token=)[^&\s"']+/gi, '$1***REDACTED***');
+      }
+      return v;
+    }, 2);
+    return raw;
+  } catch (_) {
+    return '';
+  }
+}
+
+export async function apiFetch(path, opts = {}) {
+  const res = await fetch(path, opts);
+  if (res.status === 401) {
+    H.openAuthPinModal('Session locked — enter PIN to continue');
+    return null;
+  }
+  return res;
+}
+
 export async function apiPost(path, body = {}) {
   try {
-    const res = await fetch(path, {
+    const res = await apiFetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     });
-    if (res.status === 401) {
-      H.openAuthPinModal('Session locked — enter PIN to continue');
-      return null;
-    }
+    if (!res) return null;
     if (res.ok) {
       const data = await res.json();
       if (data && data.link) H.renderSnapshot(data);

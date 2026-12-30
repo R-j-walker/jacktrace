@@ -6,7 +6,8 @@ set -euo pipefail
 #   sudo bash scripts/setup_pi.sh [eth0]
 
 IFACE="${1:-eth0}"
-APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSTALL_DIR="/opt/jacktrace"
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Please run as root: sudo bash scripts/setup_pi.sh"
@@ -18,9 +19,9 @@ if [[ ! "${IFACE}" =~ ^[a-zA-Z][a-zA-Z0-9_-]{1,14}$ ]]; then
   exit 1
 fi
 
-echo "==> [1/6] Installing Linux networking packages (lldpd, ethtool, arp-scan, ieee-data, iw, iperf3, traceroute, bluez, nmap, nftables)..."
+echo "==> [1/6] Installing Linux networking packages (lldpd, ethtool, arp-scan, ieee-data, iw, iperf3, traceroute, bluez, nmap, nftables, rsync)..."
 apt-get update -qq
-apt-get install -y lldpd ethtool iproute2 iputils-ping tcpdump arp-scan ieee-data iw iperf3 traceroute bluez nmap nftables python3-venv python3-pip
+apt-get install -y lldpd ethtool iproute2 iputils-ping tcpdump arp-scan ieee-data iw iperf3 traceroute bluez nmap nftables rsync python3-venv python3-pip
 
 echo "==> [2/6] Configuring lldpd to enable LLDP, LLDP-MED, Cisco CDP, EDP, FDP & SONMP..."
 cat >/etc/default/lldpd <<'EOF'
@@ -38,22 +39,46 @@ EOF
 systemctl enable lldpd
 systemctl restart lldpd
 
-echo "==> [3/6] Ensuring IP forwarding is off, preventing dual-NIC ARP flux, & avoiding eth0 boot stalls..."
+echo "==> [3/6] Ensuring IP forwarding is off, preventing dual-NIC ARP flux, installing nftables firewall, & avoiding eth0 boot stalls..."
 sysctl -w net.ipv4.ip_forward=0 >/dev/null || true
 cat >/etc/sysctl.d/99-jacktrace-arp.conf <<'EOF'
 # Prevent Linux ARP flux when wired and Wi-Fi interfaces share an L2 subnet & harden L3
 net.ipv4.ip_forward = 0
 net.ipv6.conf.all.forwarding = 0
+net.ipv6.conf.default.forwarding = 0
 net.ipv4.conf.all.arp_ignore = 1
 net.ipv4.conf.default.arp_ignore = 1
 net.ipv4.conf.all.arp_announce = 2
 net.ipv4.conf.default.arp_announce = 2
 net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
 net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
 net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
 EOF
 sysctl -p /etc/sysctl.d/99-jacktrace-arp.conf >/dev/null || true
+
+cat >/etc/nftables.conf <<'EOF'
+#!/usr/sbin/nft -f
+# Default JackTrace firewall: block inbound Web UI (8080) on wired Ethernet/USB/bridge test ports.
+# Users can opt in via System -> Remote UI ("Wired Web UI") or NETTESTER_ALLOW_WIRED_UI=1.
+add table inet jacktrace_fw
+flush table inet jacktrace_fw
+table inet jacktrace_fw {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        iifname { "eth*", "en*", "usb*", "br0" } ct state established,related accept
+        iifname { "eth*", "en*", "usb*", "br0" } tcp dport 8080 drop
+    }
+}
+EOF
+systemctl enable --now nftables.service || true
+
 systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
 
@@ -82,7 +107,7 @@ if ! command -v tailcat >/dev/null 2>&1; then
   if [[ -n "${TC_ARCH}" && -n "${TC_SHA256}" ]]; then
     TC_URL="https://github.com/tailscale/tailcat/releases/download/v${TAILCAT_VERSION}/tailcat_${TAILCAT_VERSION}_linux_${TC_ARCH}.tar.gz"
     TMP_TC="$(mktemp -d)"
-    if curl -fsSL --max-time 30 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz"; then
+    if curl -fsSL --proto '=https' --tlsv1.2 --max-time 30 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz"; then
       if echo "${TC_SHA256}  ${TMP_TC}/tailcat.tgz" | sha256sum -c -; then
         tar --no-same-owner --no-same-permissions -xzf "${TMP_TC}/tailcat.tgz" -C "${TMP_TC}"
         TC_BIN="$(find "${TMP_TC}" -type f -name tailcat | head -n1 || true)"
@@ -100,12 +125,39 @@ if ! command -v tailcat >/dev/null 2>&1; then
   fi
 fi
 
-echo "==> [5/6] Updating Python virtual environment in ${APP_DIR}/.venv..."
-python3 -m venv "${APP_DIR}/.venv"
-"${APP_DIR}/.venv/bin/pip" install --no-cache-dir -r "${APP_DIR}/requirements.txt" -q
+echo "==> [5/6] Syncing JackTrace to ${INSTALL_DIR} (root:root) and updating Python venv..."
+mkdir -p "${INSTALL_DIR}" "${INSTALL_DIR}/data"
+if [[ "$(realpath "${SRC_DIR}")" != "$(realpath "${INSTALL_DIR}")" ]]; then
+  rsync -a --delete --no-owner --no-group \
+    --exclude='__pycache__' \
+    --exclude='*.pyc' \
+    --exclude='.pytest_cache' \
+    --exclude='data' \
+    --exclude='.venv' \
+    --exclude='.git' \
+    --exclude='*.pcap' \
+    "${SRC_DIR}/app" \
+    "${SRC_DIR}/static" \
+    "${SRC_DIR}/branding" \
+    "${SRC_DIR}/scripts" \
+    "${SRC_DIR}/systemd" \
+    "${SRC_DIR}/requirements.txt" \
+    "${SRC_DIR}/LICENSE" \
+    "${SRC_DIR}/pyproject.toml" \
+    "${INSTALL_DIR}/"
+  if [[ -d "${SRC_DIR}/data" ]] && [[ -z "$(ls -A "${INSTALL_DIR}/data" 2>/dev/null || true)" ]] && [[ -n "$(ls -A "${SRC_DIR}/data" 2>/dev/null || true)" ]]; then
+    cp -r --no-preserve=ownership "${SRC_DIR}/data/." "${INSTALL_DIR}/data/"
+  fi
+fi
+chmod +x "${INSTALL_DIR}/scripts/"*.sh
+chown -R root:root "${INSTALL_DIR}"
+chmod 0700 "${INSTALL_DIR}/data"
+
+python3 -m venv "${INSTALL_DIR}/.venv"
+"${INSTALL_DIR}/.venv/bin/pip" install --no-cache-dir -r "${INSTALL_DIR}/requirements.txt" -q
 
 echo "==> [6/6] Updating and restarting pi-nettester systemd service on port 8080..."
-python3 - "${APP_DIR}/systemd/pi-nettester.service" "/etc/systemd/system/pi-nettester.service" "${APP_DIR}" "${IFACE}" <<'PY'
+python3 - "${INSTALL_DIR}/systemd/pi-nettester.service" "/etc/systemd/system/pi-nettester.service" "${INSTALL_DIR}" "${IFACE}" <<'PY'
 import pathlib, sys
 src, dst, app_dir, iface = sys.argv[1:5]
 txt = pathlib.Path(src).read_text(encoding="utf-8")

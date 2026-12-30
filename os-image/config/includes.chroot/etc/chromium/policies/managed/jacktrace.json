@@ -1,5 +1,10 @@
 {
   "DeveloperToolsAvailability": 2,
   "DownloadRestrictions": 3,
-  "URLBlocklist": ["file://*"]
+  "URLBlocklist": ["*"],
+  "URLAllowlist": ["http://127.0.0.1:8080", "http://localhost:8080", "about:blank"],
+  "AllowFileSelectionDialogs": false,
+  "PrintingEnabled": false,
+  "ExtensionInstallBlocklist": ["*"],
+  "IncognitoModeAvailability": 1
 }

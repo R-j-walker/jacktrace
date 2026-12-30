@@ -33,15 +33,19 @@ def find_tailcat_binary() -> Optional[str]:
 
 
 def find_ssh_authorized_keys_with_owner() -> Optional[Tuple[str, Optional[int], Optional[int]]]:
-    """Locate a safe, non-symlink, non-group/world-writable authorized_keys file and its (uid, gid)."""
-    candidates = [
-        Path("/etc/jacktrace/tailcat_authorized_keys"),
-        Path("/root/.ssh/authorized_keys"),
-        Path.home() / ".ssh" / "authorized_keys",
-    ]
+    """Locate a safe, non-symlink, non-group/world-writable authorized_keys file and its (uid, gid).
+
+    Prefers non-root user key files over root-owned locations so SSH drops privileges by default.
+    """
+    candidates = []
     home_root = Path("/home")
     if home_root.is_dir():
         candidates.extend(sorted(home_root.glob("*/.ssh/authorized_keys")))
+    candidates.extend([
+        Path("/etc/jacktrace/tailcat_authorized_keys"),
+        Path("/root/.ssh/authorized_keys"),
+        Path.home() / ".ssh" / "authorized_keys",
+    ])
 
     seen = set()
     for cand in candidates:
@@ -222,10 +226,22 @@ class TailcatManager:
                     raise RuntimeError(msg)
                 ak_path, ak_uid, ak_gid = ak_info
                 drop_kwargs = {}
-                if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0 and ak_uid is not None and ak_uid != 0:
-                    drop_kwargs["user"] = ak_uid
-                    if ak_gid is not None:
-                        drop_kwargs["group"] = ak_gid
+                if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0:
+                    allow_root_ssh = os.getenv("NETTESTER_ALLOW_ROOT_SSH", "").strip().lower() in ("1", "true", "yes")
+                    if ak_uid is None or ak_uid == 0:
+                        if not allow_root_ssh:
+                            msg = (
+                                "Refusing Tailcat SSH with root-owned authorized_keys "
+                                "(use a non-root user's ~/.ssh/authorized_keys or set NETTESTER_ALLOW_ROOT_SSH=1)"
+                            )
+                            self.state.status = "Non-Root Key Required"
+                            self.state.error = msg
+                            self._notify()
+                            raise RuntimeError(msg)
+                    else:
+                        drop_kwargs["user"] = ak_uid
+                        if ak_gid is not None:
+                            drop_kwargs["group"] = ak_gid
                 self._tailcat_proc = await asyncio.create_subprocess_exec(
                     bin_path,
                     "serve",

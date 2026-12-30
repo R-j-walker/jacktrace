@@ -12,8 +12,9 @@ export PATH="/usr/local/sbin:/usr/sbin:/sbin:${PATH}"
 #   sudo bash scripts/setup_x86.sh --profile gpd-pocket3 --mode desktop
 #   sudo bash scripts/setup_x86.sh --profile gpd-pocket3 --mode kiosk
 
-APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KIOSK_USER="${SUDO_USER:-}"
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSTALL_DIR="/opt/jacktrace"
+KIOSK_USER="jacktrace-kiosk"
 IFACE=""
 MODE="desktop"
 PROFILE="generic"
@@ -100,7 +101,7 @@ echo "==> [1/6] Installing Linux networking packages (iface=${IFACE}, wifi=${WIF
 apt-get update -qq
 apt-get install -y \
   lldpd ethtool iproute2 iputils-ping tcpdump arp-scan ieee-data iw \
-  iperf3 traceroute bluez nmap nftables network-manager python3-venv python3-pip curl
+  iperf3 traceroute bluez nmap nftables network-manager rsync python3-venv python3-pip curl
 
 if apt-cache show firmware-iwlwifi >/dev/null 2>&1; then
   apt-get install -y firmware-iwlwifi || true
@@ -121,22 +122,46 @@ EOF
 systemctl enable lldpd
 systemctl restart lldpd
 
-echo "==> [3/6] Enforcing ip_forward=0, anti-ARP-flux sysctls, NetworkManager wired management & fast boot..."
+echo "==> [3/6] Enforcing ip_forward=0, anti-ARP-flux sysctls, nftables firewall, NetworkManager wired management & fast boot..."
 sysctl -w net.ipv4.ip_forward=0 >/dev/null || true
 cat >/etc/sysctl.d/99-jacktrace-arp.conf <<'EOF'
 # Prevent Linux ARP flux when wired and Wi-Fi interfaces share an L2 subnet & harden L3
 net.ipv4.ip_forward = 0
 net.ipv6.conf.all.forwarding = 0
+net.ipv6.conf.default.forwarding = 0
 net.ipv4.conf.all.arp_ignore = 1
 net.ipv4.conf.default.arp_ignore = 1
 net.ipv4.conf.all.arp_announce = 2
 net.ipv4.conf.default.arp_announce = 2
 net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
 net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
 net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
 EOF
 sysctl -p /etc/sysctl.d/99-jacktrace-arp.conf >/dev/null || true
+
+cat >/etc/nftables.conf <<'EOF'
+#!/usr/sbin/nft -f
+# Default JackTrace firewall: block inbound Web UI (8080) on wired Ethernet/USB/bridge test ports.
+# Users can opt in via System -> Remote UI ("Wired Web UI") or NETTESTER_ALLOW_WIRED_UI=1.
+add table inet jacktrace_fw
+flush table inet jacktrace_fw
+table inet jacktrace_fw {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        iifname { "eth*", "en*", "usb*", "br0" } ct state established,related accept
+        iifname { "eth*", "en*", "usb*", "br0" } tcp dport 8080 drop
+    }
+}
+EOF
+systemctl enable --now nftables.service || true
+
 mkdir -p /etc/NetworkManager/conf.d
 cat >/etc/NetworkManager/conf.d/99-jacktrace-managed.conf <<'EOF'
 [ifupdown]
@@ -167,7 +192,7 @@ if ! command -v tailcat >/dev/null 2>&1; then
   if [[ -n "${TC_ARCH}" && -n "${TC_SHA256}" ]]; then
     TC_URL="https://github.com/tailscale/tailcat/releases/download/v${TAILCAT_VERSION}/tailcat_${TAILCAT_VERSION}_linux_${TC_ARCH}.tar.gz"
     TMP_TC="$(mktemp -d)"
-    if curl -fsSL --max-time 30 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz"; then
+    if curl -fsSL --proto '=https' --tlsv1.2 --max-time 30 "${TC_URL}" -o "${TMP_TC}/tailcat.tgz"; then
       if echo "${TC_SHA256}  ${TMP_TC}/tailcat.tgz" | sha256sum -c -; then
         tar --no-same-owner --no-same-permissions -xzf "${TMP_TC}/tailcat.tgz" -C "${TMP_TC}"
         TC_BIN="$(find "${TMP_TC}" -type f -name tailcat | head -n1 || true)"
@@ -185,11 +210,38 @@ if ! command -v tailcat >/dev/null 2>&1; then
   fi
 fi
 
-echo "==> [5/6] Setting up Python virtual environment & pi-nettester.service..."
-python3 -m venv "${APP_DIR}/.venv"
-"${APP_DIR}/.venv/bin/pip" install --no-cache-dir -r "${APP_DIR}/requirements.txt" -q
+echo "==> [5/6] Syncing JackTrace to ${INSTALL_DIR} (root:root) & configuring pi-nettester.service..."
+mkdir -p "${INSTALL_DIR}" "${INSTALL_DIR}/data"
+if [[ "$(realpath "${SRC_DIR}")" != "$(realpath "${INSTALL_DIR}")" ]]; then
+  rsync -a --delete --no-owner --no-group \
+    --exclude='__pycache__' \
+    --exclude='*.pyc' \
+    --exclude='.pytest_cache' \
+    --exclude='data' \
+    --exclude='.venv' \
+    --exclude='.git' \
+    --exclude='*.pcap' \
+    "${SRC_DIR}/app" \
+    "${SRC_DIR}/static" \
+    "${SRC_DIR}/branding" \
+    "${SRC_DIR}/scripts" \
+    "${SRC_DIR}/systemd" \
+    "${SRC_DIR}/requirements.txt" \
+    "${SRC_DIR}/LICENSE" \
+    "${SRC_DIR}/pyproject.toml" \
+    "${INSTALL_DIR}/"
+  if [[ -d "${SRC_DIR}/data" ]] && [[ -z "$(ls -A "${INSTALL_DIR}/data" 2>/dev/null || true)" ]] && [[ -n "$(ls -A "${SRC_DIR}/data" 2>/dev/null || true)" ]]; then
+    cp -r --no-preserve=ownership "${SRC_DIR}/data/." "${INSTALL_DIR}/data/"
+  fi
+fi
+chmod +x "${INSTALL_DIR}/scripts/"*.sh
+chown -R root:root "${INSTALL_DIR}"
+chmod 0700 "${INSTALL_DIR}/data"
 
-python3 - "${APP_DIR}/systemd/pi-nettester.service" "/etc/systemd/system/pi-nettester.service" "${APP_DIR}" "${IFACE}" <<'PY'
+python3 -m venv "${INSTALL_DIR}/.venv"
+"${INSTALL_DIR}/.venv/bin/pip" install --no-cache-dir -r "${INSTALL_DIR}/requirements.txt" -q
+
+python3 - "${INSTALL_DIR}/systemd/pi-nettester.service" "/etc/systemd/system/pi-nettester.service" "${INSTALL_DIR}" "${IFACE}" <<'PY'
 import pathlib, sys
 src, dst, app_dir, iface = sys.argv[1:5]
 txt = pathlib.Path(src).read_text(encoding="utf-8")
@@ -260,9 +312,11 @@ Categories=Network;System;Utility;
 StartupNotify=true
 EOF
 else
-  if [[ -z "${KIOSK_USER}" || "${KIOSK_USER}" == "root" ]] || ! id -u "${KIOSK_USER}" >/dev/null 2>&1; then
-    echo "ERROR: Cannot determine non-root kiosk user; run via sudo from a non-root account." >&2
-    exit 1
+  if ! id -u "${KIOSK_USER}" >/dev/null 2>&1; then
+    useradd -m -s /usr/sbin/nologin -G video,render,input,tty "${KIOSK_USER}"
+    passwd -l "${KIOSK_USER}"
+  else
+    usermod -aG video,render,input,tty "${KIOSK_USER}" || true
   fi
   CHROME_PKG="chromium"
   if ! apt-cache show chromium >/dev/null 2>&1; then
@@ -274,9 +328,24 @@ else
     echo "ERROR: chromium binary not found after install" >&2
     exit 1
   fi
-  usermod -aG video,render,input,tty "${KIOSK_USER}" || true
   systemctl enable seatd || true
   systemctl start seatd || true
+
+  mkdir -p /etc/chromium/policies/managed
+  cat >/etc/chromium/policies/managed/jacktrace.json <<'EOF'
+{
+  "DeveloperToolsAvailability": 2,
+  "DownloadRestrictions": 3,
+  "URLBlocklist": ["*"],
+  "URLAllowlist": ["http://127.0.0.1:8080", "http://localhost:8080", "about:blank"],
+  "AllowFileSelectionDialogs": false,
+  "PrintingEnabled": false,
+  "ExtensionInstallBlocklist": ["*"],
+  "IncognitoModeAvailability": 1
+}
+EOF
+  chmod 0644 /etc/chromium/policies/managed/jacktrace.json
+  chown root:root /etc/chromium/policies/managed/jacktrace.json
 
   ROTATE_CMD=""
   if [[ "${PROFILE}" == "gpd-pocket3" ]]; then
@@ -320,9 +389,9 @@ EOF
   cat >/etc/systemd/system/jacktrace-kiosk.service <<EOF
 [Unit]
 Description=JackTrace Fullscreen Wayland Kiosk (Cage + Chromium)
-After=systemd-user-sessions.service pi-nettester.service seatd.service
-Wants=pi-nettester.service seatd.service
-Conflicts=getty@tty1.service
+After=systemd-user-sessions.service pi-nettester.service seatd.service jacktrace-splash-handoff.service
+Wants=pi-nettester.service seatd.service jacktrace-splash-handoff.service
+Conflicts=getty@tty1.service plymouth-quit.service
 
 [Service]
 User=${KIOSK_USER}
@@ -331,15 +400,25 @@ TTYPath=/dev/tty1
 StandardInput=tty-fail
 Environment="XDG_SESSION_TYPE=wayland"
 Environment="WLR_LIBINPUT_NO_DEVICES=1"
-ExecStart=/usr/bin/cage -s -- /usr/local/bin/jacktrace-kiosk-launch
+Environment="WLR_NO_HARDWARE_CURSORS=1"
+ExecStart=/usr/bin/env WLR_NO_HARDWARE_CURSORS=1 /usr/bin/cage -- /usr/local/bin/jacktrace-kiosk-launch
 Restart=always
 RestartSec=2
 NoNewPrivileges=true
+CapabilityBoundingSet=
 PrivateTmp=true
 ProtectSystem=full
 ProtectKernelTunables=true
 ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+LockPersonality=true
+InaccessiblePaths=/opt/jacktrace/data -/home/jacktrace
 
 [Install]
 WantedBy=graphical.target multi-user.target
