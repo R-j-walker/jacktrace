@@ -8,7 +8,7 @@
 
 ## 1. Download & Flash a Live USB
 
-1. Download **`jacktrace-os-amd64.iso`** (and optionally `jacktrace-os-amd64.iso.sha256` to verify the checksum) from the [`os-latest` GitHub Release](https://github.com/R-j-walker/jacktrace/releases/tag/os-latest).
+1. Download **`jacktrace-os-amd64.iso`** (and optionally `jacktrace-os-amd64.iso.sha256` to verify the checksum) from the [latest GitHub Release](https://github.com/R-j-walker/jacktrace/releases/latest).
 2. Write the ISO to a USB-C or USB-A drive using **Rufus** (choose **DD Image mode**), **BalenaEtcher**, or `dd` — or simply copy the `.iso` file onto a **Ventoy** multi-boot USB drive.
 3. Boot your machine from USB and choose from the GRUB menu:
    - **JackTrace OS Live (Auto-Detect x86_64):** Standard landscape boot for ThinkPad, Dell, HP, or generic x86_64 laptops and mini-PCs.
@@ -44,7 +44,7 @@ By default, the Live USB runs completely in RAM so every reboot starts fresh. If
 
 ### Option 1: Build Automatically via GitHub Actions
 1. Fork or open this repository on GitHub and go to **Actions → Build JackTrace OS Live ISO → Run workflow**.
-2. Keep `release_tag: os-latest` (or enter any release tag name).
+2. Enter an ISO-only release tag (for example, `os-v2.1.7`).
 3. Download **`jacktrace-os-amd64.iso`** and **`jacktrace-os-amd64.iso.sha256`** from the repository's **Releases** page.
 
 ### Option 2: Build Locally with Docker

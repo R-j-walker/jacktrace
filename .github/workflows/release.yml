@@ -274,7 +274,7 @@ jobs:
         run: |
           (cd dist && sha256sum -c jacktrace-os-amd64.iso.sha256)
 
-      - name: Attach Live ISO to draft versioned release (do not overwrite os-latest before review/signing)
+      - name: Attach Live ISO to draft versioned release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -287,4 +287,4 @@ jobs:
           gh release upload "${TAG}" \
             dist/jacktrace-os-amd64.iso \
             dist/jacktrace-os-amd64.iso.sha256
-          echo "Attached unsigned ISO to draft release ${TAG}. Promote os-latest manually after review/signing."
+          echo "Attached Live ISO to draft release ${TAG}. Sign and publish offline with scripts/sign_release.py."

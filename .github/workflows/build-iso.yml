@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub Release tag to create or update with the built ISO"
+        description: "Immutable ISO-only GitHub Release tag (e.g. os-v2.1.7)"
         required: true
-        default: "os-latest"
+        type: string
       prerelease:
         description: "Mark the GitHub Release as a pre-release"
         type: boolean
@@ -99,7 +99,7 @@ jobs:
             TAG="${INPUT_TAG}"
           fi
 
-          if [[ ! "${TAG}" =~ ^os-(latest|v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+          if [[ ! "${TAG}" =~ ^os-v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "ERROR: Invalid ISO release tag '${TAG}'" >&2
             exit 1
           fi
@@ -115,22 +115,14 @@ jobs:
           NOTES="Automated JackTrace OS Live ISO (Debian 13 Trixie amd64) built from commit ${GITHUB_SHA}."$'\n\n'"SHA-256:"$'\n'"\`\`\`"$'\n'"${SHA}"$'\n'"\`\`\`"
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            if [[ "${TAG}" != "os-latest" ]]; then
-              echo "ERROR: Release '${TAG}' already exists — refusing to overwrite immutable ISO release" >&2
-              exit 1
-            fi
-            gh release upload "${TAG}" \
-              dist/jacktrace-os-amd64.iso \
-              dist/jacktrace-os-amd64.iso.sha256 \
-              --clobber
-            gh release edit "${TAG}" --notes "${NOTES}"
-          else
-            gh release create "${TAG}" \
-              dist/jacktrace-os-amd64.iso \
-              dist/jacktrace-os-amd64.iso.sha256 \
-              --target "${GITHUB_SHA}" \
-              --title "JackTrace OS Live ISO (${TAG})" \
-              --notes "${NOTES}" \
-              ${DRAFT_FLAG} \
-              ${PRERELEASE_FLAG}
+            echo "ERROR: Release '${TAG}' already exists — refusing to overwrite immutable ISO release" >&2
+            exit 1
           fi
+          gh release create "${TAG}" \
+            dist/jacktrace-os-amd64.iso \
+            dist/jacktrace-os-amd64.iso.sha256 \
+            --target "${GITHUB_SHA}" \
+            --title "JackTrace OS Live ISO (${TAG})" \
+            --notes "${NOTES}" \
+            ${DRAFT_FLAG} \
+            ${PRERELEASE_FLAG}

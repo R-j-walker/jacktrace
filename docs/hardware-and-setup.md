@@ -79,7 +79,7 @@ JackTrace prints wall-drop labels and live port receipts over **Bluetooth Classi
 ### 1. Bootable Live USB (Any x86_64 Laptop or GPD Pocket 3)
 The fastest way to run JackTrace on a laptop or GPD Pocket 3 without changing your existing OS:
 
-1. Download **`jacktrace-os-amd64.iso`** from the [`os-latest` GitHub Release](https://github.com/R-j-walker/jacktrace/releases/tag/os-latest).
+1. Download **`jacktrace-os-amd64.iso`** from the [latest GitHub Release](https://github.com/R-j-walker/jacktrace/releases/latest).
 2. Write the ISO to a USB stick using **Rufus** (DD Image mode) or **BalenaEtcher**, or copy the `.iso` file onto a **Ventoy** USB drive.
 3. Boot from USB and choose:
    - **JackTrace OS Live (Auto-Detect x86_64)** for standard laptops and mini-PCs, or

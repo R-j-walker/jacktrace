@@ -629,3 +629,8 @@ def test_infra_frontend_and_ci_security_invariants():
     assert "timeout-minutes:" in rel_yml
     assert "sha256sum -c" in rel_yml
     assert "gh release upload \"os-latest\"" not in rel_yml
+
+    # build-iso.yml uses immutable os-v* tags only (no os-latest or --clobber)
+    iso_yml = (BASE_DIR / ".github" / "workflows" / "build-iso.yml").read_text(encoding="utf-8")
+    assert "os-latest" not in iso_yml
+    assert "--clobber" not in iso_yml

@@ -60,7 +60,7 @@ Open **`http://localhost:8080`** in your browser to explore the touchscreen simu
 
 ### Boot on a Laptop or GPD Pocket 3 (Live USB)
 
-1. Download **`jacktrace-os-amd64.iso`** from the [`os-latest` GitHub Release](https://github.com/R-j-walker/jacktrace/releases/tag/os-latest).
+1. Download **`jacktrace-os-amd64.iso`** from the [latest GitHub Release](https://github.com/R-j-walker/jacktrace/releases/latest).
 2. Flash it to a USB drive with **Rufus** (DD Image mode) or **BalenaEtcher**, or drop the ISO onto a **Ventoy** drive.
 3. Boot from USB and select **JackTrace OS Live** (or the dedicated **GPD Pocket 3** entry for upright screen & touch rotation).
 
