@@ -85,7 +85,8 @@ class IperfTargetsRequest(BaseModel):
 
 
 class WifiWalkRequest(BaseModel):
-    bssid: str = Field(max_length=32)
+    bssid: str = Field(default="", max_length=32)
+    mode: str = Field(default="bssid", max_length=16)
 
 
 class WifiConnectRequest(BaseModel):
@@ -226,6 +227,23 @@ class SerialSendRequest(BaseModel):
     append_cr: bool = False
 
 
+class SerialAutobaudRequest(BaseModel):
+    port: str = Field(max_length=128)
+
+
+class SerialBackupConfigRequest(BaseModel):
+    vendor: str = Field(default="auto", max_length=16)
+
+
+class SerialMacroItem(BaseModel):
+    label: str = Field(max_length=24)
+    command: str = Field(max_length=160)
+
+
+class SerialMacrosRequest(BaseModel):
+    macros: List[SerialMacroItem] = Field(default_factory=list, max_length=12)
+
+
 class TailcatStartRequest(BaseModel):
     mode: str = Field(default="web_ui", max_length=24)
     iface: Optional[str] = Field(default=None, max_length=16)
@@ -269,3 +287,69 @@ class UpdateConfigRequest(BaseModel):
 
 class UpdateInstallRequest(BaseModel):
     allow_ephemeral_live: bool = False
+
+
+class SlaConfigRequest(BaseModel):
+    interval_sec: Optional[int] = Field(default=None, ge=60, le=3600)
+    ping_target: Optional[str] = Field(default=None, max_length=255)
+    dns_query: Optional[str] = Field(default=None, max_length=255)
+    http_url: Optional[str] = Field(default=None, max_length=512)
+    webhook_url: Optional[str] = Field(default=None, max_length=512)
+    webhook_token: Optional[str] = Field(default=None, max_length=256)
+    webhook_enabled: Optional[bool] = None
+    prometheus_enabled: Optional[bool] = None
+    latency_warn_ms: Optional[float] = Field(default=None, ge=10.0, le=5000.0)
+    tls_warn_days: Optional[int] = Field(default=None, ge=1, le=365)
+
+
+class VoipRunRequest(BaseModel):
+    target: str = Field(default="1.1.1.1", max_length=255)
+    sip_target: str = Field(default="", max_length=255)
+    packet_count: int = Field(default=50, ge=5, le=200)
+    interval_ms: int = Field(default=20, ge=10, le=200)
+
+
+class VoipResponderRequest(BaseModel):
+    enable: bool
+
+
+class FloorplanUploadRequest(BaseModel):
+    image_b64: str = Field(max_length=7_000_000)
+    filename: str = Field(default="floorplan.png", max_length=128)
+
+
+class FloorplanPinRequest(BaseModel):
+    drop_label: str = Field(max_length=48)
+    x_pct: float = Field(ge=0.0, le=100.0)
+    y_pct: float = Field(ge=0.0, le=100.0)
+    note: str = Field(default="", max_length=160)
+
+
+class FloorplanWifiPointRequest(BaseModel):
+    x_pct: float = Field(ge=0.0, le=100.0)
+    y_pct: float = Field(ge=0.0, le=100.0)
+    rssi_dbm: int = Field(ge=-110, le=-10)
+    ssid: str = Field(default="", max_length=64)
+    bssid: str = Field(default="", max_length=32)
+    channel: Optional[int] = Field(default=None, ge=1, le=233)
+
+
+class StagingDhcpRequest(BaseModel):
+    enable: bool
+    pool_start: str = Field(default="198.18.0.100", max_length=32)
+    pool_end: str = Field(default="198.18.0.200", max_length=32)
+    option_43: str = Field(default="", max_length=256)
+    option_66: str = Field(default="", max_length=128)
+    option_150: str = Field(default="", max_length=64)
+    boot_file: str = Field(default="", max_length=128)
+    session_name: str = Field(default="Default Bench", max_length=64)
+
+
+class StagingCaptureRequest(BaseModel):
+    asset_tag: str = Field(default="", max_length=48)
+    notes: str = Field(default="", max_length=160)
+
+
+class StagingDeviceNotesRequest(BaseModel):
+    asset_tag: str = Field(default="", max_length=48)
+    notes: str = Field(default="", max_length=160)

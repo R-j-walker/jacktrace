@@ -35,12 +35,24 @@ class SfpDomState(BaseModel):
     present: bool = False
     vendor: str = "—"
     part_number: str = "—"
+    serial_number: str = "—"
     transceiver_type: str = "—"
+    connector_type: str = "—"
+    reach_summary: str = "—"
     wavelength_nm: Optional[float] = None
     temp_c: Optional[float] = None
     voltage_v: Optional[float] = None
+    bias_ma: Optional[float] = None
     tx_power_dbm: Optional[float] = None
     rx_power_dbm: Optional[float] = None
+    tx_high_alarm_dbm: Optional[float] = None
+    tx_low_alarm_dbm: Optional[float] = None
+    rx_high_alarm_dbm: Optional[float] = None
+    rx_low_warn_dbm: Optional[float] = None
+    rx_low_alarm_dbm: Optional[float] = None
+    rx_margin_warn_db: Optional[float] = None
+    rx_margin_alarm_db: Optional[float] = None
+    attenuation_db: Optional[float] = None
     status: str = "N/A"  # "OK" | "WARN" | "ALARM" | "N/A"
 
 
@@ -354,6 +366,8 @@ class SavedWallPort(BaseModel):
     notes: str = ""
     baseline_drift: str = ""
     dns_server: str = ""
+    throughput_summary: str = ""
+    l3_extras: str = ""
 
 
 class GoldenBaseline(BaseModel):
@@ -752,6 +766,9 @@ class WifiNetwork(BaseModel):
     security: str = "Open"
     wifi_gen: str = "Wi-Fi 4"
     associated: bool = False
+    station_count: Optional[int] = None
+    channel_util_pct: Optional[int] = None
+    roam_caps: List[str] = Field(default_factory=list)
 
 
 class WifiWalkSample(BaseModel):
@@ -760,10 +777,24 @@ class WifiWalkSample(BaseModel):
     signal_dbm: Optional[int] = None
     rx_mbps: Optional[float] = None
     tx_mbps: Optional[float] = None
+    bssid: str = ""
+    channel: Optional[int] = None
+
+
+class WifiRoamEvent(BaseModel):
+    ts: str
+    from_bssid: str
+    to_bssid: str
+    from_channel: Optional[int] = None
+    to_channel: Optional[int] = None
+    from_dbm: Optional[int] = None
+    to_dbm: Optional[int] = None
+    gap_ms: int = 0
 
 
 class WifiWalkState(BaseModel):
     running: bool = False
+    mode: str = "bssid"  # "bssid" | "roam"
     bssid: str = "—"
     ssid: str = "—"
     band: str = "—"
@@ -775,6 +806,8 @@ class WifiWalkState(BaseModel):
     avg_dbm: Optional[float] = None
     rx_mbps: Optional[float] = None
     tx_mbps: Optional[float] = None
+    roam_count: int = 0
+    roam_events: List[WifiRoamEvent] = Field(default_factory=list)
     samples: List[WifiWalkSample] = Field(default_factory=list)
 
 
@@ -857,6 +890,16 @@ class VlanProbeState(BaseModel):
     error: str = ""
 
 
+class SnmpPortEntry(BaseModel):
+    if_index: int
+    port_number: Optional[int] = None
+    if_name: str = "—"
+    if_alias: str = ""
+    oper_up: bool = False
+    admin_down: bool = False
+    speed_mbps: Optional[int] = None
+
+
 class SnmpSwitchState(BaseModel):
     running: bool = False
     version: str = "v2c"  # "v2c" | "v3"
@@ -875,11 +918,16 @@ class SnmpSwitchState(BaseModel):
     uptime_str: str = "—"
     matched_port: str = "—"
     matched_if_name: str = "—"
+    matched_if_alias: str = ""
+    matched_port_macs: List[str] = Field(default_factory=list)
     if_names: List[str] = Field(default_factory=list)
     if_in_errors: Optional[int] = None
     if_out_errors: Optional[int] = None
     poe_budget_w: Optional[float] = None
     poe_draw_w: Optional[float] = None
+    ports_up_count: int = 0
+    ports_total_count: int = 0
+    ports: List[SnmpPortEntry] = Field(default_factory=list)
     walk_method: str = "GETBULK"
     error: str = ""
 
@@ -1075,6 +1123,18 @@ class SerialPortInfo(BaseModel):
     is_usb: bool = False
 
 
+class SerialMacro(BaseModel):
+    label: str
+    command: str
+
+
+class SerialConfigBackupInfo(BaseModel):
+    filename: str
+    created_at: str = ""
+    size_bytes: int = 0
+    lines: int = 0
+
+
 class SerialConsoleState(BaseModel):
     available: bool = True
     connected: bool = False
@@ -1086,6 +1146,11 @@ class SerialConsoleState(BaseModel):
     error: str = ""
     ports: List[SerialPortInfo] = Field(default_factory=list)
     recent_output: str = ""
+    autobaud_running: bool = False
+    backup_running: bool = False
+    last_backup_file: str = ""
+    backups: List[SerialConfigBackupInfo] = Field(default_factory=list)
+    macros: List[SerialMacro] = Field(default_factory=list)
 
 
 class UpdateState(BaseModel):
@@ -1115,6 +1180,168 @@ class UpdateState(BaseModel):
     asset_size_bytes: int = 0
     rollback_available: bool = False
     rollback_version: str = ""
+
+
+# ==========================================
+# PRO USE CASES: SLA, VOIP/QOS, FLOORPLAN, STAGING
+# ==========================================
+
+
+class SlaSample(BaseModel):
+    ts: str
+    up: bool = True
+    ping_ms: Optional[float] = None
+    dns_ms: Optional[float] = None
+    http_status: Optional[int] = None
+    http_ms: Optional[float] = None
+    tls_days_left: Optional[int] = None
+    wan_down_mbps: Optional[float] = None
+    detail: str = ""
+
+
+class SlaAlertEvent(BaseModel):
+    ts: str
+    kind: str  # "OUTAGE_START" | "OUTAGE_RECOVERED" | "HIGH_LATENCY" | "TLS_EXPIRING"
+    severity: str = "WARN"  # "INFO" | "WARN" | "FAIL"
+    message: str = ""
+    webhook_ok: Optional[bool] = None
+
+
+class SlaProbeState(BaseModel):
+    running: bool = False
+    interval_sec: int = 300
+    ping_target: str = "1.1.1.1"
+    dns_query: str = "cloudflare.com"
+    http_url: str = "https://1.1.1.1"
+    webhook_url: str = ""
+    has_webhook_token: bool = False
+    webhook_enabled: bool = False
+    prometheus_enabled: bool = False
+    latency_warn_ms: float = 150.0
+    tls_warn_days: int = 21
+    started_at: Optional[str] = None
+    last_check_at: Optional[str] = None
+    samples_total: int = 0
+    uptime_24h_pct: Optional[float] = None
+    uptime_7d_pct: Optional[float] = None
+    avg_ping_ms: Optional[float] = None
+    p95_ping_ms: Optional[float] = None
+    outages_24h: int = 0
+    last_http_status: Optional[int] = None
+    tls_days_left: Optional[int] = None
+    current_up: Optional[bool] = None
+    status: str = "Idle"
+    recent_samples: List[SlaSample] = Field(default_factory=list)
+    alerts: List[SlaAlertEvent] = Field(default_factory=list)
+
+
+class DscpProbeResult(BaseModel):
+    name: str
+    dscp_value: int
+    sent_tos: int
+    echoed_dscp: Optional[int] = None
+    status: str = "UNVERIFIED"  # "PRESERVED" | "BLEACHED" | "REMARKED" | "UNVERIFIED" | "FAILED"
+    detail: str = ""
+
+
+class SipAlgResult(BaseModel):
+    tested: bool = False
+    target: str = "—"
+    port: int = 5060
+    reachable: bool = False
+    rtt_ms: Optional[float] = None
+    alg_detected: Optional[bool] = None
+    detail: str = "Not tested"
+
+
+class VoipQosState(BaseModel):
+    running: bool = False
+    responder_running: bool = False
+    responder_port: int = 5064
+    target: str = "—"
+    sip_target: str = "—"
+    packet_count: int = 50
+    interval_ms: int = 20
+    completed_at: Optional[str] = None
+    mode: str = "idle"  # "idle" | "udp_echo" | "icmp_fallback" | "demo"
+    sent: int = 0
+    received: int = 0
+    loss_percent: float = 0.0
+    out_of_order_count: int = 0
+    avg_rtt_ms: Optional[float] = None
+    jitter_ms: Optional[float] = None
+    max_jitter_ms: Optional[float] = None
+    r_factor: Optional[float] = None
+    mos_score: Optional[float] = None
+    grade: str = "—"  # "EXCELLENT" | "GOOD" | "FAIR" | "POOR" | "—"
+    dscp_results: List[DscpProbeResult] = Field(default_factory=list)
+    sip_alg: SipAlgResult = Field(default_factory=SipAlgResult)
+    status: str = "Ready"
+    error: str = ""
+
+
+class FloorplanPin(BaseModel):
+    id: int
+    job_name: str
+    drop_label: str
+    x_pct: float
+    y_pct: float
+    note: str = ""
+
+
+class FloorplanWifiPoint(BaseModel):
+    id: int
+    job_name: str
+    x_pct: float
+    y_pct: float
+    rssi_dbm: int
+    ssid: str = ""
+    bssid: str = ""
+    channel: Optional[int] = None
+
+
+class FloorplanState(BaseModel):
+    job_name: str = ""
+    has_image: bool = False
+    image_width: int = 0
+    image_height: int = 0
+    updated_at: Optional[str] = None
+    image_url: str = ""
+    pins: List[FloorplanPin] = Field(default_factory=list)
+    wifi_points: List[FloorplanWifiPoint] = Field(default_factory=list)
+
+
+class StagedDevice(BaseModel):
+    id: int
+    session_name: str = "Default Bench"
+    staged_at: str
+    mac: str
+    vendor: str = "Unknown"
+    assigned_ip: str = "—"
+    hostname: str = "—"
+    vendor_class: str = ""
+    lldp_info: str = "—"
+    poe_summary: str = "—"
+    open_ports: List[int] = Field(default_factory=list)
+    asset_tag: str = ""
+    notes: str = ""
+    printed: bool = False
+
+
+class BenchStagingState(BaseModel):
+    dhcp_running: bool = False
+    dhcp_iface: str = ""
+    pool_start: str = "198.18.0.100"
+    pool_end: str = "198.18.0.200"
+    option_43: str = ""
+    option_66: str = ""
+    option_150: str = ""
+    boot_file: str = ""
+    session_name: str = "Default Bench"
+    total_staged: int = 0
+    status: str = "Idle"
+    error: str = ""
+    devices: List[StagedDevice] = Field(default_factory=list)
 
 
 class TesterSnapshot(BaseModel):
@@ -1155,3 +1382,7 @@ class TesterSnapshot(BaseModel):
     burnin: BurnInState = Field(default_factory=BurnInState)
     services: ServiceBrowserState = Field(default_factory=ServiceBrowserState)
     update: UpdateState = Field(default_factory=UpdateState)
+    sla: SlaProbeState = Field(default_factory=SlaProbeState)
+    voip: VoipQosState = Field(default_factory=VoipQosState)
+    floorplan: FloorplanState = Field(default_factory=FloorplanState)
+    staging: BenchStagingState = Field(default_factory=BenchStagingState)

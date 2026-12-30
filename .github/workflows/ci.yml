@@ -27,8 +27,23 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
 
+      - name: Set up Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
+
+      - name: Lint Python bug classes (ruff)
+        run: ruff check app tests
+
+      - name: Check frontend JavaScript syntax
+        run: |
+          node --check static/mobile.js
+          for f in static/app.js static/js/*.js; do
+            node --input-type=module --check < "$f"
+          done
 
       - name: Run pytest suite
         run: pytest -q

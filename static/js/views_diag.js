@@ -17,8 +17,8 @@ import {
   WIFI_PALETTE,
   signalColor,
   signalQualityLabel,
-} from './state.js?v=6.6';
-import { openTouchKeyboard } from './keyboard.js?v=6.6';
+} from './state.js?v=6.9';
+import { openTouchKeyboard } from './keyboard.js?v=6.9';
 
 export function resolvedGateway(s) {
   if (s && s.l3 && s.l3.gateway_ip && s.l3.gateway_ip !== '—') return s.l3.gateway_ip;
@@ -929,8 +929,6 @@ export function renderSecurityView(sec, scanCount) {
   document.getElementById('btn-sec-probe-title').textContent = sec.probing
     ? 'LISTENING...'
     : 'PROBE DHCP';
-  const secHostsSub = document.getElementById('sec-hosts-sub');
-  if (secHostsSub) secHostsSub.textContent = `Inspect ${scanCount} Discovered Hosts`;
 
   if (S.secTab === 'grade') {
     const mDiv = document.getElementById('sec-metrics');
@@ -1144,6 +1142,20 @@ export function renderSnmpPane(s) {
     ? `${sn.matched_if_name} (${sn.matched_port})`
     : (sn.matched_port || '—');
   document.getElementById('snmp-port').textContent = portLabel;
+  const aliasEl = document.getElementById('snmp-alias');
+  if (aliasEl) aliasEl.textContent = sn.matched_if_alias || '—';
+  const portCntEl = document.getElementById('snmp-port-counts');
+  if (portCntEl) {
+    const names = sn.if_names || [];
+    portCntEl.textContent = sn.ports_total_count
+      ? `${sn.ports_up_count || 0}/${sn.ports_total_count} UP (${names.length} ifName)`
+      : (names.length ? `${names.length} ports (${names.slice(0, 4).join(', ')})` : '—');
+  }
+  const macsEl = document.getElementById('snmp-port-macs');
+  if (macsEl) {
+    const macs = sn.matched_port_macs || [];
+    macsEl.textContent = macs.length ? `${macs.length}: ${macs.slice(0, 2).join(', ')}${macs.length > 2 ? '…' : ''}` : '—';
+  }
   const ifNamesEl = document.getElementById('snmp-ifnames');
   if (ifNamesEl) {
     const names = sn.if_names || [];
@@ -1160,8 +1172,8 @@ export function renderSnmpPane(s) {
 
 // Diagnostics Actions
 export function setDiagTab(tab) {
-  S.diagTab = ['ping', 'trace', 'speed', 'iperf', 'burnin', 'dns'].includes(tab) ? tab : 'ping';
-  ['ping', 'trace', 'speed', 'iperf', 'burnin', 'dns'].forEach(t => {
+  S.diagTab = ['ping', 'trace', 'speed', 'iperf', 'burnin', 'dns', 'sla', 'voip'].includes(tab) ? tab : 'ping';
+  ['ping', 'trace', 'speed', 'iperf', 'burnin', 'dns', 'sla', 'voip'].forEach(t => {
     const b = document.getElementById('dtab-' + t);
     const p = document.getElementById('diag-pane-' + t);
     if (b) b.classList.toggle('active', t === S.diagTab);
@@ -1914,6 +1926,11 @@ export function walkConnectedWifi() {
   if (target) walkWifiAp(target);
 }
 
+export function startRoamWalk() {
+  setWifiTab('walk');
+  apiPost('/api/wifi/walk/start', { bssid: '', mode: 'roam' });
+}
+
 export function toggleWifiWalk() {
   const wf = (S.latestSnap && S.latestSnap.wifi) || {};
   const walk = wf.walk || {};
@@ -1921,10 +1938,14 @@ export function toggleWifiWalk() {
     apiPost('/api/wifi/walk/stop', {});
     return;
   }
+  if (walk.mode === 'roam') {
+    apiPost('/api/wifi/walk/start', { bssid: '', mode: 'roam' });
+    return;
+  }
   const bssid = S.selectedWalkBssid || (walk.bssid && walk.bssid !== '—' ? walk.bssid : '') ||
     (wf.connected_bssid && wf.connected_bssid !== '—' ? wf.connected_bssid : '') ||
     (wf.networks && wf.networks.length ? wf.networks[0].bssid : '');
-  if (bssid) apiPost('/api/wifi/walk/start', { bssid });
+  if (bssid) apiPost('/api/wifi/walk/start', { bssid, mode: 'bssid' });
 }
 
 export function joinSurveyWifiIdx(idx) {
@@ -2035,6 +2056,23 @@ export function renderWifiView(wf) {
       const joinBtn = (!n.associated && n.ssid && n.ssid !== '<Hidden>')
         ? `<button class="mini-btn" style="padding:1px 5px;font-size:9px;margin-left:5px;" data-action="joinSurveyWifiIdx" data-arg="${idx}" data-arg-type="num" data-stop="1">Join</button>`
         : '';
+      const utilParts = [];
+      let utilCls = '';
+      if (n.channel_util_pct !== null && n.channel_util_pct !== undefined) {
+        utilParts.push(`Util ${n.channel_util_pct}%`);
+        if (n.channel_util_pct >= 75) utilCls = 'high';
+        else if (n.channel_util_pct >= 50) utilCls = 'warn';
+      }
+      if (n.station_count !== null && n.station_count !== undefined) {
+        utilParts.push(`${n.station_count} sta`);
+      }
+      const utilHtml = utilParts.length
+        ? `<div class="wifi-util-line ${utilCls}">${esc(utilParts.join(' · '))}</div>`
+        : '';
+      const rcaps = Array.isArray(n.roam_caps) ? n.roam_caps : [];
+      const rcapHtml = rcaps.length
+        ? `<span class="wifi-roam-badges">${rcaps.map(c => `<span class="wifi-roam-pill">${esc(c)}</span>`).join('')}</span>`
+        : '';
       return `<tr data-action="walkWifiAp" data-arg="${esc(n.bssid)}" title="Tap to track live dBm in Walk Meter">
         <td>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
@@ -2042,9 +2080,9 @@ export function renderWifiView(wf) {
           </div>
           <div class="wifi-sub-txt">${esc(n.bssid)} • ${esc(bndShort)}</div>
         </td>
-        <td class="v-amber" style="font-weight:700;">Ch ${n.channel} <span class="v-muted" style="font-weight:400;">(${n.width_mhz}MHz)</span></td>
+        <td class="v-amber" style="font-weight:700;">Ch ${n.channel} <span class="v-muted" style="font-weight:400;">(${n.width_mhz}MHz)</span>${utilHtml}</td>
         <td>
-          <div class="wifi-sec-txt">${esc(n.security)}</div>
+          <div class="wifi-sec-txt">${esc(n.security)}${rcapHtml}</div>
           <div class="wifi-sub-txt">${esc(n.wifi_gen)}</div>
         </td>
         <td class="v-muted">${esc(n.vendor)}</td>
@@ -2088,8 +2126,29 @@ export function renderWifiView(wf) {
     ? `${walk.rx_mbps || '?'} / ${walk.tx_mbps || '?'} M`
     : '—';
 
+  const roamEvents = Array.isArray(walk.roam_events) ? walk.roam_events : [];
+  const roamCard = document.getElementById('walk-roam-card');
+  if (roamCard) {
+    const showRoam = walk.mode === 'roam' || roamEvents.length > 0;
+    roamCard.classList.toggle('hidden', !showRoam);
+    const rcEl = document.getElementById('walk-roam-count');
+    if (rcEl) rcEl.textContent = `${walk.roam_count || roamEvents.length} roam${(walk.roam_count || roamEvents.length) === 1 ? '' : 's'}`;
+    const rlEl = document.getElementById('walk-roam-list');
+    if (rlEl && showRoam) {
+      const rlHtml = roamEvents.length
+        ? roamEvents.slice().reverse().map(ev => {
+            const chTxt = (ev.from_channel && ev.to_channel) ? `Ch ${ev.from_channel}→${ev.to_channel}` : '';
+            const dbTxt = (ev.from_dbm != null && ev.to_dbm != null) ? `${ev.from_dbm}→${ev.to_dbm}dBm` : '';
+            const gapTxt = ev.gap_ms ? ` · gap ${ev.gap_ms}ms` : '';
+            return `<div class="roam-event-row"><span>⇄ ${esc(ev.ts)} · ${esc(ev.from_bssid.slice(-8))} → ${esc(ev.to_bssid.slice(-8))}</span><span class="v-cyan">${esc([chTxt, dbTxt].filter(Boolean).join(' '))}${esc(gapTxt)}</span></div>`;
+          }).join('')
+        : '<div class="v-muted">No BSSID handoffs yet — walk between APs to log roams</div>';
+      if (hasChanged('walk-roam-list', rlHtml)) rlEl.innerHTML = rlHtml;
+    }
+  }
+
   document.getElementById('walk-hdr-right').textContent = walk.running
-    ? `● TRACKING (${(walk.samples || []).length} pts)`
+    ? `● ${walk.mode === 'roam' ? 'ROAM ' : ''}TRACKING (${(walk.samples || []).length} pts)`
     : ((walk.samples || []).length ? `Paused (${walk.samples.length} pts)` : 'Idle');
 
   if (S.currentView === 'wifi') {
@@ -2322,7 +2381,8 @@ export function renderWifiWalkCanvas(walk) {
     ctx.globalAlpha = 0.9;
     ctx.fillStyle = ct.axis;
     ctx.fillText(`${z.db}dB`, 4, y + 3);
-    ctx.fillText(z.lbl, w - padR - 86, y - 3);
+    ctx.globalAlpha = 0.55;
+    ctx.fillText(z.lbl, padL + 6, y - 3);
   });
   ctx.globalAlpha = 1.0;
 
@@ -2361,6 +2421,21 @@ export function renderWifiWalkCanvas(walk) {
 
   samples.forEach((pt, i) => {
     const x = padL + (offset + i) * stepX;
+    if (i > 0 && pt.bssid && samples[i - 1].bssid && pt.bssid !== samples[i - 1].bssid) {
+      ctx.save();
+      ctx.strokeStyle = ct.accent || '#38bdf8';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = ct.accent || '#38bdf8';
+      ctx.font = 'bold 10px Consolas, monospace';
+      ctx.fillText('⇄', x - 4, padT + 10);
+      ctx.restore();
+    }
     if (pt.signal_dbm === null || pt.signal_dbm === undefined) {
       ctx.strokeStyle = ct.bad;
       ctx.lineWidth = 1.4;

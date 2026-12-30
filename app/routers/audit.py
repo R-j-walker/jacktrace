@@ -4,6 +4,8 @@ import struct
 import time
 from datetime import datetime, timezone
 
+from typing import Optional
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -142,11 +144,51 @@ async def api_audit_job_profile_set(req: AutoTestJobProfile, rt=Depends(get_runt
     return snap
 
 
+@router.get("/api/audit/ports")
+async def api_audit_ports(
+    job_name: Optional[str] = None,
+    q: str = "",
+    limit: int = 500,
+    offset: int = 0,
+    rt=Depends(get_runtime),
+):
+    """Paginated/searchable wall-port history so Audit UI scales past the 25-row WS preview."""
+    safe_limit = max(1, min(int(limit), 1000))
+    safe_offset = max(0, int(offset))
+    job, total, rows = await asyncio.to_thread(
+        rt.audit_store.query_ports, job_name, q, safe_limit, safe_offset
+    )
+    return {
+        "job_name": job,
+        "total": total,
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "ports": [p.model_dump() for p in rows],
+    }
+
+
 @router.get("/api/audit/report.pdf")
 async def api_download_pdf(rt=Depends(get_runtime)):
     snap = await rt.collect_snapshot()
+    ports_all = await asyncio.to_thread(rt.audit_store.list_all_ports)
+    verdict_map = {
+        p.drop_label: (
+            "DRIFT"
+            if (p.verdict == "PASS" and p.baseline_drift and p.baseline_drift not in ("MATCH", "NO_LINK"))
+            else p.verdict
+        )
+        for p in ports_all
+    }
+    floorplan_png = await asyncio.to_thread(
+        rt.floorplan_mgr.render_annotated_png, snap.audit.job_name, verdict_map
+    )
     pdf_bytes = await asyncio.to_thread(
-        rt.audit_store.generate_pdf_bytes, snap.security, snap.scan
+        rt.audit_store.generate_pdf_bytes,
+        snap.security,
+        snap.scan,
+        snap.burnin,
+        snap.pentest,
+        floorplan_png,
     )
     safe_job = "".join(c if c.isalnum() or c in "-_" else "_" for c in snap.audit.job_name).strip("_") or "audit"
     return Response(

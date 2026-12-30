@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>JackTrace — Field Network Analyzer</title>
-  <link rel="stylesheet" href="/static/style.css?v=6.6">
+  <link rel="stylesheet" href="/static/style.css?v=6.9">
 </head>
 <body>
   <div class="bench-shell">
@@ -57,6 +57,10 @@
           <button class="rail-btn rail-overflow-item" id="rail-serial" data-action="nav" data-arg="serial" title="RS-232 / USB Serial Switch Console">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span>CON</span>
+          </button>
+          <button class="rail-btn rail-overflow-item" id="rail-staging" data-action="nav" data-arg="staging" title="Bench Staging &amp; Pre-Deployment Kit">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 3H8L6 7h12l-2-4z"/></svg>
+            <span>STAGE</span>
           </button>
         </div>
         <div class="rail-group hidden" id="rail-group-pt">
@@ -119,6 +123,10 @@
           <button class="tools-drawer-btn" data-action="nav" data-arg="autotest">
             <span class="tools-drawer-k">AUTO</span>
             <span class="tools-drawer-s">7-Step Check</span>
+          </button>
+          <button class="tools-drawer-btn" data-action="nav" data-arg="staging">
+            <span class="tools-drawer-k">STAGE</span>
+            <span class="tools-drawer-s">Bench Kit</span>
           </button>
         </div>
       </div>
@@ -519,9 +527,12 @@
                 <div class="info-card">
                   <div class="card-hdr">PORT COUNTERS, ifName &amp; CHASSIS PoE</div>
                   <div class="kv"><span class="k">Matched Port</span><span class="v v-cyan" id="snmp-port">—</span></div>
-                  <div class="kv"><span class="k">ifName Walk</span><span class="v" id="snmp-ifnames">—</span></div>
+                  <div class="kv"><span class="k">Port Alias</span><span class="v" id="snmp-alias">—</span></div>
+                  <div class="kv"><span class="k">Live Ports / ifName</span><span class="v" id="snmp-port-counts">—</span></div>
+                  <div class="kv"><span class="k">Learned MACs</span><span class="v mono" id="snmp-port-macs">—</span></div>
                   <div class="kv"><span class="k">ifInErrors / Out</span><span class="v" id="snmp-in-err">—</span></div>
                   <div class="kv"><span class="k">Chassis PoE Draw</span><span class="v v-good" id="snmp-poe">—</span></div>
+                  <span class="hidden" id="snmp-ifnames">—</span>
                   <span class="hidden" id="snmp-out-err">—</span>
                 </div>
               </div>
@@ -532,15 +543,15 @@
           <section class="view" id="view-link">
             <div class="cmd-bar">
               <div class="seg-tabs link-seg-tabs">
-                <button class="seg-tab active" id="ltab-tdr" data-action="setLinkTab" data-arg="tdr">📏 TDR</button>
-                <button class="seg-tab" id="ltab-wiremap" data-action="setLinkTab" data-arg="wiremap">🔌 WIREMAP</button>
+                <button class="seg-tab active" id="ltab-tdr" data-action="setLinkTab" data-arg="tdr">TDR</button>
+                <button class="seg-tab" id="ltab-wiremap" data-action="setLinkTab" data-arg="wiremap">WIREMAP</button>
+                <button class="seg-tab" id="ltab-optics" data-action="setLinkTab" data-arg="optics">OPTICS</button>
               </div>
               <div class="tdr-nvp-bar" id="tdr-nvp-bar">
-                <span class="k" style="font-size:9.5px;">NVP:</span>
                 <button class="target-chip active" id="tdr-nvp-cat5e" data-action="setTdrPreset" data-arg="cat5e">Cat5e 69%</button>
                 <button class="target-chip" id="tdr-nvp-cat6" data-action="setTdrPreset" data-arg="cat6">Cat6 72%</button>
                 <button class="target-chip" id="tdr-nvp-cat6a" data-action="setTdrPreset" data-arg="cat6a">Cat6A 76%</button>
-                <button class="mini-btn" id="btn-cable-unit" data-action="toggleCableUnit" title="Switch cable length units (meters / feet)">Units: m</button>
+                <button class="mini-btn" id="btn-cable-unit" data-action="toggleCableUnit" title="Switch cable length units (meters / feet)">m</button>
               </div>
               <div class="cmd-strip-acts" id="tdr-top-acts">
                 <button class="cmd-btn cmd-primary" id="btn-tdr" data-action="runTdrPulse">
@@ -655,18 +666,63 @@
                   Software PHY map detects opens, shorts, cross-shorts, 2-pair downshift, MDI-X &amp; split-pair noise. Pin reversals require a DC dongle.
                 </div>
               </div>
+
+              <!-- SUB-TAB 3: FIBER / SFP+ OPTICS DOM -->
+              <div class="diag-pane hidden" id="link-pane-optics">
+                <div class="banner-card" id="opt-empty-banner">
+                  <div style="min-width:0;">
+                    <div class="banner-title">No SFP / SFP+ Optical Transceiver Detected</div>
+                    <div class="banner-sub">Insert a DOM-capable SFP/SFP+ module (or pick Demo: 10GBASE-LR Fiber SFP+) to inspect TX/RX optical power, MSA margins &amp; attenuation.</div>
+                  </div>
+                  <span class="verdict-chip" id="opt-status-badge">N/A</span>
+                </div>
+                <div id="opt-body" class="hidden" style="display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;">
+                  <div class="info-card">
+                    <div class="card-hdr-flex">
+                      <span>OPTICAL POWER BUDGET (−30 dBm → +5 dBm)</span>
+                      <span class="mono" id="opt-thr">—</span>
+                    </div>
+                    <div class="opt-gauge-wrap">
+                      <div class="opt-zone opt-zone-alarm" id="opt-zone-alarm"></div>
+                      <div class="opt-zone opt-zone-warn" id="opt-zone-warn"></div>
+                      <div class="opt-zone opt-zone-good" id="opt-zone-good"></div>
+                      <div class="opt-marker opt-marker-tx hidden" id="opt-marker-tx" title="TX Power"><span>TX</span></div>
+                      <div class="opt-marker opt-marker-rx hidden" id="opt-marker-rx" title="RX Power"><span>RX</span></div>
+                    </div>
+                    <div class="opt-scale"><span>-30 dBm</span><span>-20</span><span>-10</span><span>0</span><span>+5 dBm</span></div>
+                  </div>
+                  <div class="two-col">
+                    <div class="info-card">
+                      <div class="card-hdr">TRANSCEIVER IDENTITY</div>
+                      <div class="kv"><span class="k">Vendor</span><span class="v v-cyan" id="opt-vendor">—</span></div>
+                      <div class="kv"><span class="k">Part / Serial</span><span class="v mono" id="opt-pn">—</span></div>
+                      <div class="kv"><span class="k">Type</span><span class="v" id="opt-xcvr">—</span></div>
+                      <div class="kv"><span class="k">Optics / Reach</span><span class="v" id="opt-wl">—</span></div>
+                    </div>
+                    <div class="info-card">
+                      <div class="card-hdr">DOM DIAGNOSTICS &amp; MARGIN</div>
+                      <div class="kv"><span class="k">TX / RX Power</span><span class="v mono"><span class="v-cyan" id="opt-tx">—</span> / <span class="v-good" id="opt-rx">—</span></span></div>
+                      <div class="kv"><span class="k">RX Margin</span><span class="v v-good" id="opt-margin">—</span></div>
+                      <div class="kv"><span class="k">Attenuation</span><span class="v" id="opt-atten">—</span></div>
+                      <div class="kv"><span class="k">Temp / V / Bias</span><span class="v mono"><span id="opt-temp">—</span> · <span id="opt-volt">—</span></span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
 
           <!-- VIEW: SPEED & PATH DIAGNOSTICS -->
           <section class="view" id="view-diag">
-            <div class="diag-tabs">
-              <button class="diag-tab active" id="dtab-ping" data-action="setDiagTab" data-arg="ping">LIVE PING</button>
-              <button class="diag-tab" id="dtab-trace" data-action="setDiagTab" data-arg="trace">TRACE/MTR</button>
-              <button class="diag-tab" id="dtab-speed" data-action="setDiagTab" data-arg="speed">WAN SPEED</button>
-              <button class="diag-tab" id="dtab-iperf" data-action="setDiagTab" data-arg="iperf">iPERF3</button>
-              <button class="diag-tab" id="dtab-burnin" data-action="setDiagTab" data-arg="burnin">BURN-IN</button>
+            <div class="diag-tabs diag-tabs-8">
+              <button class="diag-tab active" id="dtab-ping" data-action="setDiagTab" data-arg="ping">PING</button>
+              <button class="diag-tab" id="dtab-trace" data-action="setDiagTab" data-arg="trace">TRACE</button>
+              <button class="diag-tab" id="dtab-speed" data-action="setDiagTab" data-arg="speed">WAN</button>
+              <button class="diag-tab" id="dtab-iperf" data-action="setDiagTab" data-arg="iperf">iPERF</button>
+              <button class="diag-tab" id="dtab-burnin" data-action="setDiagTab" data-arg="burnin">BURN</button>
               <button class="diag-tab" id="dtab-dns" data-action="setDiagTab" data-arg="dns">DNS</button>
+              <button class="diag-tab" id="dtab-sla" data-action="setDiagTab" data-arg="sla">SLA</button>
+              <button class="diag-tab" id="dtab-voip" data-action="setDiagTab" data-arg="voip">VOIP</button>
             </div>
 
             <!-- SUB-TAB 1: LIVE PING SPARKLINE -->
@@ -995,6 +1051,74 @@
                 </table>
               </div>
             </div>
+
+            <!-- SUB-TAB 7: LEAVE-BEHIND SLA / BRANCH PROBE -->
+            <div class="diag-pane hidden" id="diag-pane-sla">
+              <div class="diag-ctrl-bar">
+                <div class="chip-row" style="flex-wrap:wrap;">
+                  <button class="target-chip" id="sla-intv-60" data-action="setSlaInterval" data-arg="60" data-arg-type="num">1m</button>
+                  <button class="target-chip active" id="sla-intv-300" data-action="setSlaInterval" data-arg="300" data-arg-type="num">5m</button>
+                  <button class="target-chip" id="sla-intv-900" data-action="setSlaInterval" data-arg="900" data-arg-type="num">15m</button>
+                  <button class="mini-btn" data-action="editSlaTarget">⌨ Target</button>
+                  <button class="mini-btn" data-action="editSlaWebhook">⌨ Webhook</button>
+                  <button class="mini-btn" id="btn-sla-wh-toggle" data-action="toggleSlaWebhook">Webhook: OFF</button>
+                  <button class="mini-btn" id="btn-sla-prom" data-action="toggleSlaPrometheus">/metrics: OFF</button>
+                  <button class="mini-btn" data-action="testSlaWebhook">Test</button>
+                  <a class="mini-btn" href="/api/sla/export.csv">⬇ CSV</a>
+                </div>
+                <button class="diag-go-btn" id="btn-sla-toggle" data-action="toggleSlaProbe">▶ START SLA</button>
+              </div>
+              <div class="diag-stat-row">
+                <div class="pdf-stat-box"><div class="pdf-stat-lbl">24h Uptime</div><div class="pdf-stat-val v-good" id="sla-stat-up">—</div></div>
+                <div class="pdf-stat-box"><div class="pdf-stat-lbl">Avg / p95 RTT</div><div class="pdf-stat-val v-cyan" id="sla-stat-rtt">—</div></div>
+                <div class="pdf-stat-box"><div class="pdf-stat-lbl">Outages (24h)</div><div class="pdf-stat-val" id="sla-stat-outages">0</div></div>
+                <div class="pdf-stat-box"><div class="pdf-stat-lbl">TLS Expiry</div><div class="pdf-stat-val" id="sla-stat-tls">—</div></div>
+              </div>
+              <div class="spark-card">
+                <div class="card-hdr-flex">
+                  <span>SLA UPTIME &amp; LATENCY TIMELINE</span>
+                  <span class="mono" id="sla-status-lbl">Idle</span>
+                </div>
+                <canvas id="sla-canvas" width="692" height="115"></canvas>
+              </div>
+              <div class="info-card roam-events-card">
+                <div class="card-hdr">TRANSITION &amp; THRESHOLD ALERTS</div>
+                <div class="roam-events-list" id="sla-alerts-list"></div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 8: VOIP / REAL-TIME MEDIA & QOS -->
+            <div class="diag-pane hidden" id="diag-pane-voip">
+              <div class="diag-ctrl-bar">
+                <div class="chip-row">
+                  <span class="k" style="font-size:10px;">Target:</span>
+                  <b class="v-cyan mono" id="voip-target-lbl">1.1.1.1</b>
+                  <button class="mini-btn" data-action="editVoipTarget">⌨ IP</button>
+                  <button class="mini-btn" id="btn-voip-resp" data-action="toggleVoipResponder">Echo :5064 OFF</button>
+                </div>
+                <button class="diag-go-btn" id="btn-voip-run" data-action="runVoipQosNow">▶ RUN VOIP/QOS</button>
+              </div>
+              <div class="diag-stat-row">
+                <div class="pdf-stat-box"><div class="pdf-stat-lbl">MOS Score</div><div class="pdf-stat-val"><span id="voip-mos">—</span> <span class="verdict-chip" id="voip-grade">—</span></div></div>
+                <div class="pdf-stat-box"><div class="pdf-stat-lbl">RFC 3550 Jitter</div><div class="pdf-stat-val v-cyan" id="voip-jitter">—</div></div>
+                <div class="pdf-stat-box"><div class="pdf-stat-lbl">Avg RTT</div><div class="pdf-stat-val" id="voip-rtt">—</div></div>
+                <div class="pdf-stat-box"><div class="pdf-stat-lbl">Loss / OOO</div><div class="pdf-stat-val" id="voip-loss">—</div></div>
+              </div>
+              <div class="two-col">
+                <div class="table-card">
+                  <div class="card-hdr-flex" style="margin-bottom:3px;"><span>DSCP / QOS SURVIVAL</span><span class="mono" id="voip-rfactor">Ready</span></div>
+                  <table class="data-table compact-table">
+                    <thead><tr><th>CLASS</th><th>SENT</th><th>ECHO</th><th>STATUS</th></tr></thead>
+                    <tbody id="voip-dscp-tbody"></tbody>
+                  </table>
+                </div>
+                <div class="info-card">
+                  <div class="card-hdr">SIP ALG &amp; NAT CHECK (UDP/5060)</div>
+                  <div class="banner-sub" id="voip-sip-lbl" style="white-space:normal;">Not tested</div>
+                  <div class="wm-note" style="margin-top:auto;">Tip: Run <b>Echo :5064 ON</b> on a second JackTrace unit to verify true end-to-end UDP jitter, OOO &amp; DSCP remarking.</div>
+                </div>
+              </div>
+            </div>
           </section>
 
           <!-- VIEW: SUBNET IP & HOSTNAME SCANNER + mDNS/SSDP SERVICE BROWSER -->
@@ -1201,6 +1325,7 @@
                 </div>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
                   <button class="diag-go-btn btn-secondary" data-action="walkConnectedWifi">Track Connected</button>
+                  <button class="diag-go-btn btn-secondary" id="btn-walk-roam" data-action="startRoamWalk">Roam Walk</button>
                   <button class="diag-go-btn" id="btn-walk-toggle" data-action="toggleWifiWalk">▶ START WALK</button>
                 </div>
               </div>
@@ -1230,6 +1355,13 @@
                   <span class="v-cyan" id="walk-hdr-right">Idle</span>
                 </div>
                 <canvas id="wifi-walk-canvas" width="692" height="190"></canvas>
+              </div>
+              <div class="info-card roam-events-card hidden" id="walk-roam-card">
+                <div class="card-hdr-flex">
+                  <span>ROAMING HANDOFF EVENTS</span>
+                  <span class="v-cyan" id="walk-roam-count">0 roams</span>
+                </div>
+                <div class="roam-events-list" id="walk-roam-list"></div>
               </div>
             </div>
           </section>
@@ -1359,8 +1491,9 @@
             <div class="cmd-bar">
               <div class="seg-tabs">
                 <button class="seg-tab active" id="atab-log" data-action="setAuditTab" data-arg="log">AUDIT LOG</button>
-                <button class="seg-tab" id="atab-sync" data-action="setAuditTab" data-arg="sync">SYNC &amp; NETBOX</button>
-                <button class="seg-tab" id="atab-printer" data-action="setAuditTab" data-arg="printer">BT PRINTER</button>
+                <button class="seg-tab" id="atab-map" data-action="setAuditTab" data-arg="map">MAP</button>
+                <button class="seg-tab" id="atab-sync" data-action="setAuditTab" data-arg="sync">SYNC</button>
+                <button class="seg-tab" id="atab-printer" data-action="setAuditTab" data-arg="printer">PRINTER</button>
               </div>
               <div class="cmd-strip-acts">
                 <button class="cmd-btn cmd-primary" data-action="quickSavePort">
@@ -1566,13 +1699,67 @@
                 </div>
               </div>
             </div>
+
+            <!-- SUB-TAB 4: INTERACTIVE FLOORPLAN & WI-FI HEATMAP -->
+            <div class="diag-pane hidden" id="audit-pane-map">
+              <div class="diag-ctrl-bar">
+                <div class="chip-row">
+                  <button class="target-chip active" id="btn-fp-mode-pin" data-action="setFloorplanMode" data-arg="pin">📍 Pins</button>
+                  <button class="target-chip" id="btn-fp-mode-wifi" data-action="setFloorplanMode" data-arg="wifi">📶 Wi-Fi Heat</button>
+                  <input type="file" id="fp-file-input" class="hidden" accept="image/png,image/jpeg,image/webp" data-change-action="handleFloorplanFileChange">
+                  <button class="mini-btn" data-action="triggerFloorplanUpload">📤 Upload</button>
+                  <button class="mini-btn" data-action="loadDemoFloorplan">🗺 Demo Map</button>
+                  <button class="mini-btn" data-action="clearFloorplanHeat">Clear Heat</button>
+                  <button class="mini-btn" data-action="clearFloorplanAll">🗑 Map</button>
+                </div>
+                <span class="stat-micro mono" id="fp-map-meta">No floorplan</span>
+              </div>
+              <div class="spark-card" style="padding:4px;">
+                <canvas id="floorplan-canvas" width="700" height="275" data-action="onFloorplanCanvasClick" style="width:100%;height:100%;cursor:crosshair;display:block;"></canvas>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: BENCH STAGING / PRE-DEPLOYMENT KIT -->
+          <section class="view" id="view-staging">
+            <div class="diag-ctrl-bar">
+              <div class="chip-row" style="flex-wrap:wrap;">
+                <button class="mini-btn" id="btn-stage-opt43" data-action="editStagingOpt" data-arg="option_43">Opt 43: —</button>
+                <button class="mini-btn" id="btn-stage-opt66" data-action="editStagingOpt" data-arg="option_66">Opt 66: —</button>
+                <button class="mini-btn" id="btn-stage-opt150" data-action="editStagingOpt" data-arg="option_150">Opt 150: —</button>
+                <a class="mini-btn" href="/api/staging/export.csv">⬇ CSV</a>
+                <button class="mini-btn" data-action="clearStagedDevices">Clear</button>
+              </div>
+              <div style="display:flex;gap:5px;flex-shrink:0;">
+                <button class="diag-go-btn btn-secondary" id="btn-stage-dhcp" data-action="toggleStagingDhcp">▶ BENCH DHCP</button>
+                <button class="diag-go-btn" data-action="captureStagedDevice">➕ Capture</button>
+              </div>
+            </div>
+            <div class="table-card" style="overflow-y:auto;">
+              <div class="card-hdr-flex" style="margin-bottom:3px;">
+                <span id="stage-status-lbl">Idle</span>
+                <span class="v-cyan mono" id="stage-count-lbl">0 staged</span>
+              </div>
+              <table class="data-table compact-table">
+                <thead>
+                  <tr>
+                    <th style="width:22%">TAG / MAC</th>
+                    <th style="width:24%">VENDOR / CLASS</th>
+                    <th style="width:17%">ASSIGNED IP</th>
+                    <th style="width:20%">PoE</th>
+                    <th style="width:17%;text-align:right;">ACTIONS</th>
+                  </tr>
+                </thead>
+                <tbody id="stage-tbody"></tbody>
+              </table>
+            </div>
           </section>
 
           <!-- VIEW: RS-232 / USB SERIAL SWITCH CONSOLE -->
           <section class="view" id="view-serial">
             <div class="serial-ctrl-bar">
               <div style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;">
-                <select id="sel-serial-port" class="job-select" style="max-width:230px;"></select>
+                <select id="sel-serial-port" class="job-select"></select>
                 <button class="mini-btn" data-action="refreshSerialPorts" title="Refresh Serial Ports">↻</button>
                 <select id="sel-serial-baud" class="job-select">
                   <option value="9600" selected>9600</option>
@@ -1583,8 +1770,11 @@
                 </select>
                 <span class="tile-stat" id="serial-status-lbl">Disconnected</span>
               </div>
-              <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+              <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                 <button class="diag-go-btn" id="btn-serial-conn" data-action="toggleSerialConnect">CONNECT</button>
+                <button class="mini-btn" id="btn-serial-autobaud" data-action="serialAutoBaud" title="Probe switch console baud rate automatically">AUTO</button>
+                <button class="mini-btn" id="btn-serial-backup" data-action="serialBackupConfig" title="Disable pager and save running-config">💾 Cfg</button>
+                <a class="mini-btn hidden" id="serial-backup-dl" href="#" download>⬇ .CFG</a>
                 <button class="mini-btn" data-action="serialSendBreak" title="Send 250ms Break">BREAK</button>
                 <button class="mini-btn" data-action="serialSendCtrlC" title="Send Ctrl+C">^C</button>
                 <button class="mini-btn" data-action="serialClearTerm">Clear</button>
@@ -1601,6 +1791,8 @@
                 <button class="target-chip" data-action="serialQuickCmd" data-arg="show int status">show int</button>
                 <button class="target-chip" data-action="serialQuickCmd" data-arg="show lldp neighbors">show lldp</button>
                 <button class="target-chip" data-action="serialQuickCmd" data-arg="show vlan">show vlan</button>
+                <span id="serial-custom-macros" style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;"></span>
+                <button class="mini-btn" data-action="openAddSerialMacro" title="Add custom serial command macro">+ Macro</button>
                 <button class="mini-btn" data-action="openSerialKeyboard">⌨ Type Cmd</button>
               </div>
               <span class="stat-micro mono" id="serial-counters">RX 0 B · TX 0 B</span>
@@ -2511,6 +2703,7 @@
           <option value="demo:pair_fault_100m">Demo: Broken Pair D @ 18.4m + Rogue DHCP</option>
           <option value="demo:nac_8021x_locked">Demo: Juniper EX2300 802.1X Quarantined</option>
           <option value="demo:unpatched_dead">Demo: Unpatched Wall Socket (28.6m Open)</option>
+          <option value="demo:fiber_sfp_10g">Demo: 10GBASE-LR Fiber SFP+ Optics (DOM)</option>
         </select>
       </div>
 
@@ -2538,6 +2731,6 @@
     <pre class="json-drawer hidden" id="json-drawer"></pre>
   </div>
 
-  <script type="module" src="/static/app.js?v=6.6"></script>
+  <script type="module" src="/static/app.js?v=6.9"></script>
 </body>
 </html>

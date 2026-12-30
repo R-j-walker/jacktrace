@@ -13,10 +13,146 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .models import SnmpSwitchState
+from .models import SnmpPortEntry, SnmpSwitchState
+from .port_mapper import extract_trailing_port_number
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_SNMP_SETTINGS_PATH = BASE_DIR / "data" / "snmp_settings.json"
+
+_LOGICAL_IF_PREFIXES = (
+    "vlan",
+    "vl",
+    "loopback",
+    "lo",
+    "null",
+    "nu",
+    "cpu",
+    "mgmt",
+    "trk",
+    "lag",
+    "port-channel",
+    "po",
+    "bond",
+    "br",
+    "inband",
+    "stack",
+    "console",
+    "docker",
+    "veth",
+    "tun",
+    "tap",
+    "sit",
+    "gre",
+    "bvi",
+    "svi",
+    "irb",
+)
+
+
+def _is_logical_if_name(name: str) -> bool:
+    """Return True for virtual/logical interfaces excluded from the physical faceplate."""
+    low = (name or "").strip().lower()
+    if not low or low == "—":
+        return True
+    for pref in _LOGICAL_IF_PREFIXES:
+        if low == pref:
+            return True
+        if low.startswith(pref):
+            rest = low[len(pref) :]
+            if rest and (rest[0].isdigit() or rest[0] in ("-", "_", ".", "/", " ")):
+                return True
+    return False
+
+
+def build_snmp_port_entries(
+    if_map: Dict[int, str],
+    ifname_map: Dict[int, str],
+    alias_map: Dict[int, Any],
+    oper_map: Dict[int, Any],
+    admin_map: Dict[int, Any],
+    highspeed_map: Dict[int, Any],
+    speed_map: Dict[int, Any],
+    max_ports: int = 64,
+) -> List[SnmpPortEntry]:
+    """Build physical switch port entries from MIB-II/IF-MIB walks sorted for faceplate rendering."""
+    all_indices = sorted(set(ifname_map.keys()) | set(if_map.keys()))
+    entries: List[SnmpPortEntry] = []
+    for idx in all_indices:
+        name = str(ifname_map.get(idx) or if_map.get(idx) or "").strip()
+        descr = str(if_map.get(idx) or "").strip()
+        if _is_logical_if_name(name) or (descr and _is_logical_if_name(descr)):
+            continue
+        pnum = extract_trailing_port_number(name, descr)
+        alias_raw = alias_map.get(idx)
+        alias_str = str(alias_raw).strip()[:64] if alias_raw is not None else ""
+        oper_val = oper_map.get(idx)
+        admin_val = admin_map.get(idx)
+        oper_up = oper_val == 1
+        admin_down = admin_val == 2
+
+        spd_mbps: Optional[int] = None
+        hs = highspeed_map.get(idx)
+        if isinstance(hs, int) and hs > 0:
+            spd_mbps = hs
+        else:
+            sp = speed_map.get(idx)
+            if isinstance(sp, int) and sp >= 1_000_000:
+                spd_mbps = sp // 1_000_000
+
+        entries.append(
+            SnmpPortEntry(
+                if_index=idx,
+                port_number=pnum,
+                if_name=name or descr or f"if{idx}",
+                if_alias=alias_str,
+                oper_up=oper_up,
+                admin_down=admin_down,
+                speed_mbps=spd_mbps,
+            )
+        )
+
+    entries.sort(key=lambda e: (e.port_number if e.port_number is not None else 9999, e.if_index))
+    return entries[:max_ports]
+
+
+def decode_fdb_mac_from_suffix(suffix: str) -> Optional[str]:
+    """Decode MAC address from BRIDGE-MIB (a.b.c.d.e.f) or Q-BRIDGE-MIB (vlan.a.b.c.d.e.f) OID suffix."""
+    parts = [p for p in (suffix or "").strip(".").split(".") if p]
+    if len(parts) < 6:
+        return None
+    tail = parts[-6:]
+    octets: List[int] = []
+    for p in tail:
+        if not p.isdigit():
+            return None
+        v = int(p)
+        if v < 0 or v > 255:
+            return None
+        octets.append(v)
+    return ":".join(f"{o:02X}" for o in octets)
+
+
+def extract_fdb_macs_for_if_index(
+    base_port_if_map: Dict[int, Any],
+    fdb_suffix_port_map: Dict[str, Any],
+    target_if_index: int,
+    max_macs: int = 16,
+) -> List[str]:
+    """Extract learned MAC addresses associated with target_if_index from BRIDGE/Q-BRIDGE FDB maps."""
+    bridge_ports = {
+        int(bp)
+        for bp, if_idx in base_port_if_map.items()
+        if isinstance(if_idx, int) and if_idx == target_if_index
+    }
+    if not bridge_ports:
+        return []
+    macs: set[str] = set()
+    for suffix, bp_val in fdb_suffix_port_map.items():
+        if isinstance(bp_val, int) and bp_val in bridge_ports:
+            mac = decode_fdb_mac_from_suffix(suffix)
+            if mac:
+                macs.add(mac)
+    return sorted(macs)[:max_macs]
 
 
 def _enc_len(length: int) -> bytes:
@@ -934,7 +1070,54 @@ class SnmpSwitchManager:
             await asyncio.sleep(0.2)
             demo_ip = clean_ip if (clean_ip and clean_ip != "—") else "172.24.10.2"
             demo_port = port_id if (port_id and port_id != "—") else "1/17"
-            demo_ifnames = ["1/1", "1/2", "1/17", "1/18", "1/23", "1/24", "Trk1"]
+            demo_pnum = port_number if (port_number and 1 <= port_number <= 24) else 17
+            demo_aliases = {
+                1: "UPLINK-CORE-SW01",
+                2: "AP-FL2-NORTH",
+                4: "CAM-LOBBY-01",
+                6: "PRINTER-FINANCE",
+                8: "VOIP-RECEPTION",
+                10: "DESKTOP-OPS-04",
+                12: "KITCHEN-DISPLAY",
+                17: "DESK-W17 • Conf West",
+                18: "AP-FL2-SOUTH",
+                21: "NVR-RACK-01",
+                22: "SERVER-ILO-01",
+                23: "UPLINK-IDF3",
+                24: "PATCH-SPARE-100M",
+                25: "SFP+ CORE-A 10G",
+                26: "SFP+ CORE-B 10G",
+            }
+            demo_ports: List[SnmpPortEntry] = []
+            for p in range(1, 25):
+                is_up = p in (1, 2, 4, 6, 8, 10, 17, 18, 21, 22, 23, 24) or p == demo_pnum
+                is_adm = p in (14, 15)
+                spd = 100 if p in (4, 6, 24) else (1000 if is_up else None)
+                demo_ports.append(
+                    SnmpPortEntry(
+                        if_index=p,
+                        port_number=p,
+                        if_name=f"1/{p}",
+                        if_alias=demo_aliases.get(p, "DESK-W17 • Conf West" if p == demo_pnum else ""),
+                        oper_up=is_up,
+                        admin_down=is_adm,
+                        speed_mbps=spd,
+                    )
+                )
+            for sfp in (25, 26):
+                demo_ports.append(
+                    SnmpPortEntry(
+                        if_index=sfp,
+                        port_number=sfp,
+                        if_name=f"1/{sfp}",
+                        if_alias=demo_aliases.get(sfp, ""),
+                        oper_up=(sfp == 25),
+                        admin_down=False,
+                        speed_mbps=10000 if sfp == 25 else None,
+                    )
+                )
+            demo_ifnames = [pe.if_name for pe in demo_ports[:8]] + ["Trk1"]
+            ports_up = sum(1 for pe in demo_ports if pe.oper_up)
             self.state = _base_state(
                 target_ip=demo_ip,
                 last_run_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
@@ -943,11 +1126,16 @@ class SnmpSwitchManager:
                 uptime_str="42d 7h 18m",
                 matched_port=demo_port,
                 matched_if_name=demo_port,
+                matched_if_alias=demo_aliases.get(demo_pnum, "DESK-W17 • Conf West"),
+                matched_port_macs=["02:00:00:00:00:10", "F0:9F:C2:00:00:02"],
                 if_names=demo_ifnames,
                 if_in_errors=0,
                 if_out_errors=0,
                 poe_budget_w=370.0,
                 poe_draw_w=68.4,
+                ports_up_count=ports_up,
+                ports_total_count=len(demo_ports),
+                ports=demo_ports,
                 walk_method="SNMPv3 GETBULK" if ver == "v3" else "GETBULK",
                 error="",
             )
@@ -1073,6 +1261,49 @@ class SnmpSwitchManager:
                         return out, "SNMPv3 GETNEXT"
                     return out, "SNMPv3 GETBULK"
 
+                def _walk_raw(base_oid: str, max_entries: int = 128, max_rep: int = 24) -> Dict[str, Any]:
+                    prefix = base_oid.rstrip(".") + "."
+                    out: Dict[str, Any] = {}
+                    cur_oid = base_oid
+                    fallback = False
+                    for _ in range(max_entries):
+                        try:
+                            err_s, pairs = _roundtrip([cur_oid], 0xA5, max_rep=max_rep)
+                            if err_s != 0 or not pairs:
+                                fallback = not out
+                                break
+                        except (ValueError, socket.timeout, OSError):
+                            if not out:
+                                fallback = True
+                            break
+                        done = False
+                        adv = False
+                        for r_oid, r_val in pairs:
+                            if r_val is None or not r_oid.startswith(prefix):
+                                done = True
+                                break
+                            out[r_oid[len(prefix) :]] = r_val
+                            if r_oid != cur_oid:
+                                cur_oid = r_oid
+                                adv = True
+                            if len(out) >= max_entries:
+                                done = True
+                                break
+                        if done or not adv:
+                            break
+                    if fallback:
+                        cur_oid = base_oid
+                        for _ in range(max_entries):
+                            _es, nxt = _roundtrip([cur_oid], 0xA1)
+                            if not nxt:
+                                break
+                            r_oid, r_val = nxt[0]
+                            if r_val is None or not r_oid.startswith(prefix) or r_oid == cur_oid:
+                                break
+                            out[r_oid[len(prefix) :]] = r_val
+                            cur_oid = r_oid
+                    return out
+
                 # 1. sysDescr, sysUpTime, sysName
                 _es, pairs = _roundtrip(["1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.5.0"], 0xA0)
                 vals = {oid: v for oid, v in pairs}
@@ -1088,6 +1319,36 @@ class SnmpSwitchManager:
                 raw_ifname_map, name_method = _walk("1.3.6.1.2.1.31.1.1.1.1")
                 ifname_map: Dict[int, str] = {idx: str(val) for idx, val in raw_ifname_map.items() if str(val).strip()}
 
+                # 2b. Full-switch faceplate tables (non-fatal if switch omits a table)
+                alias_map: Dict[int, Any] = {}
+                oper_map: Dict[int, Any] = {}
+                admin_map: Dict[int, Any] = {}
+                highspeed_map: Dict[int, Any] = {}
+                speed_map: Dict[int, Any] = {}
+                for oid, target_map in (
+                    ("1.3.6.1.2.1.31.1.1.1.18", alias_map),
+                    ("1.3.6.1.2.1.2.2.1.8", oper_map),
+                    ("1.3.6.1.2.1.2.2.1.7", admin_map),
+                    ("1.3.6.1.2.1.31.1.1.1.15", highspeed_map),
+                ):
+                    try:
+                        res_m, _ = _walk(oid)
+                        target_map.update(res_m)
+                    except Exception:
+                        pass
+                if not highspeed_map:
+                    try:
+                        res_sp, _ = _walk("1.3.6.1.2.1.2.2.1.5")
+                        speed_map.update(res_sp)
+                    except Exception:
+                        pass
+
+                port_entries = build_snmp_port_entries(
+                    if_map, ifname_map, alias_map, oper_map, admin_map, highspeed_map, speed_map
+                )
+                ports_up_count = sum(1 for pe in port_entries if pe.oper_up)
+                ports_total_count = len(port_entries)
+
                 matched_idx, matched_name = _match_if_descr(if_map, port_id, port_number)
                 matched_if_name = ifname_map.get(matched_idx, "—") if matched_idx is not None else "—"
                 walk_method = descr_method
@@ -1100,12 +1361,14 @@ class SnmpSwitchManager:
                         matched_name = name_hit
                         walk_method = name_method
 
+                matched_if_alias = str(alias_map.get(matched_idx, "") or "").strip()[:64] if matched_idx is not None else ""
                 if_names_list = [ifname_map[k] for k in sorted(ifname_map.keys())][:64]
                 if not if_names_list and if_map:
                     if_names_list = [if_map[k] for k in sorted(if_map.keys())][:64]
 
                 in_err: Optional[int] = None
                 out_err: Optional[int] = None
+                matched_port_macs: List[str] = []
                 if matched_idx is not None:
                     _es2, ep = _roundtrip(
                         [f"1.3.6.1.2.1.2.2.1.14.{matched_idx}", f"1.3.6.1.2.1.2.2.1.20.{matched_idx}"],
@@ -1118,6 +1381,19 @@ class SnmpSwitchManager:
                         in_err = vi
                     if isinstance(vo, int):
                         out_err = vo
+
+                    # 2c. Optional BRIDGE-MIB / Q-BRIDGE-MIB learned MACs on matched port
+                    try:
+                        bp_if_map, _ = _walk("1.3.6.1.2.1.17.1.4.1.2", max_entries=128)
+                        if bp_if_map:
+                            fdb_map = _walk_raw("1.3.6.1.2.1.17.4.3.1.2", max_entries=192)
+                            if not fdb_map:
+                                fdb_map = _walk_raw("1.3.6.1.2.1.17.7.1.2.2.1.2", max_entries=192)
+                            matched_port_macs = extract_fdb_macs_for_if_index(
+                                bp_if_map, fdb_map, matched_idx
+                            )
+                    except Exception:
+                        pass
 
                 # 3. Optional POWER-ETHERNET-MIB
                 poe_budget: Optional[float] = None
@@ -1144,11 +1420,16 @@ class SnmpSwitchManager:
                     uptime_str=uptime_str,
                     matched_port=matched_name,
                     matched_if_name=matched_if_name,
+                    matched_if_alias=matched_if_alias,
+                    matched_port_macs=matched_port_macs,
                     if_names=if_names_list,
                     if_in_errors=in_err,
                     if_out_errors=out_err,
                     poe_budget_w=poe_budget,
                     poe_draw_w=poe_draw,
+                    ports_up_count=ports_up_count,
+                    ports_total_count=ports_total_count,
+                    ports=port_entries,
                     walk_method=walk_method,
                     error="",
                 )

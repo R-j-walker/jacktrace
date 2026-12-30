@@ -54,6 +54,9 @@
   }
 
   let activeEditDropId = null;
+  let mobileExpandedDrops = false;
+  let mobileAllDrops = null;
+  let lastSummaryData = null;
   let ws = null;
   let wsRetryMs = 1000;
   let wsConnected = false;
@@ -111,6 +114,7 @@
   }
 
   function renderSummary(d) {
+    lastSummaryData = d;
     $('m-auth-alert').classList.add('hidden');
     $('m-body').classList.remove('hidden');
 
@@ -238,8 +242,15 @@
     // Saved wall drops list (skip DOM rewrite while user is typing an inline note)
     if (activeEditDropId === null) {
       const listEl = $('m-drops-list');
-      const drops = audit.recent_ports || [];
-      const dropsSig = JSON.stringify(drops);
+      const totalSaved = Number(audit.total_saved || 0);
+      if (totalSaved <= 25 && mobileExpandedDrops) {
+        mobileExpandedDrops = false;
+        mobileAllDrops = null;
+      }
+      const drops = (mobileExpandedDrops && Array.isArray(mobileAllDrops))
+        ? mobileAllDrops
+        : (audit.recent_ports || []);
+      const dropsSig = JSON.stringify({ drops, totalSaved, expanded: mobileExpandedDrops });
       if (window.__lastDropsHtml !== dropsSig) {
         window.__lastDropsHtml = dropsSig;
         listEl.replaceChildren();
@@ -294,6 +305,18 @@
               tdrSp.textContent = String(r.tdr_summary);
               pills.appendChild(tdrSp);
             }
+            if (r.throughput_summary) {
+              const tpSp = document.createElement('span');
+              tpSp.className = 'm-tag';
+              tpSp.textContent = String(r.throughput_summary);
+              pills.appendChild(tpSp);
+            }
+            if (r.l3_extras) {
+              const exSp = document.createElement('span');
+              exSp.className = 'm-tag';
+              exSp.textContent = String(r.l3_extras);
+              pills.appendChild(exSp);
+            }
             if (r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK') {
               const drSp = document.createElement('span');
               drSp.className = 'm-tag drift';
@@ -310,6 +333,14 @@
             }
             frag.appendChild(art);
           });
+          if (!mobileExpandedDrops && totalSaved > drops.length) {
+            const moreBtn = document.createElement('button');
+            moreBtn.className = 'm-btn';
+            moreBtn.type = 'button';
+            moreBtn.dataset.loadAllDrops = '1';
+            moreBtn.textContent = `Load all ${totalSaved} drops`;
+            frag.appendChild(moreBtn);
+          }
           listEl.appendChild(frag);
         }
       }
@@ -330,6 +361,27 @@
     });
   });
 
+  async function loadAllMobileDrops() {
+    try {
+      const res = await fetch('/api/mobile/ports?limit=500', { cache: 'no-store' });
+      if (res.status === 401) {
+        $('m-auth-alert').classList.remove('hidden');
+        $('m-body').classList.add('hidden');
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && Array.isArray(data.ports)) {
+        mobileExpandedDrops = true;
+        mobileAllDrops = data.ports;
+        window.__lastDropsHtml = '';
+        if (lastSummaryData) renderSummary(lastSummaryData);
+      }
+    } catch (_) {
+      showRemoteFeedback('Failed to load all drops', true);
+    }
+  }
+
   $('m-btn-save')?.addEventListener('click', () => {
     const noteEl = $('m-save-note');
     const noteVal = noteEl ? noteEl.value.trim() : '';
@@ -337,11 +389,20 @@
       if (res && res.saved) {
         if (noteEl) noteEl.value = '';
         showRemoteFeedback(`Saved drop ${res.saved.drop_label}`);
+        if (mobileExpandedDrops) loadAllMobileDrops();
       }
     });
   });
 
   $('m-drops-list')?.addEventListener('click', (ev) => {
+    const loadAllBtn = ev.target && ev.target.closest ? ev.target.closest('[data-load-all-drops]') : null;
+    if (loadAllBtn) {
+      loadAllBtn.disabled = true;
+      loadAllBtn.textContent = 'Loading...';
+      loadAllMobileDrops();
+      return;
+    }
+
     const editBtn = ev.target && ev.target.closest ? ev.target.closest('[data-edit-drop]') : null;
     if (editBtn) {
       const id = Number(editBtn.getAttribute('data-edit-drop'));
@@ -370,7 +431,10 @@
       activeEditDropId = null;
       window.__lastDropsHtml = '';
       postMobile(`/api/mobile/port/${encodeURIComponent(String(id))}/notes`, { notes: val }).then(res => {
-        if (res) showRemoteFeedback('Drop note updated');
+        if (res) {
+          showRemoteFeedback('Drop note updated');
+          if (mobileExpandedDrops) loadAllMobileDrops();
+        }
       });
       return;
     }

@@ -410,7 +410,7 @@ def test_diagnostics_zip_redaction_and_auth_gate():
 
 def test_frontend_es_modules_and_window_handler_completeness():
     html = (BASE_DIR / "static" / "index.html").read_text(encoding="utf-8")
-    assert '<script type="module" src="/static/app.js?v=6.6"></script>' in html
+    assert '<script type="module" src="/static/app.js?v=6.9"></script>' in html
     assert 'id="btn-job-profile"' in html
     assert 'id="job-profile-modal"' in html
     assert 'id="pcap-filter-bar"' in html
@@ -419,7 +419,7 @@ def test_frontend_es_modules_and_window_handler_completeness():
     assert 'id="sw-sfp-row"' in html
 
     js_files = [BASE_DIR / "static" / "app.js"] + sorted((BASE_DIR / "static" / "js").glob("*.js"))
-    assert len(js_files) == 7
+    assert len(js_files) == 8
 
     # Hex keypad check
     kb_js = (BASE_DIR / "static" / "js" / "keyboard.js").read_text(encoding="utf-8")

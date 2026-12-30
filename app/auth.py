@@ -19,6 +19,7 @@ SESSION_COOKIE_NAME = "jt_session"
 PORTAL_COOKIE_NAME = "jt_portal"
 SESSION_TTL_SEC = 12 * 3600
 MAX_REQUEST_BODY_BYTES = 64 * 1024
+MAX_FLOORPLAN_UPLOAD_BYTES = 6 * 1024 * 1024
 CSP_HEADER = (
     "default-src 'self'; "
     "script-src 'self'; "
@@ -48,18 +49,19 @@ async def enforce_request_body_limit(request: Request) -> Optional[JSONResponse]
     """Reject malformed or oversized request bodies for mutating API calls."""
     if request.method not in ("POST", "PUT", "PATCH") or not request.url.path.startswith("/api/"):
         return None
+    limit = MAX_FLOORPLAN_UPLOAD_BYTES if request.url.path == "/api/floorplan/upload" else MAX_REQUEST_BODY_BYTES
     cl_raw = request.headers.get("content-length")
     if cl_raw is not None:
         cl_clean = cl_raw.strip()
         if not cl_clean.isdigit():
             return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header"})
-        if int(cl_clean) > MAX_REQUEST_BODY_BYTES:
+        if int(cl_clean) > limit:
             return JSONResponse(status_code=413, content={"detail": "Request body too large"})
         return None
     body_buf = bytearray()
     async for chunk in request.stream():
         body_buf.extend(chunk)
-        if len(body_buf) > MAX_REQUEST_BODY_BYTES:
+        if len(body_buf) > limit:
             return JSONResponse(status_code=413, content={"detail": "Request body too large"})
     request._body = bytes(body_buf)
     return None
@@ -91,6 +93,7 @@ _PORTAL_PATHS = frozenset(
         "/api/audit/latest.pcap",
         "/api/diag/burnin/export.csv",
         "/api/mobile/summary",
+        "/api/mobile/ports",
         "/api/mobile/blink",
         "/api/mobile/save",
         "/api/mobile/autotest",

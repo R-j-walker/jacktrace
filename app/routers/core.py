@@ -130,6 +130,23 @@ async def api_mobile_summary(rt=Depends(get_runtime)):
     return build_mobile_summary(snap)
 
 
+@router.get("/api/mobile/ports")
+async def api_mobile_ports(q: str = "", limit: int = 500, offset: int = 0, rt=Depends(get_runtime)):
+    """Paginated wall-port history scoped strictly to the active audit job."""
+    safe_limit = max(1, min(int(limit), 500))
+    safe_offset = max(0, int(offset))
+    job, total, rows = await asyncio.to_thread(
+        rt.audit_store.query_ports, None, q, safe_limit, safe_offset
+    )
+    return {
+        "job_name": job,
+        "total": total,
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "ports": [p.model_dump() for p in rows],
+    }
+
+
 @router.post("/api/mobile/blink")
 async def api_mobile_blink(req: BlinkRequest, request: Request, rt=Depends(get_runtime)):
     client_ip = request.client.host if request.client else None

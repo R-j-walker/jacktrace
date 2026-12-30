@@ -87,12 +87,24 @@ def parse_ethtool_module_dom(text: str) -> SfpDomState:
 
     vendor = _m_str(r"^\s*Vendor name\s*:\s*(.+)$")
     part_no = _m_str(r"^\s*Vendor PN\s*:\s*(.+)$")
+    serial_no = _m_str(r"^\s*Vendor SN\s*:\s*(.+)$")
     xcvr = _m_str(r"^\s*Transceiver type\s*:\s*(.+)$")
+    connector = _m_str(r"^\s*Connector\s*:\s*(.+)$")
+    reach = _m_str(r"^\s*Length\s*\((SMF[^)]*|OM[1-4][^)]*|50um[^)]*|62\.5um[^)]*)\)\s*:\s*(.+)$")
+    if reach != "—":
+        m_len = re.search(r"^\s*Length\s*\(([^)]+)\)\s*:\s*(.+)$", text, re.IGNORECASE | re.MULTILINE)
+        reach = f"{m_len.group(1)} {m_len.group(2).strip()}" if m_len else reach
     wl_nm = _m_float(r"^\s*Laser wavelength\s*:\s*([\d.]+)\s*nm")
     temp_c = _m_float(r"^\s*Module temperature\s*:\s*([+-]?[\d.]+)\s*degrees C")
     volt_v = _m_float(r"^\s*Module voltage\s*:\s*([\d.]+)\s*V")
+    bias_ma = _m_float(r"^\s*Laser bias current\s*:\s*([\d.]+)\s*mA")
     tx_dbm = _m_float(r"^\s*Laser output power\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
     rx_dbm = _m_float(r"^\s*Receiver signal average optical power\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
+    tx_hi_al = _m_float(r"^\s*Laser output power high alarm threshold\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
+    tx_lo_al = _m_float(r"^\s*Laser output power low alarm threshold\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
+    rx_hi_al = _m_float(r"^\s*Laser rx power high alarm threshold\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
+    rx_lo_warn = _m_float(r"^\s*Laser rx power low warning threshold\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
+    rx_lo_al = _m_float(r"^\s*Laser rx power low alarm threshold\s*:.*?/\s*([+-]?[\d.]+)\s*dBm")
 
     has_data = (
         vendor != "—"
@@ -104,10 +116,20 @@ def parse_ethtool_module_dom(text: str) -> SfpDomState:
     if not has_data:
         return SfpDomState()
 
+    eff_rx_warn = rx_lo_warn if rx_lo_warn is not None else -18.0
+    eff_rx_alarm = rx_lo_al if rx_lo_al is not None else -24.0
+    rx_margin_warn = round(rx_dbm - eff_rx_warn, 2) if rx_dbm is not None else None
+    rx_margin_alarm = round(rx_dbm - eff_rx_alarm, 2) if rx_dbm is not None else None
+    atten_db = round(tx_dbm - rx_dbm, 2) if (tx_dbm is not None and rx_dbm is not None) else None
+
     status = "OK"
-    if (rx_dbm is not None and rx_dbm < -24.0) or (temp_c is not None and temp_c > 75.0):
+    if (
+        (rx_dbm is not None and (rx_dbm < eff_rx_alarm or (rx_hi_al is not None and rx_dbm > rx_hi_al)))
+        or (tx_dbm is not None and ((tx_lo_al is not None and tx_dbm < tx_lo_al) or (tx_hi_al is not None and tx_dbm > tx_hi_al)))
+        or (temp_c is not None and temp_c > 75.0)
+    ):
         status = "ALARM"
-    elif (rx_dbm is not None and rx_dbm < -18.0) or (temp_c is not None and temp_c > 65.0):
+    elif (rx_dbm is not None and rx_dbm < eff_rx_warn) or (temp_c is not None and temp_c > 65.0):
         status = "WARN"
 
     return SfpDomState(
@@ -115,12 +137,24 @@ def parse_ethtool_module_dom(text: str) -> SfpDomState:
         present=True,
         vendor=vendor,
         part_number=part_no,
+        serial_number=serial_no,
         transceiver_type=xcvr,
+        connector_type=connector,
+        reach_summary=reach,
         wavelength_nm=wl_nm,
         temp_c=temp_c,
         voltage_v=volt_v,
+        bias_ma=bias_ma,
         tx_power_dbm=tx_dbm,
         rx_power_dbm=rx_dbm,
+        tx_high_alarm_dbm=tx_hi_al,
+        tx_low_alarm_dbm=tx_lo_al,
+        rx_high_alarm_dbm=rx_hi_al,
+        rx_low_warn_dbm=rx_lo_warn,
+        rx_low_alarm_dbm=rx_lo_al,
+        rx_margin_warn_db=rx_margin_warn,
+        rx_margin_alarm_db=rx_margin_alarm,
+        attenuation_db=atten_db,
         status=status,
     )
 

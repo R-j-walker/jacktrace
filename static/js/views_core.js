@@ -12,8 +12,8 @@ import {
   getChartTheme,
   fmtDistance,
   toggleCableUnit,
-} from './state.js?v=6.6';
-import { openTouchKeyboard } from './keyboard.js?v=6.6';
+} from './state.js?v=6.9';
+import { openTouchKeyboard } from './keyboard.js?v=6.9';
 
 export { toggleCableUnit };
 
@@ -105,7 +105,23 @@ export function selectFaceplatePort(portKey) {
   }
 }
 
-function _buildFpInspectorText(sw, s, selKey, total, sfpBase, sfpCount, target) {
+function _buildSnmpPortMap(s) {
+  const m = new Map();
+  const list = (s && s.snmp && Array.isArray(s.snmp.ports)) ? s.snmp.ports : [];
+  list.forEach(pe => {
+    if (pe && pe.port_number != null) m.set(Number(pe.port_number), pe);
+  });
+  return m;
+}
+
+function _formatSnmpPortBadge(pe) {
+  if (!pe) return '';
+  const st = pe.admin_down ? 'ADMIN DOWN' : (pe.oper_up ? `UP${pe.speed_mbps ? ' ' + (pe.speed_mbps >= 1000 ? (pe.speed_mbps / 1000) + 'G' : pe.speed_mbps + 'M') : ''}` : 'DOWN');
+  const alias = pe.if_alias ? ` · "${pe.if_alias}"` : '';
+  return `${pe.if_name} · ${st}${alias}`;
+}
+
+function _buildFpInspectorText(sw, s, selKey, total, sfpBase, sfpCount, target, snmpMap) {
   const link = (s && s.link) || {};
   const poe = (s && s.poe) || {};
   const vlan = (s && s.vlan) || {};
@@ -114,6 +130,7 @@ function _buildFpInspectorText(sw, s, selKey, total, sfpBase, sfpCount, target) 
   if (String(selKey).startsWith('sfp-')) {
     const idx = parseInt(String(selKey).slice(4), 10) || 0;
     const sfpNum = sfpBase + idx;
+    const sfpSnmp = snmpMap && snmpMap.get(sfpNum);
     if (sfpDom.present && idx === 0) {
       const txS = sfpDom.tx_power_dbm != null ? `Tx ${sfpDom.tx_power_dbm}dBm` : '';
       const rxS = sfpDom.rx_power_dbm != null ? `Rx ${sfpDom.rx_power_dbm}dBm` : '';
@@ -123,21 +140,36 @@ function _buildFpInspectorText(sw, s, selKey, total, sfpBase, sfpCount, target) 
     if (target === sfpNum) {
       return `SFP+ Bay ${sfpNum} (${sw.port_id}) · Connected Uplink (${link.speed_mbps || '?'}M)`;
     }
+    if (sfpSnmp) {
+      return `SFP+ Bay ${sfpNum} · ${_formatSnmpPortBadge(sfpSnmp)}`;
+    }
     return `SFP+ Bay ${sfpNum} (${sw.switch_name || 'Switch'}) · Fiber Uplink Slot (${idx < sfpCount ? 'Ready' : '—'})`;
   }
   const p = parseInt(String(selKey), 10);
   if (!Number.isFinite(p)) return 'Tap any RJ45 port or SFP+ bay to inspect live switch/port telemetry';
+  const pe = snmpMap && snmpMap.get(p);
   if (p === target) {
-    const spd = link.carrier_up ? `${link.speed_mbps >= 2500 ? (link.speed_mbps / 1000).toFixed(1) + 'GbE' : (link.speed_mbps || '?') + 'M'} ${link.duplex}` : 'No Carrier';
-    const poeTxt = poe.supported ? `${poe.standard}${poe.allocated_watts ? ' (' + poe.allocated_watts + 'W)' : ''}` : 'No PoE';
-    const vlanTxt = vlan.native_vlan ? `VLAN ${vlan.native_vlan}` : 'Untagged';
-    const snmpMatched = s && s.snmp && s.snmp.matched_port && s.snmp.matched_port !== '—'
-      ? ` · SNMP Err: RX ${s.snmp.if_in_errors ?? 0}/TX ${s.snmp.if_out_errors ?? 0}`
+    const spd = link.carrier_up ? `${link.speed_mbps >= 2500 ? (link.speed_mbps / 1000).toFixed(1) + 'G' : (link.speed_mbps || '?') + 'M'}` : 'No Carrier';
+    const poeShort = poe.standard
+      ? poe.standard.replace(/^802\.3[a-z]+\s+/i, '').trim()
+      : 'PoE';
+    const poeTxt = poe.supported ? `${poeShort}${poe.allocated_watts ? ' ' + poe.allocated_watts + 'W' : ''}` : 'No PoE';
+    const vlanTxt = vlan.native_vlan ? `V${vlan.native_vlan}` : 'Untagged';
+    const sn = (s && s.snmp) || {};
+    const aliasTxt = (sn.matched_if_alias || (pe && pe.if_alias) || '').trim();
+    const aliasPart = aliasTxt ? ` · "${aliasTxt}"` : '';
+    const macCnt = Array.isArray(sn.matched_port_macs) ? sn.matched_port_macs.length : 0;
+    const macPart = macCnt ? ` · ${macCnt} MAC${macCnt === 1 ? '' : 's'}` : '';
+    const snmpMatched = sn.matched_port && sn.matched_port !== '—'
+      ? ` · Err ${sn.if_in_errors ?? 0}/${sn.if_out_errors ?? 0}`
       : '';
-    return `Port ${p} (${sw.port_id || 'This Port'}) · ${spd} · ${poeTxt} · ${vlanTxt} · ${link.rx_crc_errors || 0} CRC${snmpMatched}`;
+    return `Port ${p} (${sw.port_id || 'This Port'})${aliasPart} · ${spd} · ${poeTxt} · ${vlanTxt} · ${link.rx_crc_errors || 0} CRC${macPart}${snmpMatched}`;
+  }
+  if (pe) {
+    return `Port ${p} · ${_formatSnmpPortBadge(pe)}`;
   }
   if (peers.has(p)) {
-    return `Port ${p} · Active Peer Port on ${sw.switch_name || 'Switch'} (tap SNMPv2c tab for per-port counters)`;
+    return `Port ${p} · Active Peer Port on ${sw.switch_name || 'Switch'} (tap SNMP tab for per-port status/aliases)`;
   }
   return `Port ${p} · Down / Unpatched on ${sw.switch_name || 'Switch'}`;
 }
@@ -152,6 +184,22 @@ export function renderFaceplate(sw, blink, fullSnap = null) {
   const total = (sw.panel && sw.panel.total_ports) ? sw.panel.total_ports : 24;
   const target = sw.detected && sw.panel ? sw.panel.port_number : null;
   const peers = new Set((sw.panel && sw.panel.active_peer_ports) || []);
+  const snmpMap = _buildSnmpPortMap(s);
+
+  const _portClassAndTitle = (p) => {
+    const isTgt = p === target;
+    if (isTgt) {
+      const pe = snmpMap.get(p);
+      const tTitle = pe ? `Port ${p} — ${_formatSnmpPortBadge(pe)}` : `Port ${p} (Connected)`;
+      return { cls: targetCls, title: tTitle };
+    }
+    const pe = snmpMap.get(p);
+    if (pe) {
+      const cls = pe.oper_up ? ((pe.speed_mbps != null && pe.speed_mbps < 1000) ? 'peer-slow' : 'peer') : (pe.admin_down ? 'admin-down' : '');
+      return { cls, title: `Port ${p} — ${_formatSnmpPortBadge(pe)}` };
+    }
+    return { cls: peers.has(p) ? 'peer' : '', title: `Port ${p}` };
+  };
 
   if (!S.selectedFpPort && target) {
     S.selectedFpPort = String(target);
@@ -159,7 +207,10 @@ export function renderFaceplate(sw, blink, fullSnap = null) {
   const selKey = S.selectedFpPort || (target ? String(target) : '');
 
   const fpTitle = document.getElementById('fp-title');
-  if (fpTitle) fpTitle.textContent = `${total}-PORT PANEL MAP`;
+  if (fpTitle) {
+    const upCnt = s.snmp && s.snmp.ports_total_count ? ` (${s.snmp.ports_up_count}/${s.snmp.ports_total_count} UP)` : '';
+    fpTitle.textContent = `${total}-PORT PANEL MAP${upCnt}`;
+  }
   grid.classList.remove('cols-8', 'cols-12', 'cols-24');
   if (card) card.classList.toggle('wide-48', total > 24);
 
@@ -188,10 +239,10 @@ export function renderFaceplate(sw, blink, fullSnap = null) {
     if (fpFoot) fpFoot.textContent = 'Single Row (01–08) + SFP+ Uplinks';
     for (let p = 1; p <= 8; p++) {
       const isTgt = p === target;
-      const cls = isTgt ? targetCls : (peers.has(p) ? 'peer' : '');
+      const { cls, title } = _portClassAndTitle(p);
       const selCls = selKey === String(p) ? 'selected' : '';
       const poeMark = (isTgt && poeSupported) ? '<span class="rj-poe-mark">⚡</span>' : '';
-      cells.push(`<button type="button" class="rj-cell ${cls} ${selCls}" data-action="selectFaceplatePort" data-arg="${p}" title="Port ${p}">${poeMark}${p}</button>`);
+      cells.push(`<button type="button" class="rj-cell ${cls} ${selCls}" data-action="selectFaceplatePort" data-arg="${p}" title="${esc(title)}">${poeMark}${p}</button>`);
     }
   } else {
     const cols = Math.min(24, Math.max(8, Math.floor(total / 2)));
@@ -201,11 +252,11 @@ export function renderFaceplate(sw, blink, fullSnap = null) {
       for (let c = 0; c < cols; c++) {
         const p = start + c * 2;
         const isTgt = p === target;
-        const cls = isTgt ? targetCls : (peers.has(p) ? 'peer' : '');
+        const { cls, title } = _portClassAndTitle(p);
         const selCls = selKey === String(p) ? 'selected' : '';
         const poeMark = (isTgt && poeSupported) ? '<span class="rj-poe-mark">⚡</span>' : '';
         const lbl = String(p).padStart(2, '0');
-        cells.push(`<button type="button" class="rj-cell ${cls} ${selCls}" data-action="selectFaceplatePort" data-arg="${p}" title="Port ${lbl}">${poeMark}${lbl}</button>`);
+        cells.push(`<button type="button" class="rj-cell ${cls} ${selCls}" data-action="selectFaceplatePort" data-arg="${p}" title="${esc(title)}">${poeMark}${lbl}</button>`);
       }
     }
   }
@@ -222,16 +273,18 @@ export function renderFaceplate(sw, blink, fullSnap = null) {
     for (let i = 0; i < sfpCount; i++) {
       const sfpNum = sfpBase + i;
       const key = `sfp-${i}`;
-      const isActive = (target === sfpNum) || (i === 0 && Boolean(sfpDom.present));
+      const sfpSnmp = snmpMap.get(sfpNum);
+      const isActive = (target === sfpNum) || (i === 0 && Boolean(sfpDom.present)) || Boolean(sfpSnmp && sfpSnmp.oper_up);
       const isSel = selKey === key ? 'selected' : '';
-      sfpHtml += `<button type="button" class="rj-cell sfp-bay ${isActive ? 'active' : ''} ${isSel}" data-action="selectFaceplatePort" data-arg="${key}" title="SFP+ Uplink ${sfpNum}">S${sfpNum}</button>`;
+      const sfpTitle = sfpSnmp ? `SFP+ ${sfpNum} — ${_formatSnmpPortBadge(sfpSnmp)}` : `SFP+ Uplink ${sfpNum}`;
+      sfpHtml += `<button type="button" class="rj-cell sfp-bay ${isActive ? 'active' : ''} ${isSel}" data-action="selectFaceplatePort" data-arg="${key}" title="${esc(sfpTitle)}">S${sfpNum}</button>`;
     }
     if (hasChanged('fp-sfp-bank', sfpHtml)) sfpBank.innerHTML = sfpHtml;
   }
 
   const inspEl = document.getElementById('fp-inspector');
   if (inspEl) {
-    const txt = _buildFpInspectorText(sw, s, selKey, total, sfpBase, sfpCount, target);
+    const txt = _buildFpInspectorText(sw, s, selKey, total, sfpBase, sfpCount, target, snmpMap);
     if (hasChanged('fp-inspector', txt)) inspEl.textContent = txt;
   }
 }
@@ -287,7 +340,7 @@ export function renderTdrSection(s) {
 
   const unitBtn = document.getElementById('btn-cable-unit');
   if (unitBtn) {
-    unitBtn.textContent = S.cableUnit === 'ft' ? 'Units: ft' : 'Units: m';
+    unitBtn.textContent = S.cableUnit === 'ft' ? 'ft' : 'm';
     unitBtn.classList.toggle('active', S.cableUnit === 'ft');
   }
 
@@ -395,8 +448,8 @@ export function renderTdrSection(s) {
 }
 
 export function setLinkTab(tab) {
-  S.linkActiveTab = ['tdr', 'wiremap'].includes(tab) ? tab : 'tdr';
-  ['tdr', 'wiremap'].forEach(t => {
+  S.linkActiveTab = ['tdr', 'wiremap', 'optics'].includes(tab) ? tab : 'tdr';
+  ['tdr', 'wiremap', 'optics'].forEach(t => {
     const btn = document.getElementById('ltab-' + t);
     const pane = document.getElementById('link-pane-' + t);
     if (btn) btn.classList.toggle('active', t === S.linkActiveTab);

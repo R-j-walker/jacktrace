@@ -14,7 +14,7 @@ import segno
 from PIL import Image, ImageDraw, ImageFont
 
 from .audit import DATA_DIR
-from .models import BluetoothPrinterDevice, PrinterState, SavedWallPort, TesterSnapshot
+from .models import BluetoothPrinterDevice, PrinterState, SavedWallPort, StagedDevice, TesterSnapshot
 
 DEFAULT_PRINTER_SETTINGS_PATH = DATA_DIR / "printer_settings.json"
 PRINTER_MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
@@ -283,6 +283,51 @@ def build_wall_drop_label_frames(port: SavedWallPort, protocol: str = "escpos") 
         return frames, preview
     raw, preview = build_wall_drop_label(port)
     return [raw], preview
+
+
+def _staging_label_parts(dev: StagedDevice) -> Tuple[List[str], str, str]:
+    tag = dev.asset_tag or dev.mac[-8:]
+    lines = [
+        f"BENCH STAGED | {_ascii_safe(dev.session_name, 17)}",
+        "--------------------------------",
+        f"TAG:    {_ascii_safe(tag, 24)}",
+        f"MAC:    {_ascii_safe(dev.mac, 24)}",
+        f"VENDOR: {_ascii_safe(dev.vendor, 24)}",
+        f"IP:     {_ascii_safe(dev.assigned_ip, 24)}",
+        f"POE:    {_ascii_safe(dev.poe_summary, 24)}",
+        f"HOST:   {_ascii_safe(dev.hostname, 24)}",
+    ]
+    if dev.notes:
+        lines.append(f"NOTE:   {_ascii_safe(dev.notes, 24)}")
+    lines.append("--------------------------------")
+    qr_data = f"{tag}|{dev.mac}|{dev.assigned_ip}|{dev.vendor}"
+    preview = "\n".join([f"      [ {tag} ]", *lines, f"[QR] {qr_data[:27]}"])
+    return lines, qr_data, preview
+
+
+def build_staging_asset_label_frames(dev: StagedDevice, protocol: str = "escpos") -> Tuple[List[bytes], str]:
+    """Build print frames and preview for a bench-staged device asset sticker."""
+    lines, qr_data, preview = _staging_label_parts(dev)
+    title = dev.asset_tag or dev.mac[-8:]
+    if protocol == "orgbro_x3":
+        frames = render_label_to_orgbro_x3_frames(title, lines, qr_data)
+        return frames, preview
+    raw = bytearray()
+    raw.extend(ESC_INIT)
+    raw.extend(ESC_ALIGN_CENTER)
+    raw.extend(ESC_BOLD_ON)
+    raw.extend(GS_SIZE_DOUBLE)
+    raw.extend((_ascii_safe(title, 14) + "\n").encode("ascii"))
+    raw.extend(GS_SIZE_NORMAL)
+    raw.extend(ESC_BOLD_OFF)
+    raw.extend(ESC_ALIGN_LEFT)
+    for ln in lines:
+        raw.extend((ln + "\n").encode("ascii"))
+    raw.extend(ESC_ALIGN_CENTER)
+    raw.extend(_escpos_qr(qr_data))
+    raw.extend(b"\n\n\n")
+    raw.extend(GS_PARTIAL_CUT)
+    return [bytes(raw)], preview
 
 
 def _live_receipt_parts(snap: TesterSnapshot) -> Tuple[List[str], str, str]:

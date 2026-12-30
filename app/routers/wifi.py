@@ -20,7 +20,7 @@ async def api_wifi_scan(rt=Depends(get_runtime)):
 @router.post("/api/wifi/walk/start", response_model=TesterSnapshot)
 async def api_wifi_walk_start(req: WifiWalkRequest, rt=Depends(get_runtime)):
     try:
-        await rt.wifi_mgr.start_walk(req.bssid, demo_mode=rt.demo_mode)
+        await rt.wifi_mgr.start_walk(req.bssid, demo_mode=rt.demo_mode, mode=req.mode)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:

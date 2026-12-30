@@ -1,6 +1,6 @@
 // JackTrace ES Module Entrypoint & Global Coordinator
 
-import { S, H, applyThemeMode, toggleThemeMode, acceptConfirmModal, closeConfirmModal, formatRedactedJson } from './js/state.js?v=6.6';
+import { S, H, applyThemeMode, toggleThemeMode, acceptConfirmModal, closeConfirmModal, formatRedactedJson } from './js/state.js?v=6.9';
 import {
   toggleKbVirtualKeys,
   closeTouchKeyboard,
@@ -19,7 +19,7 @@ import {
   renderCmdPaletteResults,
   runCmdPaletteIdx,
   onCmdPaletteKey,
-} from './js/keyboard.js?v=6.6';
+} from './js/keyboard.js?v=6.9';
 import {
   drillAutoTestStep,
   openLiveFaultAction,
@@ -44,7 +44,7 @@ import {
   openCustomNvp,
   toggleCableUnit,
   selectFaceplatePort,
-} from './js/views_core.js?v=6.6';
+} from './js/views_core.js?v=6.9';
 import {
   renderPingCanvas,
   renderBurnInCanvas,
@@ -129,13 +129,14 @@ import {
   scanWifiNow,
   walkWifiAp,
   walkConnectedWifi,
+  startRoamWalk,
   toggleWifiWalk,
   joinSurveyWifiIdx,
   toggleHighlightWifiAp,
   openWifiSearch,
   clearWifiSearch,
   cycleWifiSort,
-} from './js/views_diag.js?v=6.6';
+} from './js/views_diag.js?v=6.9';
 import {
   openAuthPinModal,
   submitAuthPin,
@@ -257,7 +258,7 @@ import {
   auditSheetPrint,
   auditSheetEditNotes,
   auditSheetDelete,
-} from './js/views_audit_sys.js?v=6.6';
+} from './js/views_audit_sys.js?v=6.9';
 import {
   applyPentestTheme,
   onModePillClick,
@@ -305,7 +306,43 @@ import {
   serialClearTerm,
   openSerialKeyboard,
   serialDownloadLog,
-} from './js/views_pentest_serial.js?v=6.6';
+  serialAutoBaud,
+  serialBackupConfig,
+  openAddSerialMacro,
+  runSerialMacroIdx,
+  deleteSerialMacroIdx,
+} from './js/views_pentest_serial.js?v=6.9';
+import {
+  renderOpticsPane,
+  renderSlaPane,
+  toggleSlaProbe,
+  setSlaInterval,
+  editSlaTarget,
+  editSlaWebhook,
+  toggleSlaPrometheus,
+  toggleSlaWebhook,
+  testSlaWebhook,
+  renderVoipPane,
+  editVoipTarget,
+  runVoipQosNow,
+  toggleVoipResponder,
+  renderFloorplanPane,
+  setFloorplanMode,
+  loadDemoFloorplan,
+  triggerFloorplanUpload,
+  handleFloorplanFileChange,
+  clearFloorplanHeat,
+  clearFloorplanAll,
+  onFloorplanCanvasClick,
+  renderStagingPane,
+  toggleStagingDhcp,
+  editStagingOpt,
+  captureStagedDevice,
+  editStagedTag,
+  printStagedDevice,
+  deleteStagedDevice,
+  clearStagedDevices,
+} from './js/views_pro.js?v=6.9';
 
 export function toggleToolsDrawer() {
   const d = document.getElementById('tools-drawer');
@@ -334,7 +371,7 @@ export function nav(viewId) {
   S.currentView = viewId;
   closeToolsDrawer();
   const allViews = [
-    'home', 'autotest', 'sw', 'link', 'diag', 'scan', 'wifi', 'sec', 'audit', 'serial',
+    'home', 'autotest', 'sw', 'link', 'diag', 'scan', 'wifi', 'sec', 'audit', 'staging', 'serial',
     'pt-hub', 'pt-recon', 'pt-sniff', 'pt-nac', 'pt-wifi'
   ];
   allViews.forEach(v => {
@@ -351,6 +388,7 @@ export function nav(viewId) {
     wifi: 'rail-wifi',
     sec: 'rail-sec',
     audit: S.pentestUiActive ? 'rail-pt-log' : 'rail-audit',
+    staging: 'rail-staging',
     serial: 'rail-serial',
     'pt-hub': 'rail-pt-hub',
     'pt-recon': 'rail-pt-recon',
@@ -359,7 +397,7 @@ export function nav(viewId) {
     'pt-wifi': 'rail-pt-wifi'
   };
   [
-    'rail-home', 'rail-autotest', 'rail-sw', 'rail-link', 'rail-diag', 'rail-scan', 'rail-wifi', 'rail-sec', 'rail-audit', 'rail-serial',
+    'rail-home', 'rail-autotest', 'rail-sw', 'rail-link', 'rail-diag', 'rail-scan', 'rail-wifi', 'rail-sec', 'rail-audit', 'rail-staging', 'rail-serial',
     'rail-pt-hub', 'rail-pt-recon', 'rail-pt-sniff', 'rail-pt-nac', 'rail-pt-wifi', 'rail-pt-log'
   ].forEach(id => {
     const r = document.getElementById(id);
@@ -367,7 +405,7 @@ export function nav(viewId) {
   });
   const toolsBtn = document.getElementById('rail-tools');
   if (toolsBtn) {
-    toolsBtn.classList.toggle('active', ['scan', 'sec', 'serial', 'autotest'].includes(viewId));
+    toolsBtn.classList.toggle('active', ['scan', 'sec', 'serial', 'autotest', 'staging'].includes(viewId));
   }
   const titles = {
     home: 'LIVE WORKBENCH',
@@ -379,6 +417,7 @@ export function nav(viewId) {
     wifi: 'WI-FI SPECTRUM',
     sec: 'SECURITY & TAP',
     audit: 'AUDIT & SYNC',
+    staging: 'BENCH STAGING',
     serial: 'SERIAL CONSOLE',
     'pt-hub': 'PENTEST HUB',
     'pt-recon': 'ACTIVE RECON',
@@ -437,8 +476,13 @@ export function renderActiveView(s) {
     else if (S.swTab === 'snmp') renderSnmpPane(s);
   } else if (S.currentView === 'link') {
     renderLinkView(s);
+    if (S.linkActiveTab === 'optics' || (document.body.classList.contains('app-mode') && window.innerWidth >= 1080 && window.innerHeight >= 580)) {
+      renderOpticsPane(s);
+    }
   } else if (S.currentView === 'diag') {
-    renderDiagnosticsView(s);
+    if (S.diagTab === 'sla') renderSlaPane(s.sla || {});
+    else if (S.diagTab === 'voip') renderVoipPane(s.voip || {});
+    else renderDiagnosticsView(s);
   } else if (S.currentView === 'scan') {
     if (S.scanTab === 'services') renderServicesPane(s.services || {});
     else renderScanView(s.scan);
@@ -452,8 +496,11 @@ export function renderActiveView(s) {
     }
   } else if (S.currentView === 'audit') {
     if (S.auditTab === 'log') renderAuditView(s.audit);
+    else if (S.auditTab === 'map') renderFloorplanPane(s.floorplan || {});
     else if (S.auditTab === 'sync') renderSyncPane(s.sync || {});
     else if (S.auditTab === 'printer') renderPrinterPane(s.printer || {}, s.audit || {});
+  } else if (S.currentView === 'staging') {
+    renderStagingPane(s.staging || {});
   } else if (S.currentView === 'serial') {
     renderSerialPane(s.serial || {});
   } else if (S.currentView.startsWith('pt-')) {
@@ -813,6 +860,7 @@ const ACTIONS = Object.assign(Object.create(null), {
   scanWifiNow,
   walkWifiAp,
   walkConnectedWifi,
+  startRoamWalk,
   toggleWifiWalk,
   joinSurveyWifiIdx,
   toggleHighlightWifiAp,
@@ -964,6 +1012,40 @@ const ACTIONS = Object.assign(Object.create(null), {
   serialClearTerm,
   openSerialKeyboard,
   serialDownloadLog,
+  serialAutoBaud,
+  serialBackupConfig,
+  openAddSerialMacro,
+  runSerialMacroIdx,
+  deleteSerialMacroIdx,
+  renderOpticsPane,
+  renderSlaPane,
+  toggleSlaProbe,
+  setSlaInterval,
+  editSlaTarget,
+  editSlaWebhook,
+  toggleSlaPrometheus,
+  toggleSlaWebhook,
+  testSlaWebhook,
+  renderVoipPane,
+  editVoipTarget,
+  runVoipQosNow,
+  toggleVoipResponder,
+  renderFloorplanPane,
+  setFloorplanMode,
+  loadDemoFloorplan,
+  triggerFloorplanUpload,
+  handleFloorplanFileChange,
+  clearFloorplanHeat,
+  clearFloorplanAll,
+  onFloorplanCanvasClick,
+  renderStagingPane,
+  toggleStagingDhcp,
+  editStagingOpt,
+  captureStagedDevice,
+  editStagedTag,
+  printStagedDevice,
+  deleteStagedDevice,
+  clearStagedDevices,
 });
 
 function _parseDataArg(el) {
@@ -982,7 +1064,7 @@ function _dispatchDataAction(el, ev) {
   if (typeof fn !== 'function') return;
   if (el.getAttribute('data-prevent') === '1') ev.preventDefault();
   if (el.getAttribute('data-stop') === '1') ev.stopPropagation();
-  if (actName === 'closeCmdPaletteBackdrop') {
+  if (actName === 'closeCmdPaletteBackdrop' || actName === 'onFloorplanCanvasClick') {
     fn(ev);
     return;
   }

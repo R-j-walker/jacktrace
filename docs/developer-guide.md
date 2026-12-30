@@ -12,7 +12,7 @@ This document is for contributors, integrators, and power users who want to unde
 | Module / Package | Responsibility |
 | :--- | :--- |
 | `app/main.py` | FastAPI application, `TesterRuntime` background poll/retry loops, WebSocket broadcasters (`/ws` and `/ws/mobile`), LAN auth middleware |
-| `app/routers/` | Modular route definitions split by domain: `core.py` (UI, `/mobile`, snapshots, TDR, blinker), `diagnostics.py` (AutoTest, Ping, Trace/MTR, Speed, iPerf3, Burn-In, DNS, Services, Scan, Security, VLAN, SNMP), `audit.py` (jobs, reports, PCAP, hotspot, sync, BT printer), `pentest_serial.py` (Pentest Mode, Tailcat, Serial Console), `system.py` (NICs/Tap, static IP, 802.1X, system controls, diag zip), `wifi.py` (Wi-Fi survey, walk meter, client) |
+| `app/routers/` | Modular route definitions split by domain: `core.py` (UI, `/mobile`, snapshots, TDR, blinker), `diagnostics.py` (AutoTest, Ping, Trace/MTR, Speed, iPerf3, Burn-In, DNS, Services, Scan, Security, VLAN, SNMP), `audit.py` (jobs, reports, PCAP, hotspot, sync, BT printer), `pentest_serial.py` (Pentest Mode, Tailcat, Serial Console), `pro_features.py` (SLA Probe, `/metrics`, VoIP/QoS, Floorplan, Bench Staging), `system.py` (NICs/Tap, static IP, 802.1X, system controls, diag zip), `wifi.py` (Wi-Fi survey, walk meter, client) |
 | `app/models.py`, `app/schemas.py` | Pydantic telemetry snapshots (`TesterSnapshot` and sub-models) and request/response schemas |
 | `app/config.py`, `app/demo_data.py`, `app/deps.py` | `NETTESTER_*` settings, automatic wired/wireless interface discovery, 4 interactive demo scenarios, runtime dependency registry |
 | `app/auth.py` | `LanAuthManager` — per-boot 6-digit Remote Access PIN, HMAC session cookie, WebSocket Origin guard, QR portal token, brute-force rate limiter |
@@ -22,14 +22,15 @@ This document is for contributors, integrators, and power users who want to unde
 | `app/scanner.py`, `app/oui_db.py`, `app/host_inspect.py`, `app/service_discovery.py` | `/24` ARP sweep + NetBIOS (`UDP/137`), offline IEEE OUI vendor lookup, 17-port TCP Deep Dive, HTTP `<title>`, Wake-on-LAN, and pure-Python mDNS/Bonjour + SSDP browser & `_iperf3._tcp` advertiser |
 | `app/sniffer.py`, `app/security.py`, `app/vlan_probe.py`, `app/snmp_client.py` | Raw `AF_PACKET` L2/STP/DHCP/EAPOL/ARP sniffer, `.pcap` capture manager, Rogue DHCP probe, `0–100` (`A`–`F`) security scorer, ephemeral 802.1Q VLAN prober, and pure-Python SNMPv2c/v3 client |
 | `app/wifi_survey.py`, `app/wifi_client.py` | `iw` 2.4/5/6 GHz survey + 60-sample Signal Walk Meter, and `nmcli` Wi-Fi client manager |
-| `app/audit.py`, `app/sync_client.py`, `app/printer.py` | SQLite WAL wall-drop logger, baseline capture & drift checks, QR portal, formula-sanitized CSV + `fpdf2` PDF + JSON exports, Webhook/NetBox offline retry queue, and BlueZ RFCOMM thermal printer (`58 mm` ESC/POS & Orgbro X3 raster) |
+| `app/audit.py`, `app/sync_client.py`, `app/printer.py`, `app/floorplan.py` | SQLite WAL wall-drop logger, baseline capture & drift checks, QR portal, formula-sanitized CSV + `fpdf2` PDF (with optional annotated floorplan page) + JSON exports, Webhook/NetBox offline retry queue, BlueZ RFCOMM thermal printer (`58 mm` ESC/POS & Orgbro X3 raster), and Pillow IDW floorplan pin-drop/heatmap manager |
+| `app/sla_probe.py`, `app/voip_qos.py`, `app/staging.py` | Leave-behind SLA probe (SQLite rollups, transition webhooks, Prometheus `/metrics`), ITU-T G.107 E-Model VoIP/QoS tester + UDP `:5064` echo responder & SIP ALG check, and wired-only ephemeral Bench Staging DHCP (Options 43/66/150) inventory |
 | `app/net_config.py`, `app/dot1x.py`, `app/nic_tap.py`, `app/serial_console.py`, `app/system_ctrl.py` | Non-persistent wired Static IPv4 & DHCP renew, ephemeral wired 802.1X PEAP/TTLS tester, Multi-NIC + `br0` Inline Tap, `pyserial` WebSocket Switch Console, and DSI/Wayland/OverlayFS/power/diag-zip controls |
 | `app/version.py`, `app/updater.py` | Single-source `APP_VERSION`, strict SemVer parsing/comparison (filtering out `os-*` ISO tags), periodic ETag-cached GitHub Release checker, SHA-256 verification, safe tarball extraction, staged install with smoke test + automatic rollback |
 | `app/pentest_mode.py`, `app/pentest_recon.py`, `app/pentest_sniffer.py`, `app/pentest_nac.py`, `app/pentest_wifi.py`, `app/tailcat_mgr.py` | Pentest Mode authorization gate, bounded `nmap`/TLS/SNMP recon, passive exposure & redacted cleartext analyzer, safe MAC clone/spoof with permanent MAC recovery, USB Wi-Fi rogue AP watch, and Tailcat tunnel manager |
 
 ### Frontend (`static/`)
 - `static/index.html` & `static/style.css` — Single-page kiosk (`?kiosk=1`) and responsive App Mode (`?mode=app`) UI with Dark Matte-Graphite, Sunlight High-Contrast, and Crimson Pentest themes.
-- `static/app.js` + `static/js/` (`state.js`, `keyboard.js`, `views_core.js`, `views_diag.js`, `views_audit_sys.js`, `views_pentest_serial.js`) — Modular frontend handling WebSocket reconnection, view-gated DOM diffing, DPR-sharp canvases (Ping sparkline, Channel Overlap graph, Walk Meter), Command Palette (`Ctrl+K`), ANSI-stripped Serial Console, and touch keyboard.
+- `static/app.js` + `static/js/` (`state.js`, `keyboard.js`, `views_core.js`, `views_diag.js`, `views_audit_sys.js`, `views_pentest_serial.js`, `views_pro.js`) — Modular frontend handling WebSocket reconnection, view-gated DOM diffing, DPR-sharp canvases (Ping sparkline, Channel Overlap graph, Walk Meter, SLA chart, Floorplan heatmap), Command Palette (`Ctrl+K`), ANSI-stripped Serial Console, and touch keyboard.
 - `static/mobile.html`, `static/mobile.css`, `static/mobile.js` — Lightweight portrait Mobile Companion UI served at `/mobile` backed by `/ws/mobile`.
 
 ---
@@ -55,7 +56,7 @@ This document is for contributors, integrators, and power users who want to unde
 
 Runtime configuration and logs are stored in `data/` (ignored by Git):
 
-- `data/jacktrace_audit.db` — SQLite WAL database for audit jobs, saved `wall_ports`, `sync_queue` offline retries, and Burn-In run history
+- `data/jacktrace_audit.db` — SQLite WAL database for audit jobs, saved `wall_ports`, `sync_queue` offline retries, Burn-In run history, SLA samples/alerts, floorplan metadata/pins/Wi-Fi points, and staged bench devices
 - `data/hotspot_pass.txt` — Auto-generated per-device `JT-XXXX-XXXX` WPA2 passphrase for `JackTrace-AP` (mode `0600`)
 - `data/sync_settings.json` — Webhook URL/Bearer token, NetBox URL/API token, and auto-sync preferences
 - `data/printer_settings.json` — Paired Bluetooth printer MAC, name, RFCOMM channel, and protocol override (`auto` / `escpos` / `orgbro_x3`)
@@ -63,6 +64,10 @@ Runtime configuration and logs are stored in `data/` (ignored by Git):
 - `data/vlan_settings.json` — Custom 802.1Q VLAN Trunk Prober presets
 - `data/snmp_settings.json` — Saved SNMPv2c/v3 settings (server-side only)
 - `data/original_macs.json` — Permanent hardware MAC addresses stored prior to any MAC spoofing for guaranteed recovery
+- `data/serial_macros.json` — User-defined serial switch console command macros (up to 12)
+- `data/serial_configs/` — Timestamped switch running-config backups captured via the Serial Console (`switch_cfg_*.cfg`, keeps newest 20)
+- `data/sla_settings.json` — Leave-behind SLA probe targets, interval, thresholds, webhook settings, and Prometheus `/metrics` opt-in
+- `data/floorplans/` — Normalized PNG floorplan images keyed by audit job slug
 - `data/update_settings.json` — OTA updater preferences (`auto_check`, `include_prereleases`, `check_interval_hours`), cached GitHub `ETag`, and last-seen release metadata
 - `data/.rollback_backup/` — Previous managed application snapshot retained for one-tap manual or automatic rollback
 
@@ -91,15 +96,19 @@ Runtime configuration and logs are stored in `data/` (ignored by Git):
 
 | Group | Endpoints |
 | :--- | :--- |
-| **UI, Mobile, Auth & Live Stream** | `GET /`, `GET /mobile`, `WS /ws`, `WS /ws/mobile`, `GET /api/snapshot`, `GET /api/mobile/summary`, `POST /api/mobile/blink`, `POST /api/mobile/save`, `POST /api/mobile/autotest`, `POST /api/mobile/port/{row_id}/notes`, `POST /api/rescan`, `POST /api/mode`, `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` |
+| **UI, Mobile, Auth & Live Stream** | `GET /`, `GET /mobile`, `WS /ws`, `WS /ws/mobile`, `GET /api/snapshot`, `GET /api/mobile/summary`, `GET /api/mobile/ports`, `POST /api/mobile/blink`, `POST /api/mobile/save`, `POST /api/mobile/autotest`, `POST /api/mobile/port/{row_id}/notes`, `POST /api/rescan`, `POST /api/mode`, `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` |
 | **Link, TDR & PHY** | `POST /api/tdr/run`, `POST /api/tdr/calibration`, `POST /api/stress`, `POST /api/phy/reset-counters` |
 | **Switch, Blink, VLAN & SNMP** | `POST /api/blink/toggle`, `POST /api/vlan/presets`, `POST /api/vlan/probe`, `POST /api/snmp/query` |
-| **Serial Switch Console** | `WS /ws/serial`, `GET /api/serial/ports`, `POST /api/serial/connect`, `POST /api/serial/disconnect`, `POST /api/serial/send`, `POST /api/serial/break`, `POST /api/serial/clear` |
+| **Serial Switch Console** | `WS /ws/serial`, `GET /api/serial/ports`, `POST /api/serial/connect`, `POST /api/serial/disconnect`, `POST /api/serial/send`, `POST /api/serial/break`, `POST /api/serial/clear`, `POST /api/serial/autobaud`, `POST /api/serial/backup-config`, `GET /api/serial/backups/{filename}`, `POST /api/serial/macros` |
 | **AutoTest, Path, Burn-In & DNS** | `POST /api/autotest/config`, `POST /api/autotest/run`, `POST /api/diag/ping/start`, `POST /api/diag/ping/stop`, `POST /api/diag/traceroute`, `POST /api/diag/mtr/start`, `POST /api/diag/mtr/stop`, `POST /api/diag/speedtest`, `POST /api/diag/mtu`, `POST /api/diag/dns`, `POST /api/diag/iperf/client`, `POST /api/diag/iperf/server`, `POST /api/diag/iperf/targets`, `POST /api/diag/iperf/discover`, `POST /api/diag/burnin/start`, `POST /api/diag/burnin/stop`, `POST /api/diag/burnin/marker`, `GET /api/diag/burnin/export.csv`, `GET /api/diag/burnin/history`, `GET /api/diag/burnin/runs/{run_id}.csv`, `DELETE /api/diag/burnin/runs/{run_id}` |
 | **Subnet Scan, Services & WoL** | `POST /api/scan/start`, `POST /api/host/inspect`, `POST /api/host/wol`, `GET /api/services`, `POST /api/services/scan` |
 | **Wi-Fi Survey & Client** | `POST /api/wifi/scan`, `POST /api/wifi/walk/start`, `POST /api/wifi/walk/stop`, `GET /api/wifi/client/status`, `POST /api/wifi/client/scan`, `POST /api/wifi/client/connect`, `POST /api/wifi/client/disconnect`, `POST /api/wifi/client/forget` |
 | **Security & Forensics** | `POST /api/security/probe`, `POST /api/audit/pcap/start`, `POST /api/audit/pcap/stop`, `GET /api/audit/latest.pcap`, `POST /api/sniffer/clear-exposure` |
-| **Audit, Baselines, Sync & BT Printer** | `POST /api/audit/save`, `DELETE /api/audit/port/{row_id}`, `POST /api/audit/port/{row_id}/notes`, `POST /api/audit/baseline/capture`, `DELETE /api/audit/baseline`, `POST /api/audit/job`, `POST /api/audit/job/switch`, `DELETE /api/audit/job/{job_name}`, `GET /api/audit/job/profile`, `POST /api/audit/job/profile`, `POST /api/audit/prefix`, `GET /api/audit/report.pdf`, `GET /api/audit/report.csv`, `GET /api/audit/report.json`, `POST /api/audit/hotspot`, `POST /api/sync/config`, `POST /api/sync/test-netbox`, `POST /api/sync/push-job`, `POST /api/sync/flush`, `POST /api/sync/queue/clear`, `POST /api/printer/scan`, `POST /api/printer/select`, `POST /api/printer/print-live`, `POST /api/printer/print-port/{row_id}` |
+| **Audit, Baselines, Sync & BT Printer** | `GET /api/audit/ports`, `POST /api/audit/save`, `DELETE /api/audit/port/{row_id}`, `POST /api/audit/port/{row_id}/notes`, `POST /api/audit/baseline/capture`, `DELETE /api/audit/baseline`, `POST /api/audit/job`, `POST /api/audit/job/switch`, `DELETE /api/audit/job/{job_name}`, `GET /api/audit/job/profile`, `POST /api/audit/job/profile`, `POST /api/audit/prefix`, `GET /api/audit/report.pdf`, `GET /api/audit/report.csv`, `GET /api/audit/report.json`, `POST /api/audit/hotspot`, `POST /api/sync/config`, `POST /api/sync/test-netbox`, `POST /api/sync/push-job`, `POST /api/sync/flush`, `POST /api/sync/queue/clear`, `POST /api/printer/scan`, `POST /api/printer/select`, `POST /api/printer/print-live`, `POST /api/printer/print-port/{row_id}` |
+| **SLA Probe & Prometheus** | `POST /api/sla/config`, `POST /api/sla/start`, `POST /api/sla/stop`, `POST /api/sla/test-webhook`, `GET /api/sla/export.csv`, `GET /metrics` |
+| **VoIP / Real-Time QoS** | `POST /api/voip/run`, `POST /api/voip/responder` |
+| **Floorplan & Heatmap** | `GET /api/floorplan/image`, `POST /api/floorplan/upload`, `POST /api/floorplan/demo`, `DELETE /api/floorplan`, `POST /api/floorplan/pins`, `DELETE /api/floorplan/pins/{pin_id}`, `POST /api/floorplan/wifi-points`, `DELETE /api/floorplan/wifi-points` |
+| **Bench Staging Kit** | `POST /api/staging/dhcp`, `POST /api/staging/capture`, `POST /api/staging/device/{device_id}/notes`, `DELETE /api/staging/device/{device_id}`, `POST /api/staging/clear`, `GET /api/staging/export.csv`, `POST /api/staging/print/{device_id}` |
 | **Network, 802.1X, Multi-NIC & System** | `POST /api/net/ipv4/static`, `POST /api/net/ipv4/dhcp`, `POST /api/net/dhcp-renew`, `POST /api/dot1x/start`, `POST /api/dot1x/stop`, `GET /api/nics/list`, `POST /api/nics/select`, `POST /api/tap/toggle`, `POST /api/system/backlight`, `POST /api/system/orientation`, `POST /api/system/overlayfs`, `POST /api/system/power`, `GET /api/system/diag.zip` |
 | **OTA Software Updates** | `GET /api/update/status`, `POST /api/update/check`, `POST /api/update/config`, `POST /api/update/install`, `POST /api/update/rollback` |
 | **Authorized Pentest Mode** *(requires `enable=true`)* | `GET /api/pentest/status`, `POST /api/pentest/mode`, `POST /api/pentest/preflight`, `POST /api/pentest/recon/start`, `POST /api/pentest/recon/stop`, `POST /api/pentest/recon/clear`, `POST /api/pentest/mac/spoof`, `POST /api/pentest/mac/restore`, `POST /api/pentest/wifi/watch` |
@@ -118,7 +127,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
 ```
 
 ### Run the Automated Test Suite
-The repository includes **153 automated tests** across 26 test modules in `tests/`:
+The repository includes **206 automated tests** across 32 test modules in `tests/`:
 
 ```bash
 python -m pytest -v

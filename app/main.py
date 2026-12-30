@@ -29,29 +29,17 @@ from .deps import register_runtime  # noqa: E402
 from .diagnostics import DiagnosticsManager  # noqa: E402
 from .dot1x import Dot1xTestManager  # noqa: E402
 from .models import (  # noqa: E402
-    DhcpOfferInfo,
-    L3Connectivity,
-    LinkTelemetry,
-    NetworkHardwareState,
-    PassiveExposureState,
-    PentestState,
-    PoeTelemetry,
-    SecurityReportState,
-    SerialConsoleState,
-    StressTestResult,
-    SubnetScanState,
-    SwitchNeighbor,
-    SyncState,
-    TdrReportState,
-    TesterSnapshot,
-    VlanAndNacTelemetry,
-    WifiClientState,
-    WifiSurveyState,
+    DhcpOfferInfo, L3Connectivity, LinkTelemetry, NetworkHardwareState,
+    PassiveExposureState, PentestState, PoeTelemetry, SecurityReportState,
+    SerialConsoleState, StressTestResult, SubnetScanState, SwitchNeighbor,
+    SyncState, TdrReportState, TesterSnapshot, VlanAndNacTelemetry,
+    WifiClientState, WifiSurveyState,
 )
 from .net_config import StaticIpv4Manager  # noqa: E402
 from .nic_tap import NicTapManager  # noqa: E402
 from .pentest_mode import PentestModeManager  # noqa: E402
 from .pentest_nac import MacSpoofManager  # noqa: E402
+from .floorplan import FloorplanManager  # noqa: E402
 from .pentest_recon import PentestReconManager  # noqa: E402
 from .pentest_wifi import WifiAuditManager  # noqa: E402
 from .printer import BluetoothPrinterManager  # noqa: E402
@@ -63,8 +51,10 @@ from .schemas import *  # noqa: F403, E402
 from .security import evaluate_security_posture, probe_dhcp_servers_sync  # noqa: E402
 from .serial_console import SerialConsoleManager  # noqa: E402
 from .service_discovery import ServiceDiscoveryManager  # noqa: E402
+from .sla_probe import SlaProbeManager  # noqa: E402
 from .sniffer import PassiveL2Sniffer  # noqa: E402
 from .snmp_client import SnmpSwitchManager  # noqa: E402
+from .staging import BenchStagingManager  # noqa: E402
 from .sync_client import SyncManager  # noqa: E402
 from .system_ctrl import apply_wired_ui_firewall, read_dsi_flipped, read_system_health  # noqa: E402
 from .tailcat_mgr import TailcatManager  # noqa: E402
@@ -72,6 +62,7 @@ from .tdr import load_tdr_calibration, run_hardware_tdr_sync, save_tdr_calibrati
 from .updater import UpdateManager  # noqa: E402
 from .version import APP_VERSION  # noqa: E402
 from .vlan_probe import VlanTrunkProber  # noqa: E402
+from .voip_qos import VoipQosManager  # noqa: E402
 from .wifi_client import WifiClientManager  # noqa: E402
 from .wifi_survey import WifiSurveyManager  # noqa: E402
 
@@ -150,6 +141,10 @@ class TesterRuntime:
         self.mac_mgr = MacSpoofManager(on_change=self.trigger_push)
         self.wifi_audit_mgr = WifiAuditManager(on_change=self.trigger_push)
         self.serial_mgr = SerialConsoleManager(on_change=self.trigger_push)
+        self.sla_mgr = SlaProbeManager(on_change=self.trigger_push)
+        self.voip_mgr = VoipQosManager(on_change=self.trigger_push)
+        self.floorplan_mgr = FloorplanManager(on_change=self.trigger_push)
+        self.staging_mgr = BenchStagingManager(on_change=self.trigger_push)
         self.update_mgr = UpdateManager(BASE_DIR, DATA_DIR, on_change=self.trigger_push, current_version=APP_VERSION)
         self._last_nic_poll_ts: float = 0.0
         self._cached_hw_nics: NetworkHardwareState = self.nic_tap.build_state(
@@ -210,6 +205,13 @@ class TesterRuntime:
             self.latest_snapshot, audit_init.baseline
         )
         self.latest_snapshot.update = self.update_mgr.snapshot(self.demo_mode, sys_init.overlayfs_active)
+        self._attach_pro_state(self.latest_snapshot, audit_init.job_name)
+
+    def _attach_pro_state(self, snap: TesterSnapshot, job_name: str) -> None:
+        snap.sla = self.sla_mgr.snapshot()
+        snap.voip = self.voip_mgr.snapshot()
+        snap.floorplan = self.floorplan_mgr.snapshot(job_name)
+        snap.staging = self.staging_mgr.snapshot()
 
     def build_pentest_state(
         self,
@@ -393,25 +395,12 @@ class TesterRuntime:
 
         if self.demo_mode:
             snap = build_demo_snapshot(
-                self.demo_scenario,
-                self.blinker.state(),
-                self.stress_state,
-                audit_state,
-                sys_state,
-                self.tdr_state if self.tdr_state.running else None,
-                self.port_session_id,
-                self.autotest_profile,
-                self.autotest_auto_log,
+                self.demo_scenario, self.blinker.state(), self.stress_state, audit_state, sys_state,
+                self.tdr_state if self.tdr_state.running else None, self.port_session_id,
+                self.autotest_profile, self.autotest_auto_log,
                 self.diag.snapshot(bind_ip=eth_ip_hint, discovered_iperf=discovered_iperf),
-                wifi_state,
-                vp_state,
-                snmp_state,
-                sync_state,
-                printer_state,
-                hw_nics,
-                wcli_state,
-                self.static_ip_mgr.snapshot(),
-                self.dot1x_mgr.snapshot(),
+                wifi_state, vp_state, snmp_state, sync_state, printer_state, hw_nics, wcli_state,
+                self.static_ip_mgr.snapshot(), self.dot1x_mgr.snapshot(),
             )
             snap.tdr.cable_type = self.tdr_cable_type
             snap.tdr.nvp_pct = self.tdr_nvp_pct
@@ -428,6 +417,7 @@ class TesterRuntime:
             snap.burnin = burnin_state
             snap.services = services_state
             snap.update = self.update_mgr.snapshot(True, sys_state.overlayfs_active)
+            self._attach_pro_state(snap, audit_state.job_name)
             snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
             self.latest_snapshot = snap
             return snap
@@ -468,6 +458,7 @@ class TesterRuntime:
                     "update": self.update_mgr.snapshot(False, sys_state.overlayfs_active),
                 }
             )
+            self._attach_pro_state(frozen, audit_state.job_name)
             frozen.baseline_diff = evaluate_baseline_diff(frozen, audit_state.baseline)
             self.latest_snapshot = frozen
             return frozen
@@ -593,6 +584,7 @@ class TesterRuntime:
                 services=services_state,
                 update=self.update_mgr.snapshot(False, sys_state.overlayfs_active),
             )
+            self._attach_pro_state(snap, audit_state.job_name)
             snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
             self.latest_snapshot = snap
             return snap
@@ -713,6 +705,7 @@ class TesterRuntime:
             services=services_state,
             update=self.update_mgr.snapshot(False, sys_state.overlayfs_active),
         )
+        self._attach_pro_state(snap, audit_state.job_name)
         snap.baseline_diff = evaluate_baseline_diff(snap, audit_state.baseline)
 
         if (
@@ -956,6 +949,9 @@ async def lifespan(_app: FastAPI):
         runtime.wifi_mgr.shutdown()
         runtime.nic_tap.shutdown()
         runtime.serial_mgr.shutdown()
+        runtime.sla_mgr.shutdown()
+        runtime.voip_mgr.shutdown()
+        runtime.staging_mgr.shutdown()
         runtime._loop = None
 
 

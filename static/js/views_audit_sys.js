@@ -13,8 +13,8 @@ import {
   openConfirmModal,
   apiFetch,
   apiPost,
-} from './state.js?v=6.6';
-import { openTouchKeyboard } from './keyboard.js?v=6.6';
+} from './state.js?v=6.9';
+import { openTouchKeyboard } from './keyboard.js?v=6.9';
 
 // ==================== AUTH PIN MODAL ====================
 export function openAuthPinModal(msg = '') {
@@ -129,7 +129,7 @@ function _populateAuditActionSheet(r) {
     setVerdictClass(vEl, r.verdict || 'PASS');
   }
   if (metaEl) {
-    metaEl.textContent = [r.speed_summary, r.vlan_summary, r.poe_summary, r.tdr_summary].filter(x => x && x !== '—').join(' · ') || '—';
+    metaEl.textContent = [r.speed_summary, r.vlan_summary, r.poe_summary, r.tdr_summary, r.throughput_summary, r.l3_extras].filter(x => x && x !== '—').join(' · ') || '—';
   }
   const hasDrift = Boolean(r.baseline_drift && r.baseline_drift !== 'MATCH' && r.baseline_drift !== 'NO_LINK');
   if (driftEl) {
@@ -228,6 +228,51 @@ export function nextAuditPage() {
   if (S.latestSnap && S.latestSnap.audit) renderAuditView(S.latestSnap.audit);
 }
 
+function _getAuditRows(audit) {
+  const total = Number((audit && audit.total_saved) || 0);
+  if (total > 25 && Array.isArray(S.auditAllRows)) return S.auditAllRows;
+  return (audit && audit.recent_ports) || [];
+}
+
+async function _syncFullAuditRowsIfNeeded(audit) {
+  const total = Number((audit && audit.total_saved) || 0);
+  if (total <= 25) {
+    S.auditAllRows = null;
+    S.auditAllSig = '';
+    return;
+  }
+  const rp0 = (audit.recent_ports && audit.recent_ports[0]) || {};
+  const sig = [
+    audit.job_name || '',
+    total,
+    audit.pass_count || 0,
+    audit.warn_fail_count || 0,
+    rp0.id || 0,
+    rp0.notes || '',
+    rp0.baseline_drift || '',
+  ].join('|');
+  if (sig === S.auditAllSig || S.auditAllLoading) return;
+  S.auditAllLoading = true;
+  try {
+    const res = await apiFetch('/api/audit/ports?limit=1000');
+    if (res && res.ok) {
+      const data = await res.json();
+      if (data && Array.isArray(data.ports)) {
+        S.auditAllRows = data.ports;
+        S.auditAllSig = sig;
+        if (S.latestSnap && S.latestSnap.audit) {
+          if (S.currentView === 'audit') renderAuditView(S.latestSnap.audit);
+          const pdfModal = document.getElementById('pdf-modal');
+          if (pdfModal && !pdfModal.classList.contains('hidden')) renderPdfTouchSheet();
+        }
+      }
+    }
+  } catch (_) {
+  } finally {
+    S.auditAllLoading = false;
+  }
+}
+
 export function renderAuditView(audit) {
   const jobs = audit.jobs || [];
   const sel = document.getElementById('sel-audit-job');
@@ -264,8 +309,9 @@ export function renderAuditView(audit) {
   const liveSave = document.getElementById('live-btn-save');
   if (liveSave && !liveSave.dataset.toast) liveSave.textContent = `💾 LOG ${audit.next_drop_label}`;
 
-  const rows = audit.recent_ports || [];
+  const rows = _getAuditRows(audit);
   S.auditRecentRows = rows;
+  _syncFullAuditRowsIfNeeded(audit);
   const golden = audit.baseline || null;
   const bdiff = (S.latestSnap && S.latestSnap.baseline_diff) || {};
   const baseline = computeAuditBaseline(rows);
@@ -453,8 +499,6 @@ export function renderPcapPane(audit, hw, link) {
   const fileEl = document.getElementById('pcap-pane-file');
   const dlEl = document.getElementById('btn-pcap-pane-dl');
   const stopBtn = document.getElementById('btn-pcap-stop');
-  const titleEl = document.getElementById('btn-pcap-title');
-  const subEl = document.getElementById('btn-pcap-sub');
   if (!stEl) return;
 
   document.querySelectorAll('#pcap-filter-bar .target-chip').forEach(btn => {
@@ -472,23 +516,17 @@ export function renderPcapPane(audit, hw, link) {
     stEl.className = 'v v-warn';
     fileEl.textContent = pc.filename || 'Recording...';
     dlEl.classList.add('hidden');
-    if (titleEl) titleEl.textContent = '⏳ CAPTURING PCAP...';
-    if (subEl) subEl.textContent = `${pc.packets_captured || 0} packets buffered`;
   } else if (pc.filename && pc.filename !== '—') {
     const kb = Math.max(1, Math.round((pc.size_bytes || 0) / 1024));
     stEl.textContent = `Complete (${pc.packets_captured || 0} pkts)${fltTxt}`;
     stEl.className = 'v v-good';
     fileEl.textContent = `${pc.filename} (${kb} KB)`;
     dlEl.classList.remove('hidden');
-    if (titleEl) titleEl.textContent = '📦 QUICK 15s PCAP';
-    if (subEl) subEl.textContent = 'Capture Live L2/DHCP/VLAN Frames';
   } else {
     stEl.textContent = 'Idle';
     stEl.className = 'v v-cyan';
     fileEl.textContent = 'None recorded';
     dlEl.classList.add('hidden');
-    if (titleEl) titleEl.textContent = '📦 QUICK 15s PCAP';
-    if (subEl) subEl.textContent = 'Capture Live L2/DHCP/VLAN Frames';
   }
 
   ['btn-pcap-15', 'btn-pcap-60', 'btn-pcap-cont'].forEach(id => {
@@ -512,6 +550,7 @@ export function startPcap(durationSec = 15.0) {
 
 export async function quickSavePort() {
   const saved = await apiPost('/api/audit/save', {});
+  S.auditAllSig = '';
   if (saved && saved.drop_label) {
     const liveSave = document.getElementById('live-btn-save');
     if (liveSave) {
@@ -544,6 +583,7 @@ export function deleteSavedPort(rowId, dropLabel = '') {
     confirmText: 'Delete Drop',
     danger: true,
     onConfirm: async () => {
+      S.auditAllSig = '';
       const res = await apiFetch(`/api/audit/port/${encodeURIComponent(String(safeId))}`, { method: 'DELETE' });
       if (res && res.ok) H.renderSnapshot(await res.json());
     }
@@ -558,6 +598,7 @@ export function editPortNotes(rowId, dropLbl, existingNotes) {
     initialValue: existingNotes || '',
     mode: 'text',
     onDone: (val) => {
+      S.auditAllSig = '';
       apiPost(`/api/audit/port/${encodeURIComponent(String(safeId))}/notes`, { notes: val.trim() });
     }
   });
@@ -578,6 +619,9 @@ export function deleteSavedPortByIdx(idx) {
 export function switchAuditJob() {
   const sel = document.getElementById('sel-audit-job');
   if (sel && sel.value) {
+    S.auditAllRows = null;
+    S.auditAllSig = '';
+    S.auditPage = 0;
     apiPost('/api/audit/job/switch', { job_name: sel.value });
   }
 }
@@ -634,6 +678,9 @@ export function clearAuditJob() {
     confirmText: 'Reset Job',
     danger: true,
     onConfirm: () => {
+      S.auditAllRows = null;
+      S.auditAllSig = '';
+      S.auditPage = 0;
       apiPost('/api/audit/job', { job_name: name, next_drop: 1, clear_ports: true });
     }
   });
@@ -760,7 +807,7 @@ export function renderPdfTouchSheet() {
   const audit = S.latestSnap.audit || {};
   const sec = S.latestSnap.security || {};
   const scan = S.latestSnap.scan || {};
-  const ports = (audit.recent_ports || []).slice().reverse();
+  const ports = _getAuditRows(audit).slice().reverse();
 
   document.getElementById('pdf-modal-title').textContent = `AUDIT REPORT • ${audit.job_name || 'Site Audit'}`;
 
@@ -1320,10 +1367,10 @@ export function forgetClientIdx(idx) {
 
 // ==================== SYNC, NETBOX & BT PRINTER ====================
 export function setAuditTab(tab) {
-  S.auditTab = tab;
-  ['log', 'sync', 'printer'].forEach(t => {
-    document.getElementById('atab-' + t).classList.toggle('active', t === tab);
-    document.getElementById('audit-pane-' + t).classList.toggle('hidden', t !== tab);
+  S.auditTab = ['log', 'map', 'sync', 'printer'].includes(tab) ? tab : 'log';
+  ['log', 'map', 'sync', 'printer'].forEach(t => {
+    document.getElementById('atab-' + t)?.classList.toggle('active', t === S.auditTab);
+    document.getElementById('audit-pane-' + t)?.classList.toggle('hidden', t !== S.auditTab);
   });
   if (S.latestSnap) H.renderActiveView(S.latestSnap);
 }
@@ -2007,6 +2054,7 @@ export async function captureGoldenBaselineNow() {
 }
 
 export async function captureGoldenFromPort(rowId) {
+  S.auditAllSig = '';
   const data = await apiPost('/api/audit/baseline/capture', { port_id: Number(rowId) });
   if (data) showToast('★ Promoted saved drop to Golden Port Baseline', 'ok', 2200);
 }

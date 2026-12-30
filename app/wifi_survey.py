@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .models import WifiNetwork, WifiSurveyState, WifiWalkSample, WifiWalkState
+from .models import WifiNetwork, WifiRoamEvent, WifiSurveyState, WifiWalkSample, WifiWalkState
 from .oui_db import lookup_mac_vendor
 
 _BSSID_CLEAN_RE = re.compile(r"^[0-9A-Fa-f]{12}$")
@@ -162,6 +162,11 @@ def _parse_single_bss_block(lines: List[str]) -> Optional[WifiNetwork]:
     has_rsn = False
     has_wpa = False
     rsn_suites: set[str] = set()
+    station_count: Optional[int] = None
+    channel_util_pct: Optional[int] = None
+    has_11k = False
+    has_11v = False
+    has_11r = False
     section = ""
 
     for raw in lines[1:]:
@@ -193,6 +198,16 @@ def _parse_single_bss_block(lines: List[str]) -> Optional[WifiNetwork]:
             elif stripped.startswith("HE capabilities:"):
                 section = "he_cap"
                 has_he = True
+            elif stripped.startswith("BSS Load:"):
+                section = "bss_load"
+            elif stripped.startswith("RM enabled capabilities:"):
+                section = "rm_cap"
+                has_11k = True
+            elif stripped.startswith("Mobility domain:") or stripped.startswith("MDIE"):
+                section = "mdie"
+                has_11r = True
+            elif stripped.startswith("Extended capabilities:"):
+                section = "ext_cap"
             else:
                 section = "other"
 
@@ -242,6 +257,20 @@ def _parse_single_bss_block(lines: List[str]) -> Optional[WifiNetwork]:
                 rsn_suites.add("PSK")
             if "802.1X" in suites_txt:
                 rsn_suites.add("802.1X")
+            if "FT/" in suites_txt or "FT-" in suites_txt:
+                has_11r = True
+        elif section == "bss_load":
+            low_s = stripped.lower()
+            if "station count:" in low_s:
+                m_sc = re.search(r"station count:\s*(\d+)", low_s)
+                if m_sc:
+                    station_count = int(m_sc.group(1))
+            elif "channel utilisation:" in low_s or "channel utilization:" in low_s:
+                m_cu = re.search(r"channel utili[sz]ation:\s*(\d+)", low_s)
+                if m_cu:
+                    channel_util_pct = max(0, min(100, round(int(m_cu.group(1)) * 100 / 255)))
+        elif section == "ext_cap" and "bss transition" in stripped.lower():
+            has_11v = True
 
     ch_from_freq, band = freq_to_channel(freq_mhz)
     channel = ds_chan or ht_prim_chan or ch_from_freq
@@ -291,6 +320,8 @@ def _parse_single_bss_block(lines: List[str]) -> Optional[WifiNetwork]:
     else:
         security = "Open"
 
+    roam_caps = [cap for cap, ok in (("11k", has_11k), ("11v", has_11v), ("11r", has_11r)) if ok]
+
     return WifiNetwork(
         bssid=bssid,
         ssid=ssid,
@@ -305,6 +336,9 @@ def _parse_single_bss_block(lines: List[str]) -> Optional[WifiNetwork]:
         security=security,
         wifi_gen=wifi_gen,
         associated=associated,
+        station_count=station_count,
+        channel_util_pct=channel_util_pct,
+        roam_caps=roam_caps,
     )
 
 
@@ -352,16 +386,16 @@ def recommend_best_24g_channel(networks: List[WifiNetwork]) -> int:
 def build_demo_wifi_networks() -> List[WifiNetwork]:
     """Representative multi-band office RF survey dataset for Demo Mode."""
     specs = [
-        ("F0:9F:C2:00:00:02", "Corp-5G-Office", 5300, 60, "5 GHz", 80, 58, -54, "WPA2/WPA3", "Wi-Fi 6", True),
-        ("F0:9F:C2:00:00:01", "Corp-24G-Office", 2437, 6, "2.4 GHz", 20, 6, -57, "WPA2/WPA3", "Wi-Fi 6", False),
-        ("F0:9F:C2:00:00:04", "UniFi-NorthWing", 5180, 36, "5 GHz", 80, 42, -61, "WPA2", "Wi-Fi 5", False),
-        ("00:1E:F7:4A:9C:22", "HQ-Enterprise", 5220, 44, "5 GHz", 40, 42, -64, "WPA2-Ent", "Wi-Fi 5", False),
-        ("38:21:C7:91:0B:48", "Boardroom-Guest", 2412, 1, "2.4 GHz", 20, 1, -67, "Open", "Wi-Fi 5", False),
-        ("F0:9F:C2:00:00:05", "UniFi-IoT", 2437, 6, "2.4 GHz", 40, 8, -71, "WPA2", "Wi-Fi 4", False),
-        ("D8:07:B6:44:9E:12", "DIRECT-DeskRouter", 2437, 6, "2.4 GHz", 20, 6, -73, "WPA2", "Wi-Fi 4", False),
-        ("00:1E:F7:4A:9C:23", "HQ-Enterprise", 5500, 100, "5 GHz", 80, 106, -75, "WPA2-Ent", "Wi-Fi 6", False),
-        ("90:6C:AC:11:02:A8", "Warehouse-Mesh", 5745, 149, "5 GHz", 40, 151, -81, "WPA3", "Wi-Fi 6", False),
-        ("B0:BE:76:12:44:8A", "<Hidden>", 2412, 1, "2.4 GHz", 20, 1, -84, "WPA2", "Wi-Fi 4", False),
+        ("F0:9F:C2:00:00:02", "Corp-5G-Office", 5300, 60, "5 GHz", 80, 58, -54, "WPA2/WPA3", "Wi-Fi 6", True, 14, 28, ["11k", "11v", "11r"]),
+        ("F0:9F:C2:00:00:01", "Corp-24G-Office", 2437, 6, "2.4 GHz", 20, 6, -57, "WPA2/WPA3", "Wi-Fi 6", False, 19, 54, ["11k", "11v"]),
+        ("F0:9F:C2:00:00:04", "UniFi-NorthWing", 5180, 36, "5 GHz", 80, 42, -61, "WPA2", "Wi-Fi 5", False, 11, 22, ["11k", "11v"]),
+        ("00:1E:F7:4A:9C:22", "HQ-Enterprise", 5220, 44, "5 GHz", 40, 42, -64, "WPA2-Ent", "Wi-Fi 5", False, 27, 62, ["11k", "11v", "11r"]),
+        ("38:21:C7:91:0B:48", "Boardroom-Guest", 2412, 1, "2.4 GHz", 20, 1, -67, "Open", "Wi-Fi 5", False, 4, 12, ["11k", "11v"]),
+        ("F0:9F:C2:00:00:05", "UniFi-IoT", 2437, 6, "2.4 GHz", 40, 8, -71, "WPA2", "Wi-Fi 4", False, 23, 76, []),
+        ("D8:07:B6:44:9E:12", "DIRECT-DeskRouter", 2437, 6, "2.4 GHz", 20, 6, -73, "WPA2", "Wi-Fi 4", False, None, None, []),
+        ("00:1E:F7:4A:9C:23", "HQ-Enterprise", 5500, 100, "5 GHz", 80, 106, -75, "WPA2-Ent", "Wi-Fi 6", False, 8, 18, ["11k", "11v", "11r"]),
+        ("90:6C:AC:11:02:A8", "Warehouse-Mesh", 5745, 149, "5 GHz", 40, 151, -81, "WPA3", "Wi-Fi 6", False, 6, 15, ["11k"]),
+        ("B0:BE:76:12:44:8A", "<Hidden>", 2412, 1, "2.4 GHz", 20, 1, -84, "WPA2", "Wi-Fi 4", False, None, None, []),
     ]
     nets = [
         WifiNetwork(
@@ -378,8 +412,11 @@ def build_demo_wifi_networks() -> List[WifiNetwork]:
             security=sec,
             wifi_gen=gen,
             associated=assoc,
+            station_count=sta,
+            channel_util_pct=util,
+            roam_caps=rcaps,
         )
-        for (bssid, ssid, freq, ch, band, width, center_ch, dbm, sec, gen, assoc) in specs
+        for (bssid, ssid, freq, ch, band, width, center_ch, dbm, sec, gen, assoc, sta, util, rcaps) in specs
     ]
     nets.sort(key=lambda n: n.signal_dbm, reverse=True)
     return nets
@@ -541,32 +578,50 @@ class WifiSurveyManager:
         if notify:
             self._on_change()
 
-    async def start_walk(self, bssid: str, demo_mode: bool) -> None:
-        target_bssid = normalize_bssid(bssid)
+    async def start_walk(self, bssid: str = "", demo_mode: bool = False, mode: str = "bssid") -> None:
+        norm_mode = "roam" if str(mode or "").strip().lower() == "roam" else "bssid"
         self.stop_walk(notify=False)
 
         if demo_mode and not self.state.networks:
             self._populate_demo_state()
-
-        matched = next((n for n in self.state.networks if n.bssid == target_bssid), None)
         if not demo_mode and self.state.ap_mode_blocked:
             raise RuntimeError(self.state.error or f"Field AP is active on {self.iface}")
 
-        ssid = matched.ssid if matched else (
-            self.state.connected_ssid if target_bssid == self.state.connected_bssid else target_bssid
-        )
-        band = matched.band if matched else "—"
-        channel = matched.channel if matched else (self.state.connected_channel or 0)
-        freq_mhz = matched.freq_mhz if matched else 0
-        base_dbm = matched.signal_dbm if matched else (self.state.connected_dbm or -58)
+        if norm_mode == "roam":
+            cur_ap = next((n for n in self.state.networks if n.associated), None)
+            if cur_ap is None and demo_mode and self.state.networks:
+                cur_ap = self.state.networks[0]
+            target_bssid = (
+                cur_ap.bssid
+                if cur_ap
+                else (self.state.connected_bssid if self.state.connected_bssid not in ("—", "") else "—")
+            )
+            ssid = cur_ap.ssid if cur_ap else (self.state.connected_ssid or "Roam Walk")
+            band = cur_ap.band if cur_ap else "—"
+            channel = cur_ap.channel if cur_ap else (self.state.connected_channel or 0)
+            freq_mhz = cur_ap.freq_mhz if cur_ap else 0
+            base_dbm = cur_ap.signal_dbm if cur_ap else (self.state.connected_dbm or -56)
+        else:
+            target_bssid = normalize_bssid(bssid)
+            matched = next((n for n in self.state.networks if n.bssid == target_bssid), None)
+            ssid = matched.ssid if matched else (
+                self.state.connected_ssid if target_bssid == self.state.connected_bssid else target_bssid
+            )
+            band = matched.band if matched else "—"
+            channel = matched.channel if matched else (self.state.connected_channel or 0)
+            freq_mhz = matched.freq_mhz if matched else 0
+            base_dbm = matched.signal_dbm if matched else (self.state.connected_dbm or -58)
 
         self.state.walk = WifiWalkState(
             running=True,
+            mode=norm_mode,
             bssid=target_bssid,
             ssid=ssid,
             band=band,
             channel=channel,
             freq_mhz=freq_mhz,
+            roam_count=0,
+            roam_events=[],
             samples=[],
         )
         self._on_change()
@@ -575,6 +630,18 @@ class WifiSurveyManager:
             my_task = asyncio.current_task()
             seq = 0
             cur_dbm_walk = float(base_dbm)
+            active_bssid = target_bssid
+            active_ssid = ssid
+            active_band = band
+            active_channel = channel
+            active_freq = freq_mhz
+            prev_valid_bssid = target_bssid if target_bssid not in ("—", "") else ""
+            prev_valid_ch: Optional[int] = channel if channel else None
+            prev_valid_dbm: Optional[int] = None
+            disconnect_mono: Optional[float] = None
+            roam_events: List[WifiRoamEvent] = []
+            roam_count = 0
+
             try:
                 while seq < 300 and self.state.walk.running and self._walk_task is my_task:
                     seq += 1
@@ -582,39 +649,136 @@ class WifiSurveyManager:
                     dbm_val: Optional[int] = None
                     rx_mbps: Optional[float] = None
                     tx_mbps: Optional[float] = None
+                    sample_bssid = active_bssid if active_bssid not in ("—", "") else ""
+                    sample_ch: Optional[int] = active_channel if active_channel else None
 
                     if demo_mode:
                         await asyncio.sleep(0.05 if seq == 1 else 0.95)
-                        cur_dbm_walk = max(-88.0, min(-34.0, cur_dbm_walk + random.uniform(-3.0, 3.0)))
-                        dbm_val = int(round(cur_dbm_walk))
-                        rx_mbps = 433.3
-                        tx_mbps = 351.0
+                        if norm_mode == "roam":
+                            # Simulate gradual walk & two enterprise roaming handoffs
+                            if seq == 6 and active_bssid != "F0:9F:C2:00:00:04":
+                                new_bssid, new_ch, new_freq, new_band, new_dbm, gap_ms = (
+                                    "F0:9F:C2:00:00:04", 36, 5180, "5 GHz", -51, 85
+                                )
+                                if prev_valid_bssid:
+                                    roam_events.append(
+                                        WifiRoamEvent(
+                                            ts=ts,
+                                            from_bssid=prev_valid_bssid,
+                                            to_bssid=new_bssid,
+                                            from_channel=prev_valid_ch,
+                                            to_channel=new_ch,
+                                            from_dbm=prev_valid_dbm,
+                                            to_dbm=new_dbm,
+                                            gap_ms=gap_ms,
+                                        )
+                                    )
+                                    roam_count += 1
+                                active_bssid, active_channel, active_freq, active_band = new_bssid, new_ch, new_freq, new_band
+                                cur_dbm_walk = float(new_dbm)
+                            elif seq == 14 and active_bssid != "00:1E:F7:4A:9C:23":
+                                new_bssid, new_ch, new_freq, new_band, new_dbm, gap_ms = (
+                                    "00:1E:F7:4A:9C:23", 100, 5500, "5 GHz", -54, 110
+                                )
+                                if prev_valid_bssid:
+                                    roam_events.append(
+                                        WifiRoamEvent(
+                                            ts=ts,
+                                            from_bssid=prev_valid_bssid,
+                                            to_bssid=new_bssid,
+                                            from_channel=prev_valid_ch,
+                                            to_channel=new_ch,
+                                            from_dbm=prev_valid_dbm,
+                                            to_dbm=new_dbm,
+                                            gap_ms=gap_ms,
+                                        )
+                                    )
+                                    roam_count += 1
+                                active_bssid, active_channel, active_freq, active_band = new_bssid, new_ch, new_freq, new_band
+                                cur_dbm_walk = float(new_dbm)
+                            else:
+                                drift = -3.2 if seq < 6 else (-2.6 if seq < 14 else random.uniform(-2.5, 2.0))
+                                cur_dbm_walk = max(-84.0, min(-38.0, cur_dbm_walk + drift + random.uniform(-0.8, 0.8)))
+                            dbm_val = int(round(cur_dbm_walk))
+                            sample_bssid = active_bssid
+                            sample_ch = active_channel
+                            rx_mbps = 433.3 if dbm_val > -68 else 195.0
+                            tx_mbps = 351.0 if dbm_val > -68 else 144.4
+                        else:
+                            cur_dbm_walk = max(-88.0, min(-34.0, cur_dbm_walk + random.uniform(-3.0, 3.0)))
+                            dbm_val = int(round(cur_dbm_walk))
+                            rx_mbps = 433.3
+                            tx_mbps = 351.0
                     else:
                         t0 = time.monotonic()
-                        is_assoc = (target_bssid == self.state.connected_bssid)
+                        if norm_mode == "roam":
+                            def _poll_roam() -> dict:
+                                rc, out, _ = _run_iw_cmd(self.iw_bin, ["dev", self.iface, "link"], timeout=2.5)
+                                return parse_iw_link(out) if rc == 0 else {"connected": False}
 
-                        def _poll_once() -> Tuple[Optional[int], Optional[float], Optional[float]]:
-                            if is_assoc:
-                                rc, out, _ = _run_iw_cmd(self.iw_bin, ["dev", self.iface, "link"], timeout=3.0)
-                                if rc == 0:
-                                    lnk = parse_iw_link(out)
-                                    if lnk.get("connected") and lnk.get("bssid") == target_bssid:
-                                        return lnk.get("signal_dbm"), lnk.get("rx_mbps"), lnk.get("tx_mbps")
+                            lnk = await asyncio.to_thread(_poll_roam)
+                            if lnk.get("connected") and lnk.get("bssid") not in (None, "", "—"):
+                                new_bssid = str(lnk["bssid"])
+                                new_ch = lnk.get("channel")
+                                new_dbm = lnk.get("signal_dbm")
+                                if prev_valid_bssid and new_bssid != prev_valid_bssid:
+                                    gap_ms = int(round((time.monotonic() - disconnect_mono) * 1000)) if disconnect_mono else 0
+                                    roam_events.append(
+                                        WifiRoamEvent(
+                                            ts=ts,
+                                            from_bssid=prev_valid_bssid,
+                                            to_bssid=new_bssid,
+                                            from_channel=prev_valid_ch,
+                                            to_channel=new_ch,
+                                            from_dbm=prev_valid_dbm,
+                                            to_dbm=new_dbm,
+                                            gap_ms=max(0, gap_ms),
+                                        )
+                                    )
+                                    roam_count += 1
+                                disconnect_mono = None
+                                active_bssid = new_bssid
+                                active_ssid = str(lnk.get("ssid") or active_ssid)
+                                active_band = str(lnk.get("band") or active_band)
+                                active_channel = int(new_ch) if new_ch else active_channel
+                                active_freq = int(lnk.get("freq_mhz") or active_freq)
+                                dbm_val = new_dbm
+                                rx_mbps = lnk.get("rx_mbps")
+                                tx_mbps = lnk.get("tx_mbps")
+                                sample_bssid = new_bssid
+                                sample_ch = active_channel if active_channel else None
+                            else:
+                                if disconnect_mono is None:
+                                    disconnect_mono = time.monotonic()
+                                sample_bssid = ""
+                                sample_ch = None
+                            interval = 0.5
+                        else:
+                            is_assoc = (target_bssid == self.state.connected_bssid)
 
-                            args = ["dev", self.iface, "scan"]
-                            if freq_mhz > 0:
-                                args += ["freq", str(freq_mhz), "flush"]
-                            rc_s, out_s, _ = _run_iw_cmd(self.iw_bin, args, timeout=6.0)
-                            if rc_s != 0 or not out_s.strip():
-                                _, out_s, _ = _run_iw_cmd(self.iw_bin, ["dev", self.iface, "scan", "dump"], timeout=4.0)
-                            parsed = parse_iw_scan_output(out_s)
-                            ap = next((n for n in parsed if n.bssid == target_bssid), None)
-                            if ap:
-                                return ap.signal_dbm, None, None
-                            return None, None, None
+                            def _poll_once() -> Tuple[Optional[int], Optional[float], Optional[float]]:
+                                if is_assoc:
+                                    rc, out, _ = _run_iw_cmd(self.iw_bin, ["dev", self.iface, "link"], timeout=3.0)
+                                    if rc == 0:
+                                        lnk = parse_iw_link(out)
+                                        if lnk.get("connected") and lnk.get("bssid") == target_bssid:
+                                            return lnk.get("signal_dbm"), lnk.get("rx_mbps"), lnk.get("tx_mbps")
 
-                        dbm_val, rx_mbps, tx_mbps = await asyncio.to_thread(_poll_once)
-                        interval = 1.0 if is_assoc else 2.0
+                                args = ["dev", self.iface, "scan"]
+                                if freq_mhz > 0:
+                                    args += ["freq", str(freq_mhz), "flush"]
+                                rc_s, out_s, _ = _run_iw_cmd(self.iw_bin, args, timeout=6.0)
+                                if rc_s != 0 or not out_s.strip():
+                                    _, out_s, _ = _run_iw_cmd(self.iw_bin, ["dev", self.iface, "scan", "dump"], timeout=4.0)
+                                parsed = parse_iw_scan_output(out_s)
+                                ap = next((n for n in parsed if n.bssid == target_bssid), None)
+                                if ap:
+                                    return ap.signal_dbm, None, None
+                                return None, None, None
+
+                            dbm_val, rx_mbps, tx_mbps = await asyncio.to_thread(_poll_once)
+                            interval = 1.0 if is_assoc else 2.0
+
                         elapsed = time.monotonic() - t0
                         if elapsed < interval:
                             await asyncio.sleep(interval - elapsed)
@@ -622,9 +786,26 @@ class WifiSurveyManager:
                     if not self.state.walk.running or self._walk_task is not my_task:
                         break
 
+                    if sample_bssid:
+                        prev_valid_bssid = sample_bssid
+                        prev_valid_ch = sample_ch
+                    if dbm_val is not None:
+                        prev_valid_dbm = dbm_val
+
+                    if len(roam_events) > 50:
+                        roam_events = roam_events[-50:]
+
                     samples = list(self.state.walk.samples)
                     samples.append(
-                        WifiWalkSample(seq=seq, ts=ts, signal_dbm=dbm_val, rx_mbps=rx_mbps, tx_mbps=tx_mbps)
+                        WifiWalkSample(
+                            seq=seq,
+                            ts=ts,
+                            signal_dbm=dbm_val,
+                            rx_mbps=rx_mbps,
+                            tx_mbps=tx_mbps,
+                            bssid=sample_bssid,
+                            channel=sample_ch,
+                        )
                     )
                     if len(samples) > 60:
                         samples = samples[-60:]
@@ -636,17 +817,20 @@ class WifiSurveyManager:
 
                     self.state.walk = WifiWalkState(
                         running=True,
-                        bssid=target_bssid,
-                        ssid=ssid,
-                        band=band,
-                        channel=channel,
-                        freq_mhz=freq_mhz,
+                        mode=norm_mode,
+                        bssid=active_bssid,
+                        ssid=active_ssid,
+                        band=active_band,
+                        channel=active_channel,
+                        freq_mhz=active_freq,
                         current_dbm=dbm_val if dbm_val is not None else self.state.walk.current_dbm,
                         min_dbm=mn,
                         max_dbm=mx,
                         avg_dbm=av,
                         rx_mbps=rx_mbps if rx_mbps is not None else self.state.walk.rx_mbps,
                         tx_mbps=tx_mbps if tx_mbps is not None else self.state.walk.tx_mbps,
+                        roam_count=roam_count,
+                        roam_events=list(roam_events),
                         samples=samples,
                     )
                     self._on_change()

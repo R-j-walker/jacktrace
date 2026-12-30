@@ -25,8 +25,10 @@ from .models import (
     AutoTestJobProfile,
     BaselineDiffState,
     BaselineDriftItem,
+    BurnInState,
     GoldenBaseline,
     PcapCaptureState,
+    PentestState,
     SavedWallPort,
     SecurityReportState,
     SubnetScanState,
@@ -504,11 +506,13 @@ class AuditStore:
                     tdr_summary TEXT NOT NULL DEFAULT '—',
                     notes TEXT NOT NULL DEFAULT '',
                     baseline_drift TEXT NOT NULL DEFAULT '',
-                    dns_server TEXT NOT NULL DEFAULT ''
+                    dns_server TEXT NOT NULL DEFAULT '',
+                    throughput_summary TEXT NOT NULL DEFAULT '',
+                    l3_extras TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
-            # Seamless schema upgrade from Phase 2 DBs
+            # Seamless schema upgrade from older DBs
             try:
                 conn.execute("ALTER TABLE wall_ports ADD COLUMN tdr_summary TEXT NOT NULL DEFAULT '—'")
             except sqlite3.OperationalError:
@@ -519,6 +523,14 @@ class AuditStore:
                 pass
             try:
                 conn.execute("ALTER TABLE wall_ports ADD COLUMN dns_server TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE wall_ports ADD COLUMN throughput_summary TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE wall_ports ADD COLUMN l3_extras TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
             conn.execute(
@@ -862,6 +874,50 @@ class AuditStore:
         ]
         return " ".join(bad[:2]) if bad else tdr.overall_verdict
 
+    @staticmethod
+    def _fmt_mbps(val: Optional[float]) -> str:
+        if val is None:
+            return "—"
+        return f"{val:.0f}" if val >= 100 else f"{val:.1f}".rstrip("0").rstrip(".")
+
+    @staticmethod
+    def _compact_throughput_summary(snap: TesterSnapshot) -> str:
+        sp = snap.diagnostics.speedtest
+        if sp.download_mbps is not None or sp.upload_mbps is not None:
+            dl = AuditStore._fmt_mbps(sp.download_mbps)
+            ul = AuditStore._fmt_mbps(sp.upload_mbps)
+            grade = (sp.bufferbloat_grade or "").strip()
+            g_sfx = f" ({grade})" if grade and grade != "—" else ""
+            return f"WAN {dl}/{ul}M{g_sfx}"[:80]
+        ipf = snap.diagnostics.iperf
+        if ipf.tx_mbps is not None or ipf.rx_mbps is not None:
+            tx = AuditStore._fmt_mbps(ipf.tx_mbps)
+            rx = AuditStore._fmt_mbps(ipf.rx_mbps)
+            return f"iPerf {tx}/{rx}M"[:80]
+        return ""
+
+    @staticmethod
+    def _compact_l3_extras(snap: TesterSnapshot) -> str:
+        parts: List[str] = []
+        if snap.l3.ipv6_slaac_ok:
+            parts.append("IPv6")
+        if snap.l3.ntp_ok:
+            if snap.l3.ntp_rtt_ms is not None:
+                parts.append(f"NTP {round(snap.l3.ntp_rtt_ms)}ms")
+            else:
+                parts.append("NTP OK")
+        if snap.l3.dhcp_dora_ms is not None:
+            parts.append(f"DORA {round(snap.l3.dhcp_dora_ms)}ms")
+        dom = snap.link.sfp_dom
+        if dom and dom.present:
+            if dom.wavelength_nm and dom.tx_power_dbm is not None and dom.rx_power_dbm is not None:
+                parts.append(f"SFP {int(dom.wavelength_nm)}nm Tx{dom.tx_power_dbm}/Rx{dom.rx_power_dbm}dBm")
+            elif dom.rx_power_dbm is not None:
+                parts.append(f"SFP {dom.rx_power_dbm}dBm")
+            else:
+                parts.append(f"SFP {dom.status}")
+        return " · ".join(parts)[:120]
+
     def save_snapshot(
         self,
         snap: TesterSnapshot,
@@ -901,6 +957,8 @@ class AuditStore:
         )
         sec_grade = f"{snap.security.grade} ({snap.security.score})"
         tdr_sum = self._compact_tdr_summary(snap)
+        throughput_sum = self._compact_throughput_summary(snap)
+        l3_ext = self._compact_l3_extras(snap)
 
         sw_name = snap.switch.switch_name if snap.switch.detected else "UNPATCHED / UNKNOWN"
         sw_model = snap.switch.model if snap.switch.detected else "—"
@@ -919,8 +977,9 @@ class AuditStore:
                     job_name, drop_label, saved_at, verdict,
                     switch_name, switch_model, switch_ip, port_id, panel_summary,
                     speed_summary, poe_summary, vlan_summary, ip_cidr, gateway_summary,
-                    security_grade, tdr_summary, notes, baseline_drift, dns_server
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    security_grade, tdr_summary, notes, baseline_drift, dns_server,
+                    throughput_summary, l3_extras
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job_name,
@@ -942,6 +1001,8 @@ class AuditStore:
                     notes,
                     drift_summary,
                     snap.l3.dns_server if snap.l3.dns_server != "—" else "",
+                    throughput_sum,
+                    l3_ext,
                 ),
             )
             row_id = int(cur.lastrowid)
@@ -979,6 +1040,52 @@ class AuditStore:
             ).fetchall()
             return [SavedWallPort(**dict(r)) for r in rows]
 
+    def query_ports(
+        self,
+        job_name: Optional[str] = None,
+        search: str = "",
+        limit: int = 500,
+        offset: int = 0,
+    ) -> Tuple[str, int, List[SavedWallPort]]:
+        """Query paginated and searchable wall ports for a job without inflating WS snapshots."""
+        target_job = job_name if job_name is not None else self.get_job_full_meta()[0]
+        safe_limit = max(1, min(int(limit), 1000))
+        safe_offset = max(0, int(offset))
+        q = (search or "").strip().lower()
+
+        where_sql = "WHERE job_name=?"
+        params: List[object] = [target_job]
+        if q:
+            escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pat = f"%{escaped}%"
+            cols = (
+                "drop_label",
+                "switch_name",
+                "port_id",
+                "tdr_summary",
+                "vlan_summary",
+                "speed_summary",
+                "notes",
+                "baseline_drift",
+                "throughput_summary",
+                "l3_extras",
+            )
+            like_clause = " OR ".join(f"LOWER({c}) LIKE ? ESCAPE '\\'" for c in cols)
+            where_sql += f" AND ({like_clause})"
+            params.extend([pat] * len(cols))
+
+        with contextlib.closing(self._connect()) as conn:
+            cnt_row = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM wall_ports {where_sql}",
+                tuple(params),
+            ).fetchone()
+            total_cnt = int(cnt_row["cnt"]) if cnt_row else 0
+            rows = conn.execute(
+                f"SELECT * FROM wall_ports {where_sql} ORDER BY id DESC LIMIT ? OFFSET ?",
+                tuple(params + [safe_limit, safe_offset]),
+            ).fetchall()
+            return target_job, total_cnt, [SavedWallPort(**dict(r)) for r in rows]
+
     def generate_csv_text(self, job_name: Optional[str] = None) -> str:
         ports = list(reversed(self.list_all_ports(job_name=job_name)))
         buf = io.StringIO()
@@ -1003,6 +1110,8 @@ class AuditStore:
                 "Security",
                 "Baseline Drift",
                 "Notes",
+                "Throughput",
+                "L3 / Optics",
             ]
         )
         for r in ports:
@@ -1026,6 +1135,8 @@ class AuditStore:
                     _csv_safe(r.security_grade),
                     _csv_safe(r.baseline_drift),
                     _csv_safe(r.notes),
+                    _csv_safe(r.throughput_summary),
+                    _csv_safe(r.l3_extras),
                 ]
             )
         return buf.getvalue()
@@ -1170,6 +1281,9 @@ class AuditStore:
         self,
         security: SecurityReportState,
         scan: SubnetScanState,
+        burnin: Optional[BurnInState] = None,
+        pentest: Optional[PentestState] = None,
+        floorplan_png: Optional[bytes] = None,
     ) -> bytes:
         job_name, _ = self.get_job_meta()
         ports = list(reversed(self.list_all_ports()))
@@ -1309,8 +1423,15 @@ class AuditStore:
         else:
             for idx, r in enumerate(ports):
                 has_drift = bool(r.baseline_drift and r.baseline_drift not in ("MATCH", "NO_LINK"))
+                metric_parts = [p for p in (r.throughput_summary, r.l3_extras) if p]
+                metrics_txt = " | ".join(metric_parts)
                 note_txt = (r.notes or "").strip()
-                needed_h = 7.0 + (5.2 if has_drift else 0.0) + (5.2 if note_txt else 0.0)
+                needed_h = (
+                    7.0
+                    + (5.2 if has_drift else 0.0)
+                    + (5.0 if metrics_txt else 0.0)
+                    + (5.2 if note_txt else 0.0)
+                )
                 if pdf.get_y() + needed_h > (pdf.h - pdf.b_margin):
                     pdf.add_page()
                     _draw_table_header()
@@ -1353,6 +1474,21 @@ class AuditStore:
                         277,
                         5.2,
                         _pdf_safe(f"  BASELINE DRIFT ({r.drop_label}): {r.baseline_drift}")[:150],
+                        border=1,
+                        fill=True,
+                        new_x="LMARGIN",
+                        new_y="NEXT",
+                    )
+                    pdf.set_font("Courier", "", 7.5)
+
+                if metrics_txt:
+                    pdf.set_fill_color(241, 245, 249)
+                    pdf.set_text_color(51, 65, 85)
+                    pdf.set_font("Courier", "", 7.0)
+                    pdf.cell(
+                        277,
+                        5.0,
+                        _pdf_safe(f"  Metrics ({r.drop_label}): {metrics_txt}")[:155],
                         border=1,
                         fill=True,
                         new_x="LMARGIN",
@@ -1405,22 +1541,29 @@ class AuditStore:
 
         if scan.hosts:
             pdf.ln(3.5)
+            if pdf.get_y() + 14.0 > (pdf.h - pdf.b_margin):
+                pdf.add_page()
             host_y = pdf.get_y()
             pdf.set_fill_color(245, 158, 11)
             pdf.rect(10, host_y + 0.8, 2.0, 4.8, style="F")
             pdf.set_x(14)
             pdf.set_font("Helvetica", "B", 10)
             pdf.set_text_color(24, 26, 31)
+            shown_hosts = min(30, len(scan.hosts))
             pdf.cell(
                 273,
                 6,
-                _pdf_safe(f"Discovered Subnet Hosts ({scan.subnet}) - Top {min(12, len(scan.hosts))} Shown:"),
+                _pdf_safe(f"Discovered Subnet Hosts ({scan.subnet}) - Top {shown_hosts} of {len(scan.hosts)} Shown:"),
                 new_x="LMARGIN",
                 new_y="NEXT",
             )
             pdf.set_font("Courier", "", 7.8)
             pdf.set_text_color(45, 48, 56)
-            for h in scan.hosts[:12]:
+            for h in scan.hosts[:30]:
+                if pdf.get_y() + 5.5 > (pdf.h - pdf.b_margin):
+                    pdf.add_page()
+                    pdf.set_font("Courier", "", 7.8)
+                    pdf.set_text_color(45, 48, 56)
                 ports_s = ",".join(str(p) for p in h.open_ports) if h.open_ports else "none"
                 pdf.cell(
                     277,
@@ -1429,5 +1572,137 @@ class AuditStore:
                     new_x="LMARGIN",
                     new_y="NEXT",
                 )
+            if len(scan.hosts) > 30:
+                extra = len(scan.hosts) - 30
+                pdf.set_font("Helvetica", "I", 7.8)
+                pdf.set_text_color(100, 104, 114)
+                pdf.cell(
+                    277,
+                    5.0,
+                    _pdf_safe(f"  ... and {extra} additional hosts (see CSV/JSON export)"),
+                    new_x="LMARGIN",
+                    new_y="NEXT",
+                )
+
+        if burnin is not None and burnin.samples_total > 0:
+            pdf.ln(4.0)
+            if pdf.get_y() + 18.0 > (pdf.h - pdf.b_margin):
+                pdf.add_page()
+            bi_y = pdf.get_y()
+            pdf.set_fill_color(245, 158, 11)
+            pdf.rect(10, bi_y + 0.8, 2.0, 4.8, style="F")
+            pdf.set_x(14)
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.set_text_color(24, 26, 31)
+            pdf.cell(
+                273,
+                6,
+                _pdf_safe(f"Burn-In Stability Summary - Verdict: {burnin.verdict}"),
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+            pdf.set_font("Courier", "", 7.8)
+            pdf.set_text_color(45, 48, 56)
+            el_m, el_s = divmod(max(0, int(burnin.elapsed_s)), 60)
+            el_h, el_m = divmod(el_m, 60)
+            dur_lbl = f"{el_h}h {el_m}m {el_s}s" if el_h else f"{el_m}m {el_s}s"
+            rtt_avg = f"{burnin.avg_rtt_ms:.1f}ms" if burnin.avg_rtt_ms is not None else "—"
+            rtt_max = f"{burnin.max_rtt_ms:.1f}ms" if burnin.max_rtt_ms is not None else "—"
+            pdf.cell(
+                277,
+                5.0,
+                _pdf_safe(
+                    f"  Target: {burnin.target} | Iface: {burnin.iface} | Elapsed: {dur_lbl} | Samples: {burnin.samples_total}"
+                ),
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+            pdf.cell(
+                277,
+                5.0,
+                _pdf_safe(
+                    f"  Link Flaps: {burnin.link_flaps} | CRC Delta: {burnin.crc_delta_total} | "
+                    f"Ping Loss: {burnin.loss_percent:.1f}% | Avg/Max RTT: {rtt_avg}/{rtt_max}"
+                ),
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+
+        recon_findings = list(pentest.recon.findings) if (pentest is not None and pentest.recon) else []
+        cleartext_alerts = (
+            list(security.forensics.exposure.cleartext_alerts)
+            if (security.forensics and security.forensics.exposure)
+            else []
+        )
+        if pentest is not None and (recon_findings or cleartext_alerts):
+            pdf.ln(4.0)
+            if pdf.get_y() + 18.0 > (pdf.h - pdf.b_margin):
+                pdf.add_page()
+            pt_y = pdf.get_y()
+            pdf.set_fill_color(220, 38, 38)
+            pdf.rect(10, pt_y + 0.8, 2.0, 4.8, style="F")
+            pdf.set_x(14)
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.set_text_color(24, 26, 31)
+            pdf.cell(
+                273,
+                6,
+                _pdf_safe(
+                    f"Security / Pentest Findings Appendix ({len(recon_findings)} recon, {len(cleartext_alerts)} cleartext)"
+                ),
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+            pdf.set_font("Courier", "", 7.5)
+            pdf.set_text_color(45, 48, 56)
+            for rf in recon_findings[:15]:
+                if pdf.get_y() + 5.5 > (pdf.h - pdf.b_margin):
+                    pdf.add_page()
+                    pdf.set_font("Courier", "", 7.5)
+                    pdf.set_text_color(45, 48, 56)
+                port_s = f":{rf.port}" if rf.port else ""
+                pdf.multi_cell(
+                    277,
+                    4.6,
+                    _pdf_safe(f"  [{rf.severity}] {rf.host_ip}{port_s} ({rf.service or rf.profile}) - {rf.title}: {rf.detail}")[:175],
+                    new_x="LMARGIN",
+                    new_y="NEXT",
+                )
+            for ca in cleartext_alerts[:10]:
+                if pdf.get_y() + 5.5 > (pdf.h - pdf.b_margin):
+                    pdf.add_page()
+                    pdf.set_font("Courier", "", 7.5)
+                    pdf.set_text_color(45, 48, 56)
+                dport_s = f":{ca.dst_port}" if ca.dst_port else ""
+                pdf.multi_cell(
+                    277,
+                    4.6,
+                    _pdf_safe(
+                        f"  [{ca.severity}] {ca.protocol} {ca.src_ip} -> {ca.dst_ip}{dport_s} (x{ca.count}): {ca.detail}"
+                    )[:175],
+                    new_x="LMARGIN",
+                    new_y="NEXT",
+                )
+
+        if floorplan_png:
+            pdf.add_page()
+            pdf.set_fill_color(17, 18, 20)
+            pdf.rect(10, 10, 277, 14, style="F")
+            pdf.set_fill_color(245, 158, 11)
+            pdf.rect(10, 10, 3.0, 14, style="F")
+            pdf.set_xy(16, 13.5)
+            pdf.set_font("Helvetica", "B", 11.5)
+            pdf.set_text_color(245, 158, 11)
+            pdf.cell(265, 7, _pdf_safe(f"SITE FLOORPLAN & WI-FI COVERAGE MAP  |  {job_name}"))
+            pdf.image(io.BytesIO(floorplan_png), x=14, y=28, w=269, h=156, keep_aspect_ratio=True)
+            pdf.set_xy(14, 186)
+            pdf.set_font("Helvetica", "", 7.5)
+            pdf.set_text_color(100, 104, 114)
+            pdf.cell(
+                269,
+                5,
+                _pdf_safe("Pin Legend:  Green = PASS   |   Amber = DRIFT / WARN   |   Red = FAIL   |   Overlay = IDW Wi-Fi RSSI Heatmap"),
+                align="C",
+            )
 
         return bytes(pdf.output())
