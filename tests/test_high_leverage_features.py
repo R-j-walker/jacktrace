@@ -70,15 +70,20 @@ def test_snmp_port_entries_and_fdb_decoding():
 
 
 def test_snmp_demo_query_returns_full_faceplate_telemetry():
-    with TestClient(app) as client:
-        r = client.post("/api/snmp/query", json={"target_ip": "192.0.2.2", "community": "public"})
-        assert r.status_code == 200
-        sn = r.json()["snmp"]
-        assert len(sn["ports"]) >= 24
-        assert sn["ports_total_count"] == len(sn["ports"])
-        assert sn["ports_up_count"] > 0
-        assert sn["matched_if_alias"]
-        assert len(sn["matched_port_macs"]) >= 1
+    orig_demo = runtime.demo_mode
+    runtime.demo_mode = True
+    try:
+        with TestClient(app) as client:
+            r = client.post("/api/snmp/query", json={"target_ip": "192.0.2.2", "community": "public"})
+            assert r.status_code == 200
+            sn = r.json()["snmp"]
+            assert len(sn["ports"]) >= 24
+            assert sn["ports_total_count"] == len(sn["ports"])
+            assert sn["ports_up_count"] > 0
+            assert sn["matched_if_alias"]
+            assert len(sn["matched_port_macs"]) >= 1
+    finally:
+        runtime.demo_mode = orig_demo
 
 
 def test_serial_autobaud_scoring_backup_and_macros(tmp_path: pathlib.Path):
@@ -107,39 +112,45 @@ def test_serial_autobaud_scoring_backup_and_macros(tmp_path: pathlib.Path):
 
 
 def test_serial_api_autobaud_backup_traversal_and_macros():
-    with TestClient(app) as client:
-        r_ab = client.post("/api/serial/autobaud", json={"port": "/dev/ttyS0"})
-        assert r_ab.status_code == 200
-        assert r_ab.json()["serial"]["connected"] is True
+    orig_demo = runtime.demo_mode
+    runtime.demo_mode = True
+    try:
+        with TestClient(app) as client:
+            r_ab = client.post("/api/serial/autobaud", json={"port": "/dev/ttyS0"})
+            assert r_ab.status_code == 200
+            assert r_ab.json()["serial"]["connected"] is True
 
-        r_bak = client.post("/api/serial/backup-config", json={"vendor": "cisco"})
-        assert r_bak.status_code == 200
-        fname = r_bak.json()["serial"]["last_backup_file"]
-        assert fname.endswith(".cfg")
+            r_bak = client.post("/api/serial/backup-config", json={"vendor": "cisco"})
+            assert r_bak.status_code == 200
+            fname = r_bak.json()["serial"]["last_backup_file"]
+            assert fname.endswith(".cfg")
 
-        r_dl = client.get(f"/api/serial/backups/{fname}")
-        assert r_dl.status_code == 200
-        assert "SW-CORE-FL2" in r_dl.text
+            r_dl = client.get(f"/api/serial/backups/{fname}")
+            assert r_dl.status_code == 200
+            assert "SW-CORE-FL2" in r_dl.text
 
-        # Path traversal & invalid names must be rejected
-        assert client.get("/api/serial/backups/..%2Fsecret.cfg").status_code in (400, 404)
-        assert client.get("/api/serial/backups/badname.txt").status_code == 400
+            # Path traversal & invalid names must be rejected
+            assert client.get("/api/serial/backups/..%2Fsecret.cfg").status_code in (400, 404)
+            assert client.get("/api/serial/backups/badname.txt").status_code == 400
 
-        # Valid macro save + control-char rejection
-        r_m = client.post(
-            "/api/serial/macros",
-            json={"macros": [{"label": "poe", "command": "show power inline"}]},
-        )
-        assert r_m.status_code == 200
-        assert r_m.json()["serial"]["macros"][0]["label"] == "poe"
+            # Valid macro save + control-char rejection
+            r_m = client.post(
+                "/api/serial/macros",
+                json={"macros": [{"label": "poe", "command": "show power inline"}]},
+            )
+            assert r_m.status_code == 200
+            assert r_m.json()["serial"]["macros"][0]["label"] == "poe"
 
-        r_bad = client.post(
-            "/api/serial/macros",
-            json={"macros": [{"label": "bad", "command": "show ver\r\nreload"}]},
-        )
-        assert r_bad.status_code == 400
+            r_bad = client.post(
+                "/api/serial/macros",
+                json={"macros": [{"label": "bad", "command": "show ver\r\nreload"}]},
+            )
+            assert r_bad.status_code == 400
 
-        client.post("/api/serial/disconnect")
+            client.post("/api/serial/disconnect")
+    finally:
+        runtime.serial_mgr.disconnect()
+        runtime.demo_mode = orig_demo
 
 
 def test_wifi_qbss_and_11kvr_parsing():
